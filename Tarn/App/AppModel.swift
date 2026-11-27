@@ -48,7 +48,7 @@ final class AppModel {
     @ObservationIgnored let engine = Engine()
     @ObservationIgnored let updater = Updater()
     @ObservationIgnored private let memory = MemoryWatcher()
-    @ObservationIgnored private var downloader: Downloader?
+    @ObservationIgnored private var downloader: ModelDownloader?
     @ObservationIgnored private var downloadTask: Task<Void, Never>?
     @ObservationIgnored private var connections: [String: MCPConnection] = [:]
     @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
@@ -79,9 +79,11 @@ final class AppModel {
         }
         #endif
         hardware = hw
-        picks = ModelFit.picks(ramBytes: hw.ramBytes, gpuWorkingSetBytes: hw.gpuWorkingSetBytes, bandwidthGBs: hw.bandwidthGBs)
+        picks = ModelFit.picks(profile: hw.profile)
         let saved = JSONFile.read([InstalledModel].self, from: Paths.modelsState) ?? []
-        installed = saved.filter { Catalog.model($0.id) != nil && FileManager.default.fileExists(atPath: Paths.models.appendingPathComponent($0.fileName).path) }
+        installed = saved.filter { m in
+            Catalog.model(m.id) != nil && m.fileNames.allSatisfy { FileManager.default.fileExists(atPath: Paths.models.appendingPathComponent($0).path) }
+        }
         persistInstalled()
         summaries = store.summaries
         groups = store.groups
@@ -230,13 +232,21 @@ final class AppModel {
         if case .downloading = download { pauseDownload() }
         let update = isUpdate && !vision ? updates.first { $0.modelId == modelId && $0.kind == .file } : nil
         if vision && model.vision == nil { return }
-        let size = vision ? model.vision!.size : (update?.sizeBytes ?? model.file.size)
-        let sha = vision ? model.vision!.sha256 : (update?.sha256 ?? model.file.sha256)
-        let url = vision ? model.visionURL! : (update == nil ? model.downloadURL : model.latestURL)
-        let fileName = vision ? "\(model.id).mmproj.gguf" : "\(model.id)\(update == nil ? "" : ".update").gguf"
-        let dest = Paths.models.appendingPathComponent(fileName)
-        let part = dest.appendingPathExtension("part")
-        let have = (try? FileManager.default.attributesOfItem(atPath: part.path)[.size] as? Int64) ?? 0
+        // The files to fetch: the vision add-on, an improved copy of the model's file, or the
+        // model itself (several numbered parts when it is over 50 GB).
+        let files: [ModelDownloadItem]
+        if vision {
+            files = [ModelDownloadItem(url: model.visionURL!, fileName: "\(model.id).mmproj.gguf", size: model.vision!.size, sha256: model.vision!.sha256)]
+        } else if let update {
+            files = [ModelDownloadItem(url: model.latestURL, fileName: "\(model.id).update.gguf", size: update.sizeBytes, sha256: update.sha256 ?? model.file.sha256)]
+        } else {
+            files = model.downloadItems
+        }
+        let items = files.map { ModelDownloader.Item(url: $0.url, dest: Paths.models.appendingPathComponent($0.fileName), size: $0.size, sha256: $0.sha256) }
+        let size = files.reduce(0) { $0 + $1.size }
+        let sha = files[0].sha256
+        let fileName = files[0].fileName
+        let have = ModelDownloader.bytesOnDisk(items)
         let needed = size - have + 500_000_000
         if HardwareInfo.freeDiskBytes() < needed {
             download = .failed(modelId: modelId, message: "Tarn needs \(Fmt.bytes(needed)) of free space for this download. Free up some space and try again.", isVision: vision)
@@ -244,7 +254,7 @@ final class AppModel {
         }
         let base = DownloadProgress(modelId: modelId, received: have, total: size, bytesPerSec: 0, isUpdate: update != nil, isVision: vision)
         download = .downloading(base)
-        let d = Downloader(url: url, dest: dest, expectedSize: size, expectedSHA256: sha, onProgress: { [weak self] p in
+        let d = ModelDownloader(items: items, onProgress: { [weak self] p in
             Task { @MainActor in
                 guard let self, case .downloading(var cur) = self.download, cur.modelId == modelId else { return }
                 cur.received = p.received
@@ -272,7 +282,8 @@ final class AppModel {
                     }
                     download = .idle
                 } else {
-                    await finishInstall(model, fileName: fileName, sha: sha, size: size, isUpdate: update != nil)
+                    await finishInstall(model, fileName: fileName, sha: sha, size: size, isUpdate: update != nil,
+                                        parts: files.count > 1 ? files.map(\.fileName) : nil)
                     download = .idle
                     ensureVisionAddOn()
                 }
@@ -287,7 +298,7 @@ final class AppModel {
         }
     }
 
-    private func finishInstall(_ model: CatalogModel, fileName: String, sha: String, size: Int64, isUpdate: Bool) async {
+    private func finishInstall(_ model: CatalogModel, fileName: String, sha: String, size: Int64, isUpdate: Bool, parts: [String]? = nil) async {
         var finalName = fileName
         if isUpdate {
             // Swap the improved file in; the engine must let go of the old one first.
@@ -299,7 +310,7 @@ final class AppModel {
             updates.removeAll { $0.modelId == model.id && $0.kind == .file }
         }
         installed.removeAll { $0.id == model.id }
-        installed.append(InstalledModel(id: model.id, fileName: finalName, sha256: sha, size: size, installedAt: Date()))
+        installed.append(InstalledModel(id: model.id, fileName: finalName, sha256: sha, size: size, installedAt: Date(), partFileNames: parts))
         persistInstalled()
         // A replacement finished: remove the model it replaces (unless it's still the lighter pick).
         if let repl = updates.first(where: { $0.kind == .replacement && $0.replacementId == model.id }) {
@@ -322,13 +333,21 @@ final class AppModel {
             for suffix in [".gguf.part", ".update.gguf.part", ".mmproj.gguf.part"] {
                 try? FileManager.default.removeItem(at: Paths.models.appendingPathComponent(id + suffix))
             }
+            // A split model that never finished: its completed parts are of no use alone.
+            if !isInstalled(id), let files = Catalog.model(id)?.downloadItems, files.count > 1 {
+                for f in files {
+                    let url = Paths.models.appendingPathComponent(f.fileName)
+                    try? FileManager.default.removeItem(at: url)
+                    try? FileManager.default.removeItem(at: url.appendingPathExtension("part"))
+                }
+            }
         }
     }
 
     func removeModel(_ id: String) {
         guard let m = installed.first(where: { $0.id == id }) else { return }
         if engineState.modelId == id { Task { await engine.stop() } }
-        try? FileManager.default.removeItem(at: Paths.models.appendingPathComponent(m.fileName))
+        for f in m.fileNames { try? FileManager.default.removeItem(at: Paths.models.appendingPathComponent(f)) }
         if let v = m.visionFileName { try? FileManager.default.removeItem(at: Paths.models.appendingPathComponent(v)) }
         installed.removeAll { $0.id == id }
         persistInstalled()
@@ -343,7 +362,8 @@ final class AppModel {
         let session = URLSession(configuration: .ephemeral, delegate: RedirectBlocker(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         for m in installed {
-            guard let model = Catalog.model(m.id) else { continue }
+            // A split model has no single file to compare; it changes only with a catalog update.
+            guard let model = Catalog.model(m.id), model.file.parts == nil else { continue }
             var req = URLRequest(url: model.latestURL, timeoutInterval: 10)
             req.httpMethod = "HEAD"
             guard let (_, res) = try? await session.data(for: req), let http = res as? HTTPURLResponse else { continue }

@@ -93,6 +93,11 @@ struct Hardware: Equatable {
     /// Unified memory bandwidth in GB/s from Apple's specs; nil for unknown chips.
     var bandwidthGBs: Double?
 
+    /// This Mac as the model picker sees it: the one place Mac hardware becomes memory pools.
+    var profile: HardwareProfile {
+        .appleSilicon(ramBytes: ramBytes, gpuWorkingSetBytes: gpuWorkingSetBytes, bandwidthGBs: bandwidthGBs)
+    }
+
     var ramGB: Int { Int((Double(ramBytes) / 1_073_741_824).rounded()) }
     var chipShort: String { chip.replacingOccurrences(of: "Apple ", with: "") }
 }
@@ -115,6 +120,23 @@ struct ModelFile: Codable, Equatable {
     let repo: String
     let path: String
     let revision: String
+    let size: Int64
+    let sha256: String
+    /// Hugging Face caps a file at 50 GB, so bigger models come as several numbered files. When
+    /// set, `path` is the first part, `size` the total of all parts and `sha256` the first part's.
+    var parts: [FilePart]? = nil
+}
+
+struct FilePart: Codable, Equatable {
+    let path: String
+    let size: Int64
+    let sha256: String
+}
+
+/// One file to fetch for a model, with the name it gets in Tarn's models folder.
+struct ModelDownloadItem: Equatable {
+    let url: URL
+    let fileName: String
     let size: Int64
     let sha256: String
 }
@@ -144,6 +166,23 @@ struct CatalogModel: Codable, Equatable, Identifiable {
     let reasoningEffort: String?
     /// Vision projector (mmproj) that lets the model read images. Downloaded after the model.
     let vision: ModelFile?
+    /// Nobody has run this model with Tarn on real hardware: its memory numbers are estimates.
+    /// Never recommended; only offered as "Most capable", and every place that offers it says so.
+    var untested: Bool? = nil
+
+    var isUntested: Bool { untested ?? false }
+
+    /// The model's files in download order. One for most models; several for split ones, named
+    /// the way llama.cpp expects so that loading the first part finds the rest.
+    var downloadItems: [ModelDownloadItem] {
+        guard let parts = file.parts, parts.count > 1 else {
+            return [ModelDownloadItem(url: downloadURL, fileName: "\(id).gguf", size: file.size, sha256: file.sha256)]
+        }
+        return parts.enumerated().map { i, p in
+            ModelDownloadItem(url: URL(string: "https://huggingface.co/\(file.repo)/resolve/\(file.revision)/\(p.path)")!,
+                              fileName: String(format: "%@-%05d-of-%05d.gguf", id, i + 1, parts.count), size: p.size, sha256: p.sha256)
+        }
+    }
 
     var visionURL: URL? { vision.map { URL(string: "https://huggingface.co/\($0.repo)/resolve/\($0.revision)/\($0.path)")! } }
 
@@ -190,6 +229,11 @@ struct InstalledModel: Codable, Equatable {
     var size: Int64
     var installedAt: Date
     var visionFileName: String? = nil
+    /// Every file of a split model, `fileName` first. nil for the usual single-file model.
+    var partFileNames: [String]? = nil
+
+    /// All model files on disk (without the vision add-on).
+    var fileNames: [String] { partFileNames ?? [fileName] }
 }
 
 struct DownloadProgress: Equatable {

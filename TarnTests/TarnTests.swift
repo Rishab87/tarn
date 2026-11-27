@@ -14,7 +14,7 @@ struct ModelPickTests {
     }
 
     @Test func catalogLoads() {
-        #expect(Catalog.all.count == 6)
+        #expect(Catalog.all.count == 9)
         #expect(Catalog.all.allSatisfy { $0.file.sha256.count == 64 && $0.file.size > 0 })
     }
 
@@ -79,6 +79,69 @@ struct ModelPickTests {
         #expect(ModelFit.biggerWarning(pro.bigger!, ramBytes: 32 * GiB, budgetBytes: pro.budgetBytes).contains("words a second"))
         // Max chips already get the strongest model: no "Most capable" option.
         #expect(picks(ram: 32, ws: 0.78, bw: 546).bigger == nil)
+    }
+
+    @Test func bigMacsAreOfferedALargerModel() {
+        // 128 GB M5 Max: the best tested model stays the default. The 180B mixture-of-experts model
+        // fits the budget with room to spare, so it is the opt-in "Most capable".
+        let m5max = picks(ram: 128, ws: 0.8, bw: 614)
+        #expect(m5max.recommended?.model.id == "qwen3.8-27b")
+        #expect(m5max.bigger?.model.id == "qwen3.8-flash-next-compact")
+        #expect(m5max.bigger!.footprintBytes <= Int64(Double(m5max.budgetBytes) * ModelFit.untestedHeadroom))
+        #expect(ModelFit.biggerWarning(m5max.bigger!, ramBytes: 128 * GiB, budgetBytes: m5max.budgetBytes).contains("hasn’t been tested"))
+        // 512 GB M3 Ultra: room for the 320B one.
+        #expect(picks(ram: 512, ws: 0.8, bw: 819).bigger?.model.id == "glm-5.3-flash")
+        // 64 GB: nothing stronger fits, and an untested model is never offered as a stretch.
+        #expect(picks(ram: 64, ws: 0.8, bw: 614).bigger == nil)
+        // Unknown speed: not offered either.
+        #expect(picks(ram: 128, ws: 0.8, bw: nil).bigger == nil)
+    }
+
+    @Test func untestedModelsAreNeverRecommended() {
+        #expect(Catalog.all.filter(\.isUntested).count == 3)
+        for ram: Int64 in [8, 16, 32, 64, 128, 256, 512] {
+            let p = picks(ram: ram, ws: 0.8, bw: 819)
+            #expect(p.recommended?.model.isUntested != true)
+            #expect(p.lighter?.model.isUntested != true)
+        }
+    }
+
+    @Test func theMacIsOnePool() {
+        let mac = HardwareProfile.appleSilicon(ramBytes: 16 * GiB, gpuWorkingSetBytes: Int64(Double(16 * GiB) * 0.74), bandwidthGBs: 153)
+        #expect(mac.pools.count == 1 && mac.pools[0].kind == .unified)
+        #expect(mac.budgetBytes == 8 * GiB)
+        #expect(ModelFit.picks(profile: mac) == picks(ram: 16, ws: 0.74, bw: 153))
+    }
+
+    @Test func aGraphicsCardPlusRAMIsTwoPools() {
+        // A made-up PC: 22 GiB usable on the card (fast), 48 GiB of system RAM behind it (slow).
+        let pc = HardwareProfile(pools: [.init(kind: .gpu, budgetBytes: 22 * GiB, bytesPerSec: 400e9),
+                                         .init(kind: .system, budgetBytes: 48 * GiB, bytesPerSec: 30e9)], ramBytes: 64 * GiB)
+        let nine = Catalog.model("qwen3.5-9b")!
+        // It fits on the card: full card speed.
+        let onCard = ModelFit.fit(nine, profile: pc)!
+        #expect(ModelFit.placement(nine, context: onCard.contextTokens, profile: pc) == [1, 0])
+        #expect(onCard.estTokensPerSec == 400e9 / ModelFit.bytesPerToken(nine))
+        // A smaller card: the rest spills into RAM, and the slow share dominates the time per token.
+        var small = pc
+        small.pools[0].budgetBytes = 4 * GiB
+        let spilled = ModelFit.fit(nine, profile: small)!
+        let shares = ModelFit.placement(nine, context: spilled.contextTokens, profile: small)!
+        #expect(shares[0] > 0 && shares[1] > 0 && abs(shares[0] + shares[1] - 1) < 1e-12)
+        let seconds = shares[0] * ModelFit.bytesPerToken(nine) / 400e9 + shares[1] * ModelFit.bytesPerToken(nine) / 30e9
+        #expect(abs(spilled.estTokensPerSec! - 1 / seconds) < 1e-9)
+        #expect(spilled.estTokensPerSec! < onCard.estTokensPerSec!)
+        // The KV cache and buffers have to fit on the first pool, or the model can't run there.
+        small.pools[0].budgetBytes = 100_000_000
+        #expect(ModelFit.fit(nine, profile: small) == nil)
+    }
+
+    @Test func aTimedRunGivesAPoolItsSpeed() {
+        // What a computer without a chip table does: time one model, derive the pool's speed.
+        let nine = Catalog.model("qwen3.5-9b")!
+        let speed = ModelFit.bytesPerSec(measuredTokensPerSec: 21, model: nine)
+        let pc = HardwareProfile(pools: [.init(kind: .system, budgetBytes: 20 * GiB, bytesPerSec: speed)], ramBytes: 32 * GiB)
+        #expect(abs(ModelFit.fit(nine, profile: pc)!.estTokensPerSec! - 21) < 1e-9)
     }
 
     @Test func tooLittleMemory() {
@@ -782,5 +845,90 @@ struct EngineErrorTests {
     @Test func missingEngineSaysWhatToDo() {
         // The test host's bundle exists, so this is the "engine file is gone" message.
         #expect(Engine.EngineError.missing.localizedDescription.contains("Download Tarn again"))
+    }
+}
+
+@Suite("The rule matches its reference")
+struct PortableRuleTests {
+    struct Case: Decodable {
+        struct Mac: Decodable { let ramGB: Int64; let workingSetShare: Double; let bandwidthGBs: Double? }
+        struct Pool: Decodable { let kind: String; let budgetBytes: Int64; let bytesPerSec: Double? }
+        struct Profile: Decodable { let ramBytes: Int64; let pools: [Pool] }
+        struct Expect: Decodable {
+            let budgetBytes: Int64
+            let recommended: String?
+            let recommendedContext: Int?
+            let recommendedFootprint: Int64?
+            let lighter: String?
+            let bigger: String?
+            let biggerContext: Int?
+        }
+        let name: String
+        let mac: Mac?
+        let profile: Profile
+        let expect: Expect
+    }
+
+    /// scripts/fit-vectors.json is written by scripts/model_fit.py, the rule in plain Python.
+    /// The Mac app has to give the same answers, and so does any port to another system.
+    @Test func swiftAndReferenceAgree() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: root.appendingPathComponent("scripts/fit-vectors.json")))
+        #expect(cases.count >= 15)
+        for c in cases {
+            let profile = HardwareProfile(pools: c.profile.pools.map { .init(kind: .init(rawValue: $0.kind)!, budgetBytes: $0.budgetBytes, bytesPerSec: $0.bytesPerSec) },
+                                          ramBytes: c.profile.ramBytes)
+            if let mac = c.mac {
+                let ram = mac.ramGB * GiB
+                let built = HardwareProfile.appleSilicon(ramBytes: ram, gpuWorkingSetBytes: Int64(Double(ram) * mac.workingSetShare), bandwidthGBs: mac.bandwidthGBs)
+                #expect(built == profile, "\(c.name): the Mac's profile")
+            }
+            let p = ModelFit.picks(profile: profile)
+            #expect(p.budgetBytes == c.expect.budgetBytes, "\(c.name): budget")
+            #expect(p.recommended?.model.id == c.expect.recommended, "\(c.name): recommended")
+            #expect(p.recommended?.contextTokens == c.expect.recommendedContext, "\(c.name): recommended context")
+            #expect(p.recommended?.footprintBytes == c.expect.recommendedFootprint, "\(c.name): recommended footprint")
+            #expect(p.lighter?.model.id == c.expect.lighter, "\(c.name): lighter")
+            #expect(p.bigger?.model.id == c.expect.bigger, "\(c.name): most capable")
+            #expect(p.bigger?.contextTokens == c.expect.biggerContext, "\(c.name): most capable context")
+        }
+    }
+}
+
+@Suite("Split models")
+struct SplitModelTests {
+    @Test func largeModelsAreSeveralFiles() {
+        let big = Catalog.model("qwen3.8-flash-next")!
+        let items = big.downloadItems
+        #expect(items.count == 4)
+        #expect(items.map(\.fileName) == ["qwen3.8-flash-next-00001-of-00004.gguf", "qwen3.8-flash-next-00002-of-00004.gguf",
+                                          "qwen3.8-flash-next-00003-of-00004.gguf", "qwen3.8-flash-next-00004-of-00004.gguf"])
+        #expect(items.reduce(0) { $0 + $1.size } == big.file.size)
+        #expect(items.allSatisfy { $0.sha256.count == 64 && $0.url.absoluteString.contains(big.file.revision) })
+        #expect(items[0].sha256 == big.file.sha256)
+        // Every other model is still one file with the name it always had.
+        let nine = Catalog.model("qwen3.5-9b")!
+        #expect(nine.downloadItems.map(\.fileName) == ["qwen3.5-9b.gguf"])
+        #expect(nine.downloadItems[0].url == nine.downloadURL)
+        #expect(InstalledModel(id: "x", fileName: "x.gguf", sha256: "", size: 1, installedAt: Date()).fileNames == ["x.gguf"])
+    }
+
+    @Test func finishedPartsAreKept() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tarn-split-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Nothing listens on this address: fetching a part that is already finished would fail.
+        let dead = URL(string: "http://127.0.0.1:9/part")!
+        let items = (1...3).map { i in
+            ModelDownloader.Item(url: dead, dest: dir.appendingPathComponent("m-0000\(i)-of-00003.gguf"), size: Int64(i * 10), sha256: String(repeating: "0", count: 64))
+        }
+        for item in items.prefix(2) { try Data(count: Int(item.size)).write(to: item.dest) }
+        try Data(count: 7).write(to: items[2].dest.appendingPathExtension("part"))
+        #expect(ModelDownloader.bytesOnDisk(items) == 10 + 20 + 7)
+        // All three complete: there is nothing left to fetch, so no network is touched.
+        try FileManager.default.removeItem(at: items[2].dest.appendingPathExtension("part"))
+        try Data(count: 30).write(to: items[2].dest)
+        try await ModelDownloader(items: items, onProgress: { _ in }, onVerifying: {}).run()
+        #expect(ModelDownloader.bytesOnDisk(items) == 60)
     }
 }

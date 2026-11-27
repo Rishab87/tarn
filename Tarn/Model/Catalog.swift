@@ -16,6 +16,32 @@ enum Catalog {
     }
 }
 
+/// What the picker needs to know about a computer. Nothing in it is specific to Macs.
+///
+/// A computer is a list of memory pools, fastest first. An Apple Silicon Mac has one (unified
+/// memory). A PC with a graphics card has two: the card's memory, then system RAM, which
+/// llama.cpp fills with the layers that don't fit on the card. A PC without one has just RAM.
+/// Each pool says how many bytes a model may occupy there and how fast it reads weights.
+/// Whatever detects the hardware (HardwareInfo on a Mac) builds one of these; `ModelFit` reads
+/// nothing else. See docs/MODELS.md, "Other systems".
+struct HardwareProfile: Equatable {
+    struct Pool: Equatable {
+        enum Kind: String, Codable { case unified, gpu, system }
+        var kind: Kind
+        /// Bytes a model may occupy here, already net of what the system and other apps need.
+        var budgetBytes: Int64
+        /// Bytes of weights this pool reads per second while generating; nil when unknown.
+        /// A Mac gets it from the chip table; other systems measure it (ModelFit.bytesPerSec).
+        var bytesPerSec: Double?
+    }
+
+    var pools: [Pool]
+    /// Installed memory, for warnings such as "this Mac has 16 GB".
+    var ramBytes: Int64
+
+    var budgetBytes: Int64 { pools.reduce(0) { $0 + $1.budgetBytes } }
+}
+
 enum ModelFit {
     static let GiB: Double = 1_073_741_824
 
@@ -50,18 +76,56 @@ enum ModelFit {
     }
 
     /// Generation is memory-bound: every token reads the active weights once.
-    static func tokensPerSec(_ m: CatalogModel, bandwidthGBs: Double?) -> Double? {
-        guard let bw = bandwidthGBs else { return nil }
-        let bytesPerToken = Double(m.file.size) * (m.activeParamsB / m.totalParamsB)
-        return bw * 1e9 * bandwidthEfficiency / bytesPerToken
+    static func bytesPerToken(_ m: CatalogModel) -> Double {
+        Double(m.file.size) * (m.activeParamsB / m.totalParamsB)
     }
 
-    /// Largest context step that fits the budget, or nil if the model doesn't fit at all.
-    static func fit(_ m: CatalogModel, budget: Int64, bandwidthGBs: Double?) -> ModelPick? {
+    /// Turns one timed run into a pool's speed: a computer that writes `measuredTokensPerSec` with
+    /// `m` loaded reads this many bytes of weights a second. This is how a system without a chip
+    /// table (a PC with any graphics card) fills in `HardwareProfile.Pool.bytesPerSec`: time a
+    /// small model once, and every other model's speed follows from its size.
+    static func bytesPerSec(measuredTokensPerSec: Double, model m: CatalogModel) -> Double {
+        measuredTokensPerSec * bytesPerToken(m)
+    }
+
+    /// Where a model's weights land: the share in each pool, fastest pool first, or nil if the
+    /// model doesn't fit. The KV cache and buffers must sit in the first pool, where the work
+    /// happens; weights fill what is left of it and spill into the next pools.
+    static func placement(_ m: CatalogModel, context: Int, profile: HardwareProfile) -> [Double]? {
+        let extras = footprint(m, context: context) - m.file.size
+        guard let first = profile.pools.first, extras <= first.budgetBytes else { return nil }
+        var left = m.file.size
+        var shares: [Double] = []
+        for (i, pool) in profile.pools.enumerated() {
+            let room = max(0, pool.budgetBytes - (i == 0 ? extras : 0))
+            let take = min(left, room)
+            shares.append(Double(take) / Double(m.file.size))
+            left -= take
+        }
+        return left == 0 ? shares : nil
+    }
+
+    /// Speed with the weights split as `shares`: the time for one token is the sum of the time
+    /// each pool needs to read its share. nil when a pool in use has no known speed.
+    static func tokensPerSec(_ m: CatalogModel, shares: [Double], profile: HardwareProfile) -> Double? {
+        let used = zip(shares, profile.pools).filter { $0.0 > 0 }
+        // Everything in one pool: the plain division, so a Mac's estimate is exactly what it was
+        // before pools existed.
+        if used.count == 1 { return used[0].1.bytesPerSec.map { $0 / bytesPerToken(m) } }
+        var seconds = 0.0
+        for (share, pool) in used {
+            guard let speed = pool.bytesPerSec else { return nil }
+            seconds += share * bytesPerToken(m) / speed
+        }
+        return seconds > 0 ? 1 / seconds : nil
+    }
+
+    /// Largest context step that fits, or nil if the model doesn't fit at all.
+    static func fit(_ m: CatalogModel, profile: HardwareProfile) -> ModelPick? {
         for ctx in contextSteps where ctx <= m.maxContext {
-            let bytes = footprint(m, context: ctx)
-            if bytes <= budget {
-                return ModelPick(model: m, contextTokens: ctx, footprintBytes: bytes, estTokensPerSec: tokensPerSec(m, bandwidthGBs: bandwidthGBs))
+            if let shares = placement(m, context: ctx, profile: profile) {
+                return ModelPick(model: m, contextTokens: ctx, footprintBytes: footprint(m, context: ctx),
+                                 estTokensPerSec: tokensPerSec(m, shares: shares, profile: profile))
             }
         }
         return nil
@@ -70,9 +134,12 @@ enum ModelFit {
     /// Recommended: the highest-quality model that fits the budget and still writes at a
     /// comfortable reading speed. Lighter: the best model using at most 60% of the recommended
     /// one's memory, so switching frees a meaningful amount for heavy work.
-    static func picks(ramBytes: Int64, gpuWorkingSetBytes: Int64?, bandwidthGBs: Double?, catalog: [CatalogModel] = Catalog.all) -> Picks {
-        let budget = budget(ramBytes: ramBytes, gpuWorkingSetBytes: gpuWorkingSetBytes)
-        let fits = catalog.compactMap { fit($0, budget: budget, bandwidthGBs: bandwidthGBs) }
+    ///
+    /// This is the whole rule, and it only reads the profile: nothing here knows about Macs.
+    static func picks(profile: HardwareProfile, catalog: [CatalogModel] = Catalog.all) -> Picks {
+        let budget = profile.budgetBytes
+        // Untested models are never chosen for anyone; they can only be the "Most capable" offer.
+        let fits = catalog.filter { !$0.isUntested }.compactMap { fit($0, profile: profile) }
         let fast = fits.filter { ($0.estTokensPerSec ?? .infinity) >= minTokensPerSec }
         let better: (ModelPick, ModelPick) -> Bool = {
             $0.model.quality != $1.model.quality ? $0.model.quality > $1.model.quality : $0.footprintBytes < $1.footprintBytes
@@ -88,21 +155,51 @@ enum ModelFit {
                 .filter { $0.model.id != rec.model.id && $0.footprintBytes < rec.footprintBytes }
                 .sorted { $0.footprintBytes < $1.footprintBytes }.first
         }
-        let bigger = biggerPick(above: rec, catalog: catalog, ramBytes: ramBytes, bandwidthGBs: bandwidthGBs)
+        let bigger = biggerPick(above: rec, catalog: catalog, profile: profile)
         return Picks(recommended: rec, lighter: lighter, bigger: bigger, budgetBytes: budget)
+    }
+
+    /// The same rule for an Apple Silicon Mac, from what macOS reports about it.
+    static func picks(ramBytes: Int64, gpuWorkingSetBytes: Int64?, bandwidthGBs: Double?, catalog: [CatalogModel] = Catalog.all) -> Picks {
+        picks(profile: .appleSilicon(ramBytes: ramBytes, gpuWorkingSetBytes: gpuWorkingSetBytes, bandwidthGBs: bandwidthGBs), catalog: catalog)
     }
 
     static let biggerContext = 8192
 
+    /// An untested model's memory numbers are estimates, so it must fit in this share of the budget.
+    static let untestedHeadroom = 0.95
+
     /// The "Most capable" option: a stronger model than the recommended one, offered with a
     /// warning. Prefers models that at least fit in RAM (fastest of those that meet the speed
     /// bar, else the quickest); when none fit, the mixture-of-experts model, which slows down
-    /// least when macOS has to page it from disk. None when the recommended model is the best.
-    static func biggerPick(above rec: ModelPick, catalog: [CatalogModel], ramBytes: Int64, bandwidthGBs: Double?) -> ModelPick? {
-        let better = catalog.filter { $0.quality > rec.model.quality }
-        guard !better.isEmpty else { return nil }
+    /// least when the system has to page it from disk. None when the recommended model is the best.
+    ///
+    /// On big machines the best tested model is already recommended and the only stronger ones
+    /// are untested. One of those is offered only when it fits the normal budget with room to
+    /// spare and is fast enough: an untested model is never offered as a stretch.
+    static func biggerPick(above rec: ModelPick, catalog: [CatalogModel], profile: HardwareProfile) -> ModelPick? {
+        let stronger = catalog.filter { $0.quality > rec.model.quality }
+        let better = stronger.filter { !$0.isUntested }
+        guard !better.isEmpty else {
+            var roomy = profile
+            roomy.pools = profile.pools.map { pool in
+                var pool = pool
+                pool.budgetBytes = Int64(Double(pool.budgetBytes) * untestedHeadroom)
+                return pool
+            }
+            return stronger.compactMap { fit($0, profile: roomy) }
+                .filter { ($0.estTokensPerSec ?? 0) >= minTokensPerSec }
+                .max { $0.model.quality != $1.model.quality ? $0.model.quality < $1.model.quality : $0.footprintBytes > $1.footprintBytes }
+        }
+        let ramBytes = profile.ramBytes
+        // A stretch pick goes past the comfortable budget: the last pool takes whatever doesn't fit
+        // (on a Mac that is its one pool; on a PC, system RAM behind the graphics card).
+        var stretched = profile
+        if !stretched.pools.isEmpty { stretched.pools[stretched.pools.count - 1].budgetBytes = .max / 4 }
         func make(_ m: CatalogModel) -> ModelPick {
-            ModelPick(model: m, contextTokens: biggerContext, footprintBytes: footprint(m, context: biggerContext), estTokensPerSec: tokensPerSec(m, bandwidthGBs: bandwidthGBs))
+            let shares = placement(m, context: biggerContext, profile: stretched)
+            return ModelPick(model: m, contextTokens: biggerContext, footprintBytes: footprint(m, context: biggerContext),
+                             estTokensPerSec: shares.flatMap { tokensPerSec(m, shares: $0, profile: stretched) })
         }
         let picks = better.map(make)
         let fitting = picks.filter { Double($0.footprintBytes) <= 0.9 * Double(ramBytes) }
@@ -118,6 +215,9 @@ enum ModelFit {
     static func biggerWarning(_ p: ModelPick, ramBytes: Int64, budgetBytes: Int64) -> String {
         let need = Fmt.bytes(p.footprintBytes)
         let have = "\(Int((Double(ramBytes) / 1_073_741_824).rounded())) GB"
+        if p.model.isUntested {
+            return "Tarn hasn’t been tested with this model on a Mac like yours, so it may not start. It is a \(Fmt.bytes(p.model.file.size)) download and uses about \(need) of your \(have) of memory."
+        }
         var text: String
         if Double(p.footprintBytes) > 0.9 * Double(ramBytes) {
             text = "Needs about \(need) of memory and this Mac has \(have). It may not start, or may make your Mac very slow."
@@ -132,6 +232,17 @@ enum ModelFit {
 }
 
 // MARK: - Apple Silicon
+
+extension HardwareProfile {
+    /// An Apple Silicon Mac: one pool of unified memory, sized by `ModelFit.budget`, with the
+    /// speed that follows from the chip's memory bandwidth.
+    static func appleSilicon(ramBytes: Int64, gpuWorkingSetBytes: Int64?, bandwidthGBs: Double?) -> HardwareProfile {
+        HardwareProfile(pools: [Pool(kind: .unified,
+                                     budgetBytes: ModelFit.budget(ramBytes: ramBytes, gpuWorkingSetBytes: gpuWorkingSetBytes),
+                                     bytesPerSec: bandwidthGBs.map { $0 * 1e9 * ModelFit.bandwidthEfficiency })],
+                        ramBytes: ramBytes)
+    }
+}
 
 /// Unified memory bandwidth (GB/s) from Apple's published specifications (support.apple.com
 /// tech specs; M1 from AnandTech). Sources and caveats: docs/MODELS.md.

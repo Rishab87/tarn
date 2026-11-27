@@ -4,7 +4,7 @@ Users never see model names, only **Recommended (9B)** and **Lighter (4B)**. The
 
 ## The rule: a memory budget, not RAM bands
 
-`ModelFit.picks` in `Tarn/Model/Catalog.swift`:
+`ModelFit.picks` in `Tarn/Model/Catalog.swift`. It reads a `HardwareProfile`, a list of memory pools, and nothing else. A Mac is one pool; see "Other systems" below.
 
 1. **Budget** = RAM minus a reserve for macOS, a browser and everyday apps.
    - The reserve is half of RAM, clamped to between 4.5 and 12 GiB.
@@ -19,7 +19,7 @@ Users never see model names, only **Recommended (9B)** and **Lighter (4B)**. The
 4. **Recommended** is the highest-quality model that fits and passes the gate.
 5. **Lighter** is the best model using at most 60% of Recommended's memory.
 
-New models arrive only through app updates: edit `scripts/catalog.source.json`, then run `python3 scripts/build_catalog.py`.
+New models arrive only through app updates: edit `scripts/catalog.source.json`, then run `python3 scripts/build_catalog.py`. Models already in the catalog keep their pinned commit and hashes; `--refresh` re-pins all of them. After any change, run `python3 scripts/model_fit.py --write` to refresh the shared test cases.
 
 What each Mac gets (these are enforced by `TarnTests`):
 
@@ -29,13 +29,59 @@ What each Mac gets (these are enforced by `TarnTests`):
 | 16 GB | Qwen3.5 9B at 32K | Qwen3.5 4B | Qwen3.6 35B-A3B, 3-bit (13.2 GB) |
 | 24 GB | Qwen3.5 9B | Qwen3.5 4B | Qwen3.6 35B-A3B, 4-bit (17.7 GB) |
 | 32 GB and up, base or Pro chip | Qwen3.6 35B-A3B (mixture of experts, 3B active) | Qwen3.5 9B | Qwen3.8 27B (slow on these chips) |
-| 32 GB and up, Max or Ultra chip | Qwen3.8 27B | Qwen3.5 9B | none: Recommended is already the best |
+| 32 to 96 GB, Max or Ultra chip | Qwen3.8 27B | Qwen3.5 9B | none: Recommended is already the best |
+| 128 GB, Max or Ultra chip | Qwen3.8 27B | Qwen3.5 9B | Qwen3.8 Flash Next 180B, IQ4_XS (93.7 GB, untested) |
+| 192 GB | Qwen3.8 27B | Qwen3.5 9B | Qwen3.8 Flash Next 180B, Q4_K_XL (111.3 GB, untested) |
+| 256 GB and up | Qwen3.8 27B | Qwen3.5 9B | GLM-5.3 Flash 320B (199.7 GB, untested); at 256 GB only if macOS lets the GPU keep about 80% of memory, otherwise Flash Next |
 
 "Most capable" is the next model up, run at 8K context and fitted to the GPU. It may make the Mac slow while loaded, which the warning says.
 
 **Why no 12B–15B model:** the only 9–22B models on Artificial Analysis's small-model list (2026-11-01) are Gemma 4 12B and gpt-oss-20b. Both are left out for the reasons below. A bigger model from an older generation would be slower without being better at tool use. The 24 GB gap (same pick as 16 GB) closes when a model that beats Qwen3.5 9B at ~10 GB ships.
 
 llama.app (by the llama.cpp team) budgets min(GPU working set − 1 GB, RAM − 4 GB). On a 16 GB Mac that is about 10.8 GB. Tarn deliberately stays at 50% there, because the brief is "don't slow the Mac while browsing".
+
+## Bigger models for big Macs (untested, added 2026-11-27)
+
+Before this, every Mac with 64 GB or more got the 27B and left most of its memory unused (a 128 GB Mac used 17 GB). Three entries now sit above it:
+
+| Model | Parameters (total / active) | Licence | File | Vision |
+|---|---|---|---|---|
+| Qwen3.8 Flash Next, IQ4_XS | 180B / 6B | qwen-community-1.0 (modified MIT) | 93.7 GB in 4 parts | yes |
+| Qwen3.8 Flash Next, Q4_K_XL | 180B / 6B | qwen-community-1.0 (modified MIT) | 111.3 GB in 4 parts | yes |
+| GLM-5.3 Flash, Q4_K_XL | 320B / 18B | MIT | 199.7 GB in 6 parts | yes |
+
+They are marked `untested` in the catalog, and that changes how they are offered:
+
+- **Never Recommended or Lighter.** Nobody gets a 94 GB download by default.
+- **Only as "Most capable"**, and only when the best tested model is already the recommended one.
+- **Only when they fit comfortably:** inside 95% of the normal budget (`untestedHeadroom`) and above 12 tokens/s by the estimate. They are never offered as a stretch, and never when the chip's speed is unknown.
+- **Every place that offers one says it is untested.**
+
+What is assumed, not measured (the development Mac has 16 GB and cannot load them):
+
+- KV cache of 64 KiB per token and 2 GB of fixed buffers. These came from the pooling experiment's notes of 2026-11-26 and are deliberately high.
+- The quality ranks 91, 92 and 94 order them by size. Tarn has no benchmark for them.
+- That they load and call tools correctly. Their GGUF architectures (`qwen4exp`, `glm5-next`) are in llama.cpp b11960's list and their chat templates handle tools, which was checked from the file headers, not by running them.
+
+They are split into numbered parts because Hugging Face caps a file at 50 GB. `ModelDownloader` fetches the parts in order, checks each part's hash, and names them `<id>-00001-of-0000N.gguf` so llama.cpp finds the rest when it loads the first. A finished part is not downloaded or hashed again after a pause.
+
+Nothing between the 27B and these fits a 64 or 96 GB Mac and passes the speed gate: a dense model big enough to be better is too slow on a Max chip, and the smallest usable Flash Next build is 84 GB.
+
+## Other systems
+
+The rule is written so that it does not know about Macs:
+
+- **`HardwareProfile`** is a list of memory pools, fastest first. Each has a byte budget and a speed in bytes of weights read per second.
+  - An Apple Silicon Mac is one pool (`HardwareProfile.appleSilicon`): the budget above, and bandwidth × 0.62.
+  - A PC with a graphics card is two: the card's memory, then system RAM for the layers that don't fit.
+  - A PC without one is just RAM.
+- **Placement:** the KV cache and buffers must fit in the first pool. Weights fill the rest of it and spill into the next pools.
+- **Speed** with a split model is 1 ÷ the sum over pools of (share of weights × bytes per token ÷ pool speed). With one pool this is the Mac formula.
+- **No chip table needed:** a system can time one small model and call `ModelFit.bytesPerSec(measuredTokensPerSec:model:)` to get a pool's speed. Every other model's speed follows from its size.
+
+`scripts/model_fit.py` is the same rule in plain Python, about 150 lines. `scripts/fit-vectors.json` holds 15 example computers (12 Macs and 3 PCs with made-up numbers) and the answer for each. `TarnTests` requires the Swift rule to match it, so a port to another language has a reference to copy and a test to pass.
+
+What is not done: detecting PC hardware, the reserve a PC should keep for its system, and the app itself, which is SwiftUI and Mac-only. The catalog needs no change for other systems: the same GGUF files run under llama.cpp everywhere.
 
 ## Why these models (as of 2026-11-01)
 

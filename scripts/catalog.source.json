@@ -185,5 +185,79 @@
     },
     "reasoningEffort": "medium",
     "visionPath": "mmproj-F16.gguf"
+  },
+  {
+    "id": "qwen3.8-flash-next-compact",
+    "name": "Qwen3.8 Flash Next (UD-IQ4_XS)",
+    "params": "180B",
+    "totalParamsB": 180,
+    "activeParamsB": 6,
+    "quality": 91,
+    "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+    "path": "UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.gguf",
+    "revision": "f5d175de2cf7f720d45d6064019a81fcf056e986",
+    "maxContext": 262144,
+    "license": "qwen-community-1.0 (modified MIT)",
+    "licenseUrl": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next",
+    "kvBytesPerToken": 65536,
+    "overheadBytes": 2000000000,
+    "thinking": "none",
+    "sampling": {
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "min_p": 0
+    },
+    "visionPath": "mmproj-F16.gguf",
+    "untested": true
+  },
+  {
+    "id": "qwen3.8-flash-next",
+    "name": "Qwen3.8 Flash Next (UD-Q4_K_XL)",
+    "params": "180B",
+    "totalParamsB": 180,
+    "activeParamsB": 6,
+    "quality": 92,
+    "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+    "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+    "revision": "f5d175de2cf7f720d45d6064019a81fcf056e986",
+    "maxContext": 262144,
+    "license": "qwen-community-1.0 (modified MIT)",
+    "licenseUrl": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next",
+    "kvBytesPerToken": 65536,
+    "overheadBytes": 2000000000,
+    "thinking": "none",
+    "sampling": {
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "min_p": 0
+    },
+    "visionPath": "mmproj-F16.gguf",
+    "untested": true
+  },
+  {
+    "id": "glm-5.3-flash",
+    "name": "GLM-5.3 Flash (UD-Q4_K_XL)",
+    "params": "320B",
+    "totalParamsB": 320,
+    "activeParamsB": 18,
+    "quality": 94,
+    "repo": "unsloth/GLM-5.3-Flash-GGUF",
+    "path": "UD-Q4_K_XL/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf",
+    "maxContext": 1048576,
+    "license": "MIT",
+    "licenseUrl": "https://huggingface.co/zai-org/GLM-5.3-Flash",
+    "kvBytesPerToken": 65536,
+    "overheadBytes": 2000000000,
+    "thinking": "none",
+    "sampling": {
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "min_p": 0
+    },
+    "visionPath": "mmproj-F16.gguf",
+    "untested": true
   }
 ]

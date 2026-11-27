@@ -221,7 +221,7 @@ struct ModelPicker: View {
                         Text(Fmt.tierLabel(t, p) + (model.activeTier == t && installed ? "  ✓" : ""))
                         Text(installed ? (t == .bigger ? "⚠︎ Asks a lot of this Mac. Best with nothing else open." : t.blurb)
                              : downloading ? "Downloading… \(Int((model.download.progress?.fraction ?? 0) * 100))%"
-                             : t == .bigger ? "⚠︎ Download · \(Fmt.bytes(p.model.file.size)) · may slow your Mac" : "Download · \(Fmt.bytes(p.model.file.size))")
+                             : t == .bigger ? "⚠︎ Download · \(Fmt.bytes(p.model.file.size)) · \(p.model.isUntested ? "not tested on a Mac like yours" : "may slow your Mac")" : "Download · \(Fmt.bytes(p.model.file.size))")
                     }
                 }
             }

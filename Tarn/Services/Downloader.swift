@@ -219,6 +219,86 @@ final class Downloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 }
 
 
+/// Downloads a model's files one after another, reporting progress over all of them. Most models
+/// are a single file; those over 50 GB come as numbered parts. A part that already has its final
+/// name and full size is kept without hashing it again, because a part only gets that name after
+/// its hash matched. Pausing and resuming therefore costs nothing for the parts already done.
+final class ModelDownloader: @unchecked Sendable {
+    struct Item: Equatable {
+        let url: URL
+        let dest: URL
+        let size: Int64
+        let sha256: String
+    }
+
+    let items: [Item]
+    private let onProgress: @Sendable (Downloader.Progress) -> Void
+    private let onVerifying: @Sendable () -> Void
+    private let lock = NSLock()
+    private var current: Downloader?
+    private var cancelled = false
+
+    init(items: [Item], onProgress: @escaping @Sendable (Downloader.Progress) -> Void, onVerifying: @escaping @Sendable () -> Void) {
+        self.items = items
+        self.onProgress = onProgress
+        self.onVerifying = onVerifying
+    }
+
+    var total: Int64 { items.reduce(0) { $0 + $1.size } }
+
+    private static func size(of url: URL) -> Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+    }
+
+    /// Bytes of these files already on disk: finished ones plus what a paused download left.
+    static func bytesOnDisk(_ items: [Item]) -> Int64 {
+        items.reduce(0) { sum, item in
+            let done = size(of: item.dest)
+            return sum + (done == item.size ? done : min(size(of: item.dest.appendingPathExtension("part")), item.size))
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let d = current
+        lock.unlock()
+        d?.cancel()
+    }
+
+    /// Makes `d` the download that `cancel()` stops; false if a cancel already happened.
+    private func begin(_ d: Downloader) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if cancelled { return false }
+        current = d
+        return true
+    }
+
+    func run() async throws {
+        let total = total
+        var done: Int64 = 0
+        for (i, item) in items.enumerated() {
+            if items.count > 1, Self.size(of: item.dest) == item.size {
+                done += item.size
+                continue
+            }
+            let base = done
+            let last = i == items.count - 1
+            let d = Downloader(url: item.url, dest: item.dest, expectedSize: item.size, expectedSHA256: item.sha256,
+                               onProgress: { [onProgress] p in onProgress(.init(received: base + p.received, total: total, bytesPerSec: p.bytesPerSec)) },
+                               // Only the last file's check is shown: earlier ones would make the bar jump to full.
+                               onVerifying: { [onVerifying] in if last { onVerifying() } })
+            guard begin(d) else {
+                d.cancel()
+                throw DownloadError(kind: .cancelled, message: "Download paused")
+            }
+            try await d.run()
+            done += item.size
+        }
+    }
+}
+
 /// Download speed, measured over one-second windows and smoothed. The first window after a request
 /// starts is ignored: it includes the time spent connecting, so it reads far too slow (a 5.7 GB model
 /// once showed "about 113 hours left" for its first two seconds).

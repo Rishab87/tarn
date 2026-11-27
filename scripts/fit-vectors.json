@@ -1,0 +1,402 @@
+[
+ {
+  "name": "8 GB M1",
+  "mac": {
+   "ramGB": 8,
+   "workingSetShare": 0.67,
+   "bandwidthGBs": 68
+  },
+  "profile": {
+   "ramBytes": 8589934592,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 3758096384,
+     "bytesPerSec": 42160000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 3758096384,
+   "recommended": "qwen3.5-4b",
+   "recommendedContext": 16384,
+   "recommendedFootprint": 3550679732,
+   "lighter": "qwen3.5-2b",
+   "bigger": "qwen3.5-9b",
+   "biggerContext": 8192
+  }
+ },
+ {
+  "name": "16 GB M1",
+  "mac": {
+   "ramGB": 16,
+   "workingSetShare": 0.74,
+   "bandwidthGBs": 68
+  },
+  "profile": {
+   "ramBytes": 17179869184,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 8589934592,
+     "bytesPerSec": 42160000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 8589934592,
+   "recommended": "qwen3.5-4b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 3835892404,
+   "lighter": "qwen3.5-2b",
+   "bigger": "qwen3.6-35b-a3b-compact",
+   "biggerContext": 8192
+  }
+ },
+ {
+  "name": "16 GB M5",
+  "mac": {
+   "ramGB": 16,
+   "workingSetShare": 0.74,
+   "bandwidthGBs": 153
+  },
+  "profile": {
+   "ramBytes": 17179869184,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 8589934592,
+     "bytesPerSec": 94860000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 8589934592,
+   "recommended": "qwen3.5-9b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 6792254196,
+   "lighter": "qwen3.5-4b",
+   "bigger": "qwen3.6-35b-a3b-compact",
+   "biggerContext": 8192
+  }
+ },
+ {
+  "name": "24 GB M4 Pro",
+  "mac": {
+   "ramGB": 24,
+   "workingSetShare": 0.74,
+   "bandwidthGBs": 273
+  },
+  "profile": {
+   "ramBytes": 25769803776,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 12884901888,
+     "bytesPerSec": 169260000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 12884901888,
+   "recommended": "qwen3.5-9b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 6792254196,
+   "lighter": "qwen3.5-4b",
+   "bigger": "qwen3.6-35b-a3b",
+   "biggerContext": 8192
+  }
+ },
+ {
+  "name": "32 GB M3 Pro",
+  "mac": {
+   "ramGB": 32,
+   "workingSetShare": 0.78,
+   "bandwidthGBs": 150
+  },
+  "profile": {
+   "ramBytes": 34359738368,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 21474836480,
+     "bytesPerSec": 93000000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 21474836480,
+   "recommended": "qwen3.6-35b-a3b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 18855461088,
+   "lighter": "qwen3.5-9b",
+   "bigger": "qwen3.8-27b",
+   "biggerContext": 8192
+  }
+ },
+ {
+  "name": "36 GB M5 Pro",
+  "mac": {
+   "ramGB": 36,
+   "workingSetShare": 0.78,
+   "bandwidthGBs": 307
+  },
+  "profile": {
+   "ramBytes": 38654705664,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 25769803776,
+     "bytesPerSec": 190340000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 25769803776,
+   "recommended": "qwen3.6-35b-a3b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 18855461088,
+   "lighter": "qwen3.5-9b",
+   "bigger": "qwen3.8-27b",
+   "biggerContext": 8192
+  }
+ },
+ {
+  "name": "64 GB M5 Max",
+  "mac": {
+   "ramGB": 64,
+   "workingSetShare": 0.8,
+   "bandwidthGBs": 614
+  },
+  "profile": {
+   "ramBytes": 68719476736,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 54438710476,
+     "bytesPerSec": 380680000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 54438710476,
+   "recommended": "qwen3.8-27b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 18473726368,
+   "lighter": "qwen3.5-9b",
+   "bigger": null,
+   "biggerContext": null
+  }
+ },
+ {
+  "name": "96 GB M5 Max",
+  "mac": {
+   "ramGB": 96,
+   "workingSetShare": 0.8,
+   "bandwidthGBs": 614
+  },
+  "profile": {
+   "ramBytes": 103079215104,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 81926501171,
+     "bytesPerSec": 380680000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 81926501171,
+   "recommended": "qwen3.8-27b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 18473726368,
+   "lighter": "qwen3.5-9b",
+   "bigger": null,
+   "biggerContext": null
+  }
+ },
+ {
+  "name": "128 GB M5 Max",
+  "mac": {
+   "ramGB": 128,
+   "workingSetShare": 0.8,
+   "bandwidthGBs": 614
+  },
+  "profile": {
+   "ramBytes": 137438953472,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 109414291865,
+     "bytesPerSec": 380680000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 109414291865,
+   "recommended": "qwen3.8-27b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 18473726368,
+   "lighter": "qwen3.5-9b",
+   "bigger": "qwen3.8-flash-next-compact",
+   "biggerContext": 32768
+  }
+ },
+ {
+  "name": "256 GB M3 Ultra",
+  "mac": {
+   "ramGB": 256,
+   "workingSetShare": 0.8,
+   "bandwidthGBs": 819
+  },
+  "profile": {
+   "ramBytes": 274877906944,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 219365454643,
+     "bytesPerSec": 507780000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 219365454643,
+   "recommended": "qwen3.8-27b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 18473726368,
+   "lighter": "qwen3.5-9b",
+   "bigger": "glm-5.3-flash",
+   "biggerContext": 32768
+  }
+ },
+ {
+  "name": "512 GB M3 Ultra",
+  "mac": {
+   "ramGB": 512,
+   "workingSetShare": 0.8,
+   "bandwidthGBs": 819
+  },
+  "profile": {
+   "ramBytes": 549755813888,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 439267780198,
+     "bytesPerSec": 507780000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 439267780198,
+   "recommended": "qwen3.8-27b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 18473726368,
+   "lighter": "qwen3.5-9b",
+   "bigger": "glm-5.3-flash",
+   "biggerContext": 32768
+  }
+ },
+ {
+  "name": "16 GB, unknown chip",
+  "mac": {
+   "ramGB": 16,
+   "workingSetShare": 0.74,
+   "bandwidthGBs": null
+  },
+  "profile": {
+   "ramBytes": 17179869184,
+   "pools": [
+    {
+     "kind": "unified",
+     "budgetBytes": 8589934592,
+     "bytesPerSec": null
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 8589934592,
+   "recommended": "qwen3.5-9b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 6792254196,
+   "lighter": "qwen3.5-4b",
+   "bigger": "qwen3.6-35b-a3b-compact",
+   "biggerContext": 8192
+  }
+ },
+ {
+  "name": "PC: 24 GB graphics card, 64 GB RAM",
+  "profile": {
+   "ramBytes": 68719476736,
+   "pools": [
+    {
+     "kind": "gpu",
+     "budgetBytes": 23622320128,
+     "bytesPerSec": 400000000000.0
+    },
+    {
+     "kind": "system",
+     "budgetBytes": 51539607552,
+     "bytesPerSec": 30000000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 75161927680,
+   "recommended": "qwen3.8-27b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 18473726368,
+   "lighter": "qwen3.5-9b",
+   "bigger": null,
+   "biggerContext": null
+  }
+ },
+ {
+  "name": "PC: 8 GB graphics card, 16 GB RAM",
+  "profile": {
+   "ramBytes": 17179869184,
+   "pools": [
+    {
+     "kind": "gpu",
+     "budgetBytes": 7516192768,
+     "bytesPerSec": 250000000000.0
+    },
+    {
+     "kind": "system",
+     "budgetBytes": 8589934592,
+     "bytesPerSec": 25000000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 16106127360,
+   "recommended": "qwen3.6-35b-a3b-compact",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 14336106720,
+   "lighter": "qwen3.5-9b",
+   "bigger": "qwen3.6-35b-a3b",
+   "biggerContext": 8192
+  }
+ },
+ {
+  "name": "PC: no graphics card, 32 GB RAM",
+  "profile": {
+   "ramBytes": 34359738368,
+   "pools": [
+    {
+     "kind": "system",
+     "budgetBytes": 21474836480,
+     "bytesPerSec": 30000000000.0
+    }
+   ]
+  },
+  "expect": {
+   "budgetBytes": 21474836480,
+   "recommended": "qwen3.6-35b-a3b",
+   "recommendedContext": 32768,
+   "recommendedFootprint": 18855461088,
+   "lighter": "qwen3.5-9b",
+   "bigger": "qwen3.8-27b",
+   "biggerContext": 8192
+  }
+ }
+]
