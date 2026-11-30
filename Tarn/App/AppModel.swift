@@ -248,8 +248,11 @@ final class AppModel {
         let fileName = files[0].fileName
         let have = ModelDownloader.bytesOnDisk(items)
         let needed = size - have + 500_000_000
-        if HardwareInfo.freeDiskBytes() < needed {
-            download = .failed(modelId: modelId, message: "Tarn needs \(Fmt.bytes(needed)) of free space for this download. Free up some space and try again.", isVision: vision)
+        let free = HardwareInfo.freeDiskBytes()
+        if free < needed {
+            // Not enough room: say how much is missing and, for a model, name a lighter one that fits.
+            let other = vision || update != nil ? nil : smallerOption(than: model, free: free)
+            download = .failed(modelId: modelId, message: DownloadSpace.message(needed: needed, free: free, smaller: other), isVision: vision)
             return
         }
         let base = DownloadProgress(modelId: modelId, received: have, total: size, bytesPerSec: 0, isUpdate: update != nil, isVision: vision)
@@ -296,6 +299,18 @@ final class AppModel {
             }
             if downloader === d { downloader = nil }
         }
+    }
+
+    /// A lighter choice from the menu that fits the free space, or is already downloaded.
+    private func smallerOption(than model: CatalogModel, free: Int64) -> DownloadSpace.Option? {
+        for tier in [Tier.recommended, .lighter] {
+            guard let p = picks.pick(tier), p.model.id != model.id, p.model.file.size < model.file.size else { continue }
+            let here = isInstalled(p.model.id)
+            if here || p.model.file.size + 500_000_000 <= free {
+                return DownloadSpace.Option(label: Fmt.tierLabel(tier, p), sizeBytes: p.model.file.size, installed: here)
+            }
+        }
+        return nil
     }
 
     private func finishInstall(_ model: CatalogModel, fileName: String, sha: String, size: Int64, isUpdate: Bool, parts: [String]? = nil) async {

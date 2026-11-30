@@ -299,6 +299,23 @@ final class ModelDownloader: @unchecked Sendable {
     }
 }
 
+/// What Tarn says when a download doesn't fit on the disk.
+enum DownloadSpace {
+    /// A lighter model that would fit, or that is already downloaded.
+    struct Option: Equatable {
+        let label: String
+        let sizeBytes: Int64
+        let installed: Bool
+    }
+
+    static func message(needed: Int64, free: Int64, smaller: Option?) -> String {
+        let facts = "This download needs \(Fmt.bytes(needed)) of free space and this Mac has \(Fmt.bytes(max(0, free)))."
+        guard let smaller else { return facts + " Free up some space and try again." }
+        if smaller.installed { return facts + " Free up some space, or switch to \(smaller.label), which is already downloaded." }
+        return facts + " Free up some space, or choose \(smaller.label) instead, which needs \(Fmt.bytes(smaller.sizeBytes))."
+    }
+}
+
 /// Download speed, measured over one-second windows and smoothed. The first window after a request
 /// starts is ignored: it includes the time spent connecting, so it reads far too slow (a 5.7 GB model
 /// once showed "about 113 hours left" for its first two seconds).

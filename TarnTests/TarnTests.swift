@@ -913,6 +913,17 @@ struct SplitModelTests {
         #expect(InstalledModel(id: "x", fileName: "x.gguf", sha256: "", size: 1, installedAt: Date()).fileNames == ["x.gguf"])
     }
 
+    @Test func aFullDiskSuggestsALighterModel() {
+        let lighter = DownloadSpace.Option(label: "Lighter (4B)", sizeBytes: 2_740_000_000, installed: false)
+        let text = DownloadSpace.message(needed: 6_180_000_000, free: 3_500_000_000, smaller: lighter)
+        #expect(text.contains("needs 6.2 GB of free space and this Mac has 3.5 GB"))
+        #expect(text.contains("choose Lighter (4B) instead, which needs 2.7 GB"))
+        let here = DownloadSpace.Option(label: "Lighter (4B)", sizeBytes: 2_740_000_000, installed: true)
+        #expect(DownloadSpace.message(needed: 6_180_000_000, free: 3_500_000_000, smaller: here).contains("switch to Lighter (4B), which is already downloaded"))
+        // Nothing lighter fits either: only the plain advice.
+        #expect(DownloadSpace.message(needed: 6_180_000_000, free: 100_000_000, smaller: nil).hasSuffix("Free up some space and try again."))
+    }
+
     @Test func finishedPartsAreKept() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tarn-split-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
