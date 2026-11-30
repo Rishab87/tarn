@@ -99,6 +99,14 @@ struct ComposerView: View {
                         model.update { $0.thinking.toggle() }
                     }
                 }
+                if Dictation.available {
+                    let dictating = Dictation.shared.active
+                    ToolbarIcon(symbol: dictating ? "mic.fill" : "mic", help: dictating ? "Stop dictating" : "Dictate (uses macOS Dictation)", on: dictating) {
+                        // Dictation types where the cursor is: put it in the box first.
+                        if !dictating { focused = true }
+                        DispatchQueue.main.async { Dictation.shared.toggle() }
+                    }
+                }
                 Spacer()
                 ModelPicker()
                 if answering, let chat {

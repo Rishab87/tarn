@@ -142,6 +142,20 @@ struct AskPanelView: View {
                     return .handled
                 }
                 .onKeyPress(.escape) { ctl.close(); return .handled }
+            if Dictation.available {
+                let dictating = Dictation.shared.active
+                Button {
+                    if !dictating { focused = true }
+                    DispatchQueue.main.async { Dictation.shared.toggle() }
+                } label: {
+                    Image(systemName: dictating ? "mic.fill" : "mic").font(.system(size: 13)).frame(width: 24, height: 24)
+                        .foregroundStyle(dictating ? Color.water : .secondary)
+                        .background(dictating ? Color.water.opacity(0.13) : .clear, in: .rect(cornerRadius: 7))
+                }
+                .buttonStyle(.borderless)
+                .help(dictating ? "Stop dictating" : "Dictate (uses macOS Dictation)")
+                .accessibilityLabel(dictating ? "Stop dictating" : "Dictate")
+            }
             if ctl.answering {
                 Button { ctl.stopAnswer() } label: { Image(systemName: "stop.fill").font(.system(size: 10)) }
                     .buttonStyle(SendButtonStyle())

@@ -6,6 +6,83 @@ import UniformTypeIdentifiers
 import Sparkle
 import UserNotifications
 
+/// Voice typing through macOS Dictation: the same thing as Edit → Start Dictation.
+///
+/// Tarn asks macOS to dictate into the text field that has the cursor. It never opens the
+/// microphone or sees the audio, only the words macOS types, so it needs no permission of its
+/// own. macOS shows its own microphone bubble and asks once whether to turn Dictation on.
+/// Whether the speech is recognised on the Mac is decided by macOS (System Settings → Keyboard →
+/// Dictation), not by Tarn.
+@MainActor
+@Observable
+final class Dictation {
+    static let shared = Dictation()
+
+    // AppKit has offered these actions for years, but they are not in the public headers: check first.
+    private static let startAction = Selector(("startDictation:"))
+    private static let stopAction = Selector(("stopDictation:"))
+    static var available: Bool { NSApp.responds(to: startAction) }
+
+    /// True from the click that starts dictating until it ends: a second click, Esc, Done, a long
+    /// pause, or Tarn no longer being the app in front. The mic buttons light up while it is true.
+    private(set) var active = false
+
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var windowsBefore: Set<ObjectIdentifier> = []
+    @ObservationIgnored private var sawBubble = false
+    @ObservationIgnored private var misses = 0
+
+    func toggle() {
+        if active { stop() } else { start() }
+    }
+
+    /// Starts dictating into the focused text field. Call after the field has the cursor.
+    func start() {
+        guard Self.available, !active else { return }
+        windowsBefore = Set(NSApp.windows.filter(\.isVisible).map { ObjectIdentifier($0) })
+        sawBubble = false
+        misses = 0
+        active = true
+        NSApp.sendAction(Self.startAction, to: NSApp, from: nil)
+        let t = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func stop() {
+        if NSApp.responds(to: Self.stopAction) { NSApp.sendAction(Self.stopAction, to: NSApp, from: nil) }
+        finish()
+    }
+
+    private func finish() {
+        timer?.invalidate()
+        timer = nil
+        active = false
+    }
+
+    /// macOS has no public "dictation ended" signal. While it listens it shows a small microphone
+    /// bubble by the cursor, in a window of this app that Tarn did not create. When that bubble has
+    /// been seen and then goes away, or Tarn stops being the app in front, dictation is over. If
+    /// the bubble is never seen (a macOS that draws it differently), the button simply stays lit
+    /// until it is clicked again.
+    private func poll() {
+        guard active, NSApp.isActive else { return finish() }
+        let bubble = NSApp.windows.contains {
+            // The bubble floats (level 3) and is small. A tooltip is small too, but sits on another level.
+            $0.isVisible && $0.level == .floating && !windowsBefore.contains(ObjectIdentifier($0)) && $0.frame.width <= 200 && $0.frame.height <= 200
+        }
+        if bubble {
+            sawBubble = true
+            misses = 0
+        } else if sawBubble {
+            misses += 1
+            if misses >= 3 { finish() }
+        }
+    }
+}
+
 /// Watches macOS memory pressure (the signal behind Activity Monitor's Memory Pressure graph)
 /// with a dispatch source. Needs no special permission.
 final class MemoryWatcher {
