@@ -22,9 +22,18 @@ enum Tier: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ThemeChoice: String, Codable, CaseIterable, Identifiable {
-    case system, light, dark
+    /// `pixel` is the "Pixel sky" look: dark, with the website's lake scene behind the chat, lit
+    /// for the time of day.
+    case system, light, dark, pixel
     var id: String { rawValue }
-    var label: String { self == .system ? "System" : self == .light ? "Light" : "Dark" }
+    var label: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        case .pixel: "Pixel sky"
+        }
+    }
 }
 
 struct WaterStats: Codable, Equatable {

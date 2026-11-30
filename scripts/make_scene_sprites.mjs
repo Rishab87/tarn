@@ -2,7 +2,8 @@
 // peaks and lake match the site exactly, minus the sky: four times of day, as images in the asset
 // catalog. Greet* (52x32, shown at 1.5 points a pixel) sits beside the greeting; Lake* and
 // Lake*Dry (140x77, shown at 3) are onboarding's lake, full and drained, so the app can show the
-// water rising while the AI downloads.
+// water rising while the AI downloads. Backdrop*N (480x300, 16 frames each) is the full scene with
+// its sky, for the "Pixel sky" appearance.
 //
 //   node scripts/make_scene_sprites.mjs
 import { createRequire } from 'node:module'
@@ -44,5 +45,13 @@ for (const phase of scene.phases) {
   for (const dry of [false, true]) {
     imageSet(`Lake${cap}${dry ? 'Dry' : ''}`, 140, 77, scene.render({ ...common, dry, w: 140, h: 77, horizon: 50, peakTop: 11, alpha: { sides: 16, bottom: 9 } }))
   }
-  console.log(`${cap}: Greet${cap} 52x32, Lake${cap} and Lake${cap}Dry 140x77`)
+  // Backdrop*N: the whole scene with its sky, for the "Pixel sky" appearance (the chat area's
+  // background). Drawn with the site's dark-page palettes, so text over it stays readable at any
+  // hour, with the peaks low in the picture so the app's centred words sit in the sky. Sixteen
+  // frames a quarter of a second apart: the app plays them forwards then backwards (stars
+  // twinkle, the water shimmers) or shows frame 0 as a still.
+  for (let i = 0; i < 16; i++) {
+    imageSet(`Backdrop${cap}${i}`, 480, 300, scene.render({ phase, dark: true, calm: true, t: i * 0.25, w: 480, h: 300, horizon: 270, peakTop: 208, orb: 0.36 }))
+  }
+  console.log(`${cap}: Greet${cap} 52x32, Lake${cap} and Lake${cap}Dry 140x77, 16 Backdrop${cap}N frames 480x300`)
 }

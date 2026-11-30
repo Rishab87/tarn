@@ -115,9 +115,12 @@
      gulls stay out of it and stars and rain thin out behind it), calm (a still picture: no rain or
      rings), dry (the lake drained to its stony bed, for the app's "filling while it downloads"),
      alpha ({ sides, top, bottom }: columns and rows that dissolve into transparency), bare (just the
-     peaks and the lake: no far range, hills or trees, for the app's small version) } */
+     peaks and the lake: no far range, hills or trees, for the app's small version), orb (how far down
+     the sky the daytime sun and the moon sit, as a share of the horizon's height; 0.2 if absent) } */
   function render(o) {
     var w = o.w, h = o.h, t = o.t || 0, phase = o.phase, noSky = !!o.noSky
+    // How far down the sky the daytime sun and the moon sit, as a share of the horizon's height.
+    var orb = o.orb || 0.2
     var P = palette(phase, o.dark && !noSky, noSky)
     var buf = new Uint8ClampedArray(w * h * 4)
     function put(x, y, c) {
@@ -187,7 +190,7 @@
       if (!noSky) disc(sunX, sunY, sunR * 2.3, function (x, y, d) { if (on(x, y, 0.5 * (1 - d / (sunR * 2.3)))) put(x, y, P.glow) })
       disc(sunX, sunY, sunR, function (x, y) { put(x, y, P.sun) })
     } else if (phase === 'day') {
-      sunR = Math.max(2.2, rise * 0.08); sunX = Math.round(w * 0.8); sunY = Math.round(horizon * 0.2)
+      sunR = Math.max(2.2, rise * 0.08); sunX = Math.round(w * 0.8); sunY = Math.round(horizon * orb)
       if (!noSky) disc(sunX, sunY, sunR * 2.4, function (x, y, d) { if (on(x, y, 0.45 * (1 - d / (sunR * 2.4)))) put(x, y, P.glow) })
       disc(sunX, sunY, sunR, function (x, y) { put(x, y, P.sun) })
       if (!noSky) {
@@ -217,7 +220,7 @@
         put(x, y, v < 0.5 ? (on(x, y, v * 2) ? P.sun[1] : P.sun[0]) : (on(x, y, (v - 0.5) * 2) ? P.sun[2] : P.sun[1]))
       })
     } else {
-      var mr = Math.max(3, Math.round(rise * 0.12)), mx = Math.round(w * 0.79), my = Math.round(horizon * 0.2)
+      var mr = Math.max(3, Math.round(rise * 0.12)), mx = Math.round(w * 0.79), my = Math.round(horizon * orb)
       var count = noSky ? 0 : Math.round(w * horizon / 650)
       for (var si = 0; si < count; si++) {
         var sx = Math.floor(hash(si, 1) * w), sy = Math.floor(hash(si, 2) * horizon * 0.8)

@@ -13,6 +13,13 @@ struct OnboardingView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(40)
+        .background {
+            if model.settings.theme == .pixel {
+                // The first screen shows the scene off; the later, busier ones dim it.
+                let first = model.onboardingStep == 0
+                PixelBackdrop(dim: first ? 0.1 : 0.62, animated: first).ignoresSafeArea().transition(.opacity)
+            }
+        }
         .transition(.opacity)
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -20,10 +27,12 @@ struct OnboardingView: View {
 }
 
 private struct Welcome: View {
+    @Environment(AppModel.self) private var model
     var next: () -> Void
     var body: some View {
         VStack(spacing: 0) {
-            PixelLake(level: 1).frame(maxWidth: 420).padding(.bottom, 30)
+            // With the Pixel sky look the lake is already the whole background.
+            if model.settings.theme != .pixel { PixelLake(level: 1).frame(maxWidth: 420).padding(.bottom, 30) }
             Text("An AI that lives on your Mac")
                 .font(.display(44))
                 .multilineTextAlignment(.center)
@@ -38,7 +47,21 @@ private struct Welcome: View {
                 .primaryButton()
                 .controlSize(.extraLarge)
                 .keyboardShortcut(.defaultAction)
+            // The look: the Mac's own light or dark, or the pixel lake that follows the time of day.
+            Picker("Look", selection: Binding(get: { model.settings.theme }, set: { v in withAnimation(.smooth) { model.update { $0.theme = v } } })) {
+                ForEach(ThemeChoice.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 340)
+            .padding(.top, 28)
+            Text("Pixel sky changes with the time of day. You can switch any time in Settings.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 8)
         }
+        // Pixel sky: lift the words a little so the last line stays clear of the peaks and the sun.
+        .padding(.bottom, model.settings.theme == .pixel ? 110 : 0)
     }
 }
 

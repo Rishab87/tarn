@@ -72,6 +72,8 @@ final class AppModel {
         // Test hook: -TarnTheme dark forces the appearance for screenshots.
         if let raw = UserDefaults.standard.string(forKey: "TarnTheme"), let theme = ThemeChoice(rawValue: raw) { update { $0.theme = theme } }
         // Test hook: -TarnSimulateRAMGB 8 makes model picks behave like a Mac with that much memory.
+        // Test hook: -TarnOnboardingStep 2 opens onboarding on that screen, for screenshots.
+        if UserDefaults.standard.object(forKey: "TarnOnboardingStep") != nil { onboardingStep = UserDefaults.standard.integer(forKey: "TarnOnboardingStep") }
         let simGB = UserDefaults.standard.integer(forKey: "TarnSimulateRAMGB")
         if simGB > 0 {
             hw.ramBytes = Int64(simGB) << 30
@@ -138,7 +140,8 @@ final class AppModel {
         NSApp.appearance = switch settings.theme {
         case .system: nil
         case .light: NSAppearance(named: .aqua)
-        case .dark: NSAppearance(named: .darkAqua)
+        // The pixel scene is drawn with dark-page colours at every hour, so its text is always light.
+        case .dark, .pixel: NSAppearance(named: .darkAqua)
         }
     }
 

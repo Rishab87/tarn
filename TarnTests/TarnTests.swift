@@ -943,3 +943,21 @@ struct SplitModelTests {
         #expect(ModelDownloader.bytesOnDisk(items) == 60)
     }
 }
+
+@Suite("Pixel sky")
+struct PixelSkyTests {
+    @Test func everyTimeOfDayHasItsFrames() {
+        for phase in ["Dawn", "Day", "Dusk", "Night"] {
+            for i in 0..<PixelFramesView.frames {
+                #expect(NSImage(named: "Backdrop\(phase)\(i)") != nil, "Backdrop\(phase)\(i)")
+            }
+        }
+    }
+
+    @Test func theLookIsAChoiceLikeTheOthers() throws {
+        let saved = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"theme":"pixel"}"#.utf8))
+        #expect(saved.theme == .pixel)
+        #expect(ThemeChoice.allCases.map(\.label) == ["System", "Light", "Dark", "Pixel sky"])
+    }
+}
+

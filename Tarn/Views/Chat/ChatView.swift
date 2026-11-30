@@ -24,6 +24,14 @@ struct ChatView: View {
                 EmptyChatView()
             }
         }
+        .background {
+            if model.settings.theme == .pixel {
+                // The scene in full, and moving, behind an empty chat; still and dimmed behind a
+                // conversation so the words stay easy to read.
+                let talking = chat?.messages.isEmpty == false
+                PixelBackdrop(dim: talking ? 0.55 : 0, animated: !talking).ignoresSafeArea()
+            }
+        }
         .navigationTitle(chat.map { $0.messages.isEmpty ? "" : $0.title } ?? "")
         .toolbar {
             ToolbarItem(placement: .primaryAction) { WaterCounter() }
@@ -58,7 +66,8 @@ private struct EmptyChatView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 40)
             HStack(spacing: 16) {
-                PixelScene()
+                // With the Pixel sky look the mountains are already behind everything.
+                if model.settings.theme != .pixel { PixelScene() }
                 Text(Fmt.greeting(name: name)).font(.display(42))
             }
             .padding(.bottom, 26)

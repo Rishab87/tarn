@@ -39,6 +39,117 @@ struct PixelScene: View {
     }
 }
 
+/// The "Pixel sky" appearance: the website's whole scene behind the chat, lit for the time of day.
+///
+/// Four sets of pictures (dawn, day, dusk, night; 480x300) that cross-fade when the hour changes.
+/// `animated` plays a set's sixteen frames forwards then backwards, four a second, so the stars
+/// twinkle and the water shimmers; it pauses while Tarn's window isn't the active one, in Low
+/// Power Mode and with Reduce Motion on. Core Animation plays the loop, so Tarn itself does no
+/// work per frame. Without `animated` it is one still picture. `dim` darkens the scene where text
+/// sits on top.
+struct PixelBackdrop: View {
+    var dim: Double = 0
+    var animated = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var windowState
+
+    /// The pictures' size (scripts/make_scene_sprites.mjs).
+    private static let width = 480.0, height = 300.0
+
+    var body: some View {
+        // -TarnPixelAnimate YES keeps it moving in the background too, for measuring its cost.
+        let moving = animated && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && (windowState != .inactive || UserDefaults.standard.bool(forKey: "TarnPixelAnimate"))
+        TimelineView(.everyMinute) { context in
+            GeometryReader { geo in
+                // Whole screen pixels per art pixel (steps of half a point), just large enough to
+                // cover the view. The lake stays at the bottom; extra sky is cropped.
+                let pixel = max(2, (max(geo.size.width / Self.width, geo.size.height / Self.height) * 2).rounded(.up) / 2)
+                let x = (((geo.size.width - Self.width * pixel) / 2) * 2).rounded() / 2
+                let y = ((geo.size.height - Self.height * pixel) * 2).rounded() / 2
+                PixelFrames(phase: PixelTime.asset("Backdrop", at: context.date), moving: moving)
+                    .frame(width: Self.width * pixel, height: Self.height * pixel)
+                    .offset(x: x, y: y)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                    .clipped()
+            }
+        }
+        .overlay(Color.black.opacity(dim))
+        .accessibilityHidden(true)
+    }
+}
+
+/// The picture itself: a layer whose contents step through a time of day's frames.
+private struct PixelFrames: NSViewRepresentable {
+    var phase: String
+    var moving: Bool
+
+    func makeNSView(context: Context) -> PixelFramesView { PixelFramesView() }
+    func updateNSView(_ view: PixelFramesView, context: Context) { view.show(phase: phase, moving: moving) }
+}
+
+final class PixelFramesView: NSView {
+    static let frames = 16, frameSeconds = 0.25
+    private let picture = CALayer()
+    private var phase = ""
+    private var moving = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        picture.magnificationFilter = .nearest   // hard pixel edges, however large
+        picture.contentsGravity = .resize
+        picture.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer?.addSublayer(picture)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        picture.frame = bounds
+    }
+
+    // Core Animation drops a layer's animations when its view leaves the window: start again.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { apply(fade: false) }
+    }
+
+    func show(phase: String, moving: Bool) {
+        guard phase != self.phase || moving != self.moving else { return }
+        let changedHour = !self.phase.isEmpty && phase != self.phase
+        self.phase = phase
+        self.moving = moving
+        apply(fade: changedHour)
+    }
+
+    private func apply(fade: Bool) {
+        let images = (0..<Self.frames).compactMap { NSImage(named: "\(phase)\($0)")?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+        guard let still = images.first else { return }
+        if fade {
+            // The hour changed: melt from one time of day into the next.
+            let melt = CATransition()
+            melt.type = .fade
+            melt.duration = 4
+            picture.add(melt, forKey: "hour")
+        }
+        picture.removeAnimation(forKey: "frames")
+        picture.contents = still
+        guard moving, images.count > 1 else { return }
+        // Forwards then backwards, so the loop has no seam.
+        let loop = CAKeyframeAnimation(keyPath: "contents")
+        loop.values = images
+        loop.keyTimes = (0...images.count).map { NSNumber(value: Double($0) / Double(images.count)) }
+        loop.calculationMode = .discrete
+        loop.duration = Double(images.count) * Self.frameSeconds
+        loop.autoreverses = true
+        loop.repeatCount = .infinity
+        picture.add(loop, forKey: "frames")
+    }
+}
+
 /// Onboarding's lake: the same mountains, larger. While the AI downloads, the water rises in the
 /// drained bed a pixel row at a time (`level` 0…1).
 struct PixelLake: View {
