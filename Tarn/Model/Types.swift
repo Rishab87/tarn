@@ -50,6 +50,9 @@ struct AppSettings: Codable, Equatable {
     /// "What should Tarn know about you?" Read before every chat.
     var aboutYou = ""
     var webSearch = true
+    /// Searches and addresses leave out what Tarn remembers about the person (memories and
+    /// "about you") unless they typed it in that chat; places stay in (WebPrivacy.withoutMemory).
+    var keepMemoryOutOfSearches = true
     /// Let the model think step by step before answering.
     var thinking = false
     /// Unload the model after this many idle minutes. 0 = never.
@@ -101,6 +104,7 @@ struct AppSettings: Codable, Equatable {
         activeTier = (try? c.decode(Tier.self, forKey: .activeTier)) ?? d.activeTier
         aboutYou = String(((try? c.decode(String.self, forKey: .aboutYou)) ?? d.aboutYou).prefix(4000))
         webSearch = (try? c.decode(Bool.self, forKey: .webSearch)) ?? d.webSearch
+        keepMemoryOutOfSearches = (try? c.decode(Bool.self, forKey: .keepMemoryOutOfSearches)) ?? d.keepMemoryOutOfSearches
         thinking = (try? c.decode(Bool.self, forKey: .thinking)) ?? d.thinking
         let idle = (try? c.decode(Int.self, forKey: .idleUnloadMinutes)) ?? d.idleUnloadMinutes
         idleUnloadMinutes = [0, 5, 15, 30, 60].contains(idle) ? idle : d.idleUnloadMinutes

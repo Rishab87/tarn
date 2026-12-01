@@ -157,7 +157,7 @@ final class AppModel {
             updater.start(autoUpdate: settings.autoUpdate)
             if !Self.offline { Task { await checkModelUpdates() } } else { updates = fasterOffers() }
             // Load the model in the background so the first answer doesn't wait for it, unless
-            // the Mac is short of memory, hot or low on battery: then it loads on first use. With
+            // the Mac is short of memory or low on battery: then it loads on first use. With
             // no window it leaves memory again 5 minutes after its last use (Guardrails).
             if activeModelId != nil, Guardrails.mayPreload(guardMonitor.signals()), !Self.debugNoPreload { Task { try? await ensureEngine() } }
             ensureVisionAddOn()
@@ -544,7 +544,6 @@ final class AppModel {
     @ObservationIgnored private var unloading = false
     @ObservationIgnored private var foregroundAnswers = 0
     @ObservationIgnored private var memoryEpisodeTold = false
-    @ObservationIgnored private var hotEpisodeTold = false
 
     /// An answer someone is waiting for is being written: a chat, the ⌥⌘ box, a rewrite.
     var answeringForeground: Bool { !runs.isEmpty || foregroundAnswers > 0 }
@@ -608,7 +607,6 @@ final class AppModel {
         logGuard(d, s)
         #endif
         if s.memory == .normal { memoryEpisodeTold = false }
-        if s.heat != .critical { hotEpisodeTold = false }
         if backgroundPause != d.pause {
             backgroundPause = d.pause
             if d.pause == nil { files?.resumeBackground() }
@@ -617,13 +615,10 @@ final class AppModel {
         switch d.unload {
         case .now(let why): unloadModel(why)
         case .afterAnswer: unloadAfterAnswer = true
-        case .none: if unloadAfterAnswer, !s.answering { unloadModel(.memoryCritical) }
+        // Memory came back while the answer was written: keep the model.
+        case .none: if unloadAfterAnswer, !s.answering { unloadAfterAnswer = false }
         }
         if d.memoryAlert { showMemoryAlert(critical: s.memory == .critical) }
-        if d.sayHot, !hotEpisodeTold {
-            hotEpisodeTold = true
-            files?.sayHot()
-        }
         maybeTimeSpeedUp(d, s)
     }
 
@@ -933,6 +928,19 @@ final class AppModel {
         WebPrivacy.knownNames(fullName: NSFullUserName(), shortName: NSUserName(), notes: [settings.aboutYou] + memories.map(\.text))
     }
 
+    @ObservationIgnored private var memoryTermsCache: (key: [String], terms: WebPrivacy.PersonalTerms)?
+
+    /// What Tarn remembers about the person, as words to keep out of searches (empty when
+    /// Settings lets searches use it). Read again only when memories or "about you" change.
+    private var memoryTerms: WebPrivacy.PersonalTerms {
+        guard settings.keepMemoryOutOfSearches else { return WebPrivacy.PersonalTerms() }
+        let notes = [settings.aboutYou] + (settings.memoryEnabled ? memories.map(\.text) : [])
+        if let c = memoryTermsCache, c.key == notes { return c.terms }
+        let terms = WebPrivacy.personalTerms(notes: notes)
+        memoryTermsCache = (notes, terms)
+        return terms
+    }
+
     private func availableTools(_ chat: Chat) -> [Tool] {
         var tools: [Tool] = []
         if settings.webSearch { tools += [WebSearchTool(), FetchPageTool()] }
@@ -1198,11 +1206,19 @@ final class AppModel {
         let usedTool = answer.blocks.contains { if case .tool(let t) = $0 { t.name == "remember" } else { false } }
         // The 2B model saves too much noise (measured: 5 wrong saves in 21 test messages), so it only
         // saves facts when it calls `remember` itself.
-        guard !usedTool, (Catalog.model(id)?.quality ?? 0) >= 40, MemoryExtraction.worthChecking(user.text) else { return }
-        var body: [String: Any] = ["model": "tarn", "max_tokens": 160, "temperature": 0.1, "stream": false,
-                                   "messages": MemoryExtraction.prompt(userText: user.text, known: memories)]
-        if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }
-        guard let reply = try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body) else { return }
+        let quality = Catalog.model(id)?.quality ?? 0
+        guard !usedTool, quality >= 40, MemoryExtraction.worthChecking(user.text) else { return }
+        let reply: String?
+        if quality >= MemoryExtraction.continuationQuality {
+            // Facts saved earlier in this chat are left out of its system prompt (Prompt.savedInChat), so the check is told them here.
+            let here = Prompt.savedInChat(chat)
+            reply = await continueChat(chatId, instruction: MemoryExtraction.instruction(alreadySaved: memories.map(\.text).filter { here.contains($0) }),
+                                       prefill: MemoryExtraction.prefill,
+                                       maxTokens: 160, temperature: 0.1, label: "memory").map { MemoryExtraction.prefill + $0 }
+        } else {
+            reply = await ownPromptMemoryCheck(id: id, userText: user.text)
+        }
+        guard let reply else { return }
         var saved: [String] = []
         for fact in MemoryExtraction.parse(reply) {
             guard let clean = MemoryStore.normalize(fact) else { continue }
@@ -1215,6 +1231,15 @@ final class AppModel {
         guard !saved.isEmpty else { return }
         MemoryStore.save(memories)
         setMessage(chatId, messageId, persist: true) { $0.memorySaved = saved }
+    }
+
+    /// The memory check with a prompt of its own (models under MemoryExtraction.continuationQuality).
+    /// It pushes the chat out of the engine's slot, so the next turn reads the chat again.
+    private func ownPromptMemoryCheck(id: String, userText: String) async -> String? {
+        var body: [String: Any] = ["model": "tarn", "max_tokens": 160, "temperature": 0.1, "stream": false,
+                                   "messages": MemoryExtraction.prompt(userText: userText, known: memories)]
+        if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }
+        return try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body)
     }
 
     /// Streams one model turn into the message, batching UI updates to ~16 per second.
@@ -1288,7 +1313,7 @@ final class AppModel {
         if !raw.isEmpty {
             if let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] { args = obj } else { parseError = true }
         }
-        let ctx = store.chats[chatId].map { ToolContext(chat: $0, names: knownNames) }
+        let ctx = store.chats[chatId].map { ToolContext(chat: $0, names: knownNames, memory: memoryTerms, strictSearch: settings.keepMemoryOutOfSearches) }
         var block = ToolBlock(id: blockId, name: call.name, label: tool.map { t in ctx.map { t.label(args, $0) } ?? t.label(args) } ?? "Tried to use \(call.name)", args: call.args, status: .running)
         func save(_ b: ToolBlock) {
             setMessage(chatId, messageId) { m in
@@ -1360,25 +1385,73 @@ final class AppModel {
         save(block)
     }
 
+    /// The chat's request as its last turn sent it: the same system text, tools and history, so a
+    /// request that adds one turn after it (the title; the memory check on the 9B and up) reads
+    /// only that turn and leaves the chat in the engine's single slot. A request with a prompt of
+    /// its own pushes the chat out, and the engine's in-memory copy of old prompts (`--cache-ram`)
+    /// is too small to keep a chat's saved state (176 MiB for the 4B or 9B at 1,500 tokens), so
+    /// the next turn would read the whole chat again. Nil when the engine isn't ready.
+    private func continuation(_ chatId: String) -> (messages: [[String: Any]], tools: [[String: Any]])? {
+        guard case .ready(_, let ctx) = engineState, let chat = store.chats[chatId] else { return nil }
+        let tools = availableTools(chat)
+        let defs = tools.map(\.definition)
+        let toolsLen = (try? JSONSerialization.data(withJSONObject: defs).count) ?? 0
+        let system = Prompt.system(chat: chat, settings: settings, toolNames: Set(tools.map(\.name)), skills: Skills.enabled(), memories: memories)
+        let attachmentChars = Int(Double(ctx) * Prompt.charsPerToken * 0.45)
+        let history = Prompt.history(chat.liveMessages, keepFull: 2, attachmentChars: attachmentChars, timeNotes: true)
+        let budget = Prompt.budget(contextTokens: ctx).budget
+        return (Prompt.fit(system: system, history: history, toolsJSONLength: toolsLen, budget: budget), defs)
+    }
+
+    /// One short request that continues the chat with an instruction from the app: thinking off,
+    /// and the chat's tools listed (so its prompt stays the same) but never called.
+    /// `prefill` starts the reply (llama-server continues an assistant message that comes last).
+    private func continueChat(_ chatId: String, instruction: String, prefill: String? = nil, maxTokens: Int, temperature: Double, label: String) async -> String? {
+        guard case .ready(let id, _) = engineState, let (messages, defs) = continuation(chatId) else { return nil }
+        var turn: [[String: Any]] = [["role": "user", "content": instruction]]
+        if let prefill { turn.append(["role": "assistant", "content": prefill]) }
+        var body: [String: Any] = ["model": "tarn", "max_tokens": maxTokens, "temperature": temperature, "stream": false, "cache_prompt": true,
+                                   "messages": messages + turn]
+        if !defs.isEmpty {
+            // Listed so the prompt stays the chat's own; "none" so the reply can't be a tool call
+            // (llama-server keeps them in the prompt: measured, the read stays a few hundred tokens).
+            body["tools"] = defs
+            body["tool_choice"] = "none"
+            body["parallel_tool_calls"] = false
+        }
+        if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }
+        engine.markActive()
+        defer { engine.markActive() }
+        #if DEBUG
+        let log: (([String: Any]) -> Void)? = { [weak self] t in
+            self?.tourLog(String(format: "READ %@ prompt=%d cached=%d %.2fs", label, t["prompt_n"] as? Int ?? -1, t["cache_n"] as? Int ?? -1, (t["prompt_ms"] as? Double ?? 0) / 1000))
+        }
+        #else
+        let log: (([String: Any]) -> Void)? = nil
+        #endif
+        return try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body, timings: log)
+    }
+
     private func nameChat(_ chatId: String) async {
         guard let first = store.chats[chatId]?.messages.first(where: { $0.role == .user }) else { return }
-        var title = first.text.split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ")
-        title = String(title.prefix(60))
-        if case .ready(let id, _) = engineState {
-            var body: [String: Any] = [
-                "model": "tarn", "max_tokens": 24, "temperature": 0.3, "stream": false,
-                "messages": [
-                    ["role": "system", "content": "You write short titles for conversations. Reply with the title only: 2 to 6 words, no quotes, no punctuation at the end."],
-                    ["role": "user", "content": "Title for a conversation that starts with:\n\n\(first.text.prefix(1500))"],
-                ],
-            ]
+        var title = String(first.text.split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ").prefix(60))
+        guard case .ready(let id, _) = engineState else { return renameIfNew(chatId, title) }
+        let reply: String?
+        if (Catalog.model(id)?.quality ?? 0) >= ChatTitle.continuationQuality {
+            reply = await continueChat(chatId, instruction: ChatTitle.instruction, maxTokens: 24, temperature: 0.3, label: "title")
+        } else {
+            var body: [String: Any] = ["model": "tarn", "max_tokens": 24, "temperature": 0.3, "stream": false, "messages": [
+                ["role": "system", "content": ChatTitle.ownSystem],
+                ["role": "user", "content": "Title for a conversation that starts with:\n\n\(first.text.prefix(1500))"],
+            ]]
             if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }
-            if let t = try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body) {
-                let clean = t.replacing(/(?s)<think>.*?<\/think>/, with: "").replacing(/["“”*#]/, with: "")
-                    .split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-                if !clean.isEmpty, clean.count <= 80 { title = clean.hasSuffix(".") || clean.hasSuffix("!") ? String(clean.dropLast()) : clean }
-            }
+            reply = try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body)
         }
+        if let reply, let clean = ChatTitle.clean(reply) { title = clean }
+        renameIfNew(chatId, title)
+    }
+
+    private func renameIfNew(_ chatId: String, _ title: String) {
         if store.chats[chatId]?.title == "New chat" { renameChat(chatId, title.isEmpty ? "Untitled chat" : title) }
     }
 
@@ -1651,7 +1724,7 @@ final class AppModel {
     }
 
     /// Simulated signals for checking the guardrails in the running app without stressing the Mac:
-    ///   -TarnSimMemory normal|warning|critical  -TarnSimHeat nominal|fair|serious|critical
+    ///   -TarnSimMemory normal|warning|critical  -TarnSimFreePercent 4 (free-memory share, 0–100)
     ///   -TarnSimBattery 10 (on battery at 10%)  -TarnSimLowPower YES  -TarnSimNoWindow YES
     ///   -TarnSimAt 3        apply them this many seconds after the model is first ready (else at launch)
     ///   -TarnSimThenAsk "q" after the guardrails unload the model, ask this and log the time to the first word
@@ -1662,9 +1735,7 @@ final class AppModel {
         let d = UserDefaults.standard
         var sim = GuardMonitor.Simulation()
         if let m = d.string(forKey: "TarnSimMemory") { sim.memory = ["normal": .normal, "warning": .warning, "critical": .critical][m] }
-        if let h = d.string(forKey: "TarnSimHeat") {
-            sim.heat = ["nominal": .nominal, "fair": .fair, "serious": .serious, "critical": .critical][h] as ProcessInfo.ThermalState?
-        }
+        if d.object(forKey: "TarnSimFreePercent") != nil { sim.freePercent = d.integer(forKey: "TarnSimFreePercent") }
         if d.object(forKey: "TarnSimBattery") != nil { sim.batteryPercent = d.integer(forKey: "TarnSimBattery") }
         if d.object(forKey: "TarnSimLowPower") != nil { sim.lowPower = d.bool(forKey: "TarnSimLowPower") }
         sim.noWindow = d.bool(forKey: "TarnSimNoWindow")
@@ -1672,7 +1743,7 @@ final class AppModel {
         let at = d.double(forKey: "TarnSimAt")
         let apply = { [weak self] in
             guard let self else { return }
-            self.guardLog("SIM memory=\(sim.memory.map { "\($0)" } ?? "real") heat=\(sim.heat.map(Guardrails.heatName) ?? "real") battery=\(sim.batteryPercent.map(String.init) ?? "real") lowPower=\(sim.lowPower.map(String.init) ?? "real") noWindow=\(sim.noWindow)")
+            self.guardLog("SIM memory=\(sim.memory.map { "\($0)" } ?? "real") free=\(sim.freePercent.map { "\($0)%" } ?? "real") battery=\(sim.batteryPercent.map(String.init) ?? "real") lowPower=\(sim.lowPower.map(String.init) ?? "real") noWindow=\(sim.noWindow)")
             self.guardMonitor.simulation = sim
             self.guardMonitor.memoryChanged()
         }
@@ -1761,7 +1832,7 @@ final class AppModel {
     private func logGuard(_ d: GuardDecision, _ s: GuardSignals) {
         guard guardMonitor.simulation.active || UserDefaults.standard.bool(forKey: "TarnGuardLog") else { return }
         let battery = s.onBattery ? "\(s.batteryPercent.map(String.init) ?? "?")%" : "plugged"
-        let line = "GUARD memory=\(s.memory)\(s.memory == .normal ? "" : s.memorySeconds >= Guardrails.criticalSeconds ? "(held)" : "(new)") heat=\(Guardrails.heatName(s.heat)) battery=\(battery) lowPower=\(s.lowPower) answering=\(s.answering) window=\(s.windowVisible) loaded=\(s.modelLoaded) -> pause=\(d.pause?.rawValue ?? "-") cancel=\(d.cancelBackground) unload=\(d.unload) alert=\(d.memoryAlert) hot=\(d.sayHot)"
+        let line = "GUARD memory=\(s.memory)\(s.memory == .normal ? "" : s.memorySeconds >= Guardrails.criticalSeconds ? "(held)" : "(new)") free=\(s.freeMemoryPercent.map { "\($0)%" } ?? "?") battery=\(battery) lowPower=\(s.lowPower) answering=\(s.answering) window=\(s.windowVisible) loaded=\(s.modelLoaded) -> pause=\(d.pause?.rawValue ?? "-") cancel=\(d.cancelBackground) unload=\(d.unload) alert=\(d.memoryAlert)"
         if line != lastGuardLine { lastGuardLine = line; guardLog(line) }
     }
 

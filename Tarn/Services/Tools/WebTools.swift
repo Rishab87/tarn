@@ -130,10 +130,18 @@ struct WebSearchTool: Tool {
     func label(_ args: [String: Any]) -> String { "Searched the web for “\((args["query"] as? String ?? "").prefix(80))”" }
 
     /// What actually leaves the Mac for this call: the model's query without the person's
-    /// details. The label and the request both use it, so the chat shows exactly what was sent.
+    /// details, then without what Tarn remembers about them (unless typed in this chat). The
+    /// label and the request both use it, so the chat shows exactly what was sent.
     static func outgoing(_ args: [String: Any], _ ctx: ToolContext) -> WebPrivacy.Scrubbed {
         let query = String((args["query"] as? String ?? "").prefix(300)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return WebPrivacy.scrub(query, names: ctx.names, typed: WebPrivacy.typed(ctx.chat))
+        let typed = WebPrivacy.typed(ctx.chat)
+        var q = WebPrivacy.scrub(query, names: ctx.names, typed: typed)
+        guard !q.nothingLeft else { return q }
+        let m = WebPrivacy.withoutMemory(q.text, terms: WebPrivacy.keptOut(ctx), typed: typed)
+        q.text = m.text
+        q.nothingLeft = m.nothingLeft
+        q.fromMemory = m.removed
+        return q
     }
 
     func label(_ args: [String: Any], _ ctx: ToolContext) -> String {
@@ -158,17 +166,20 @@ struct WebSearchTool: Tool {
         _ = try args.string("query")
         let q = Self.outgoing(args, ctx)
         if q.nothingLeft {
-            WebPrivacy.log("SEARCH-BLOCKED removed=\(q.removed)")
-            return Self.notSent
+            WebPrivacy.log("SEARCH-BLOCKED removed=\(q.removed) memory=\(q.fromMemory)")
+            return Self.notSent + (q.fromMemory.isEmpty ? "" : "\n" + WebPrivacy.leftOutNote(q.fromMemory))
         }
-        WebPrivacy.log("SEARCH sent=\"\(q.text)\" removed=\(q.removed)")
+        WebPrivacy.log("SEARCH sent=\"\(q.text)\" removed=\(q.removed) memory=\(q.fromMemory)")
         let req = Self.request(for: q.text)
         let session = WebPrivacy.session()
         defer { session.finishTasksAndInvalidate() }
         guard let (data, res) = try? await session.data(for: req) else { throw ToolFailure("Web search is unreachable. Check the internet connection.") }
         guard (res as? HTTPURLResponse)?.statusCode == 200 else { throw ToolFailure("Web search is unavailable right now. Try again in a minute.") }
         let results = DuckDuckGo.parse(String(decoding: data, as: UTF8.self))
-        let note = q.removed.isEmpty ? "" : "Personal details were left out; searched for “\(q.text)”.\n\n"
+        var notes: [String] = []
+        if !q.removed.isEmpty { notes.append("Personal details were left out; searched for “\(q.text)”.") }
+        if !q.fromMemory.isEmpty { notes.append(WebPrivacy.leftOutNote(q.fromMemory) + (q.removed.isEmpty ? " Searched for “\(q.text)”." : "")) }
+        let note = notes.isEmpty ? "" : notes.joined(separator: "\n") + "\n\n"
         if results.isEmpty { return note + "No results found." }
         return note + results.enumerated().map { "\($0.offset + 1). \($0.element.title)\n\($0.element.url)\n\($0.element.snippet)" }.joined(separator: "\n\n")
     }
@@ -187,13 +198,13 @@ struct FetchPageTool: Tool {
     /// An address nobody gave Tarn (the model made it up, or a page told it to) is opened only
     /// after the person agrees, each time: the card has no "allow for this chat".
     func approval(_ args: [String: Any], _ ctx: ToolContext) -> ApprovalRequest? {
-        guard let raw = args["url"] as? String, case .ask(let url) = WebPrivacy.openDecision(raw, chat: ctx.chat, names: ctx.names) else { return nil }
+        guard let raw = args["url"] as? String, case .ask(let url) = WebPrivacy.openDecision(raw, chat: ctx.chat, names: ctx.names, memory: WebPrivacy.keptOut(ctx)) else { return nil }
         return ApprovalRequest(title: "Open \(WebPrivacy.shortAddress(url))?", detail: url, onlyOnce: true)
     }
 
     func run(_ args: [String: Any], _ ctx: ToolContext) async throws -> String {
         let start: String
-        switch WebPrivacy.openDecision(try args.string("url"), chat: ctx.chat, names: ctx.names) {
+        switch WebPrivacy.openDecision(try args.string("url"), chat: ctx.chat, names: ctx.names, memory: WebPrivacy.keptOut(ctx)) {
         case .refuse(let why):
             WebPrivacy.log("OPEN-REFUSED \(args["url"] as? String ?? "")")
             throw ToolFailure(why)

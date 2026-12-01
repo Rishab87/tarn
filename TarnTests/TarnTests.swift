@@ -417,15 +417,119 @@ struct MemoryTests {
         #expect(!MemoryExtraction.worthChecking("What's 2+2?"))
     }
 
-    @Test func recallsRelevantMemoriesFirst() {
-        var items: [MemoryItem] = []
-        for t in ["Has a dog named Bruno.", "Is vegetarian.", "Lives in Pune.", "Works as a nurse."] { items = MemoryStore.adding(t, to: items).items }
-        let ranked = MemoryStore.ranked(items, for: "Suggest a vegetarian dinner recipe")
-        #expect(ranked.first?.text == "Is vegetarian.")
-        let section = MemoryStore.promptSection(items + MemoryStore.adding("Is learning fingerstyle guitar and practices daily.", to: []).items, query: "What should I practice this week?") ?? ""
-        #expect(section.contains("Always respect these whenever they apply:\n- Is vegetarian.\nProbably relevant to this message:\n- Is learning fingerstyle guitar and practices daily.\nOther things you know:"))
-        #expect(MemoryStore.promptSection(items, query: "walk my dogs")?.contains("relevant to this message:\n- Has a dog named Bruno.") == true)
-        #expect(MemoryStore.sameWord("learn", "learning") && MemoryStore.sameWord("practice", "practising") && !MemoryStore.sameWord("cat", "category"))
+    /// Replies seen from the 4B and 9B when the memory check is a turn of the chat started with "[".
+    @Test func extractionReadsUnquotedLists() {
+        #expect(MemoryExtraction.parse("[Has a cat named Pixel.]") == ["Has a cat named Pixel."])
+        #expect(MemoryExtraction.parse("[Is vegan.\nIs training for a half marathon in March.]") == ["Is vegan.", "Is training for a half marathon in March."])
+        #expect(MemoryExtraction.parse("[Has a partner named Sam. Has a nut allergy.]") == ["Has a partner named Sam.", "Has a nut allergy."])
+        #expect(MemoryExtraction.parse("[Has a partner named Sam.]\n[Has a nut allergy.]") == ["Has a partner named Sam.", "Has a nut allergy."])
+        #expect(MemoryExtraction.parse(#"[["Has a daughter named Meera."]]"#) == ["Has a daughter named Meera."])
+        #expect(MemoryExtraction.parse("[Is learning the guitar that's acoustic.]") == ["Is learning the guitar that's acoustic."])
+        for empty in ["[ ]", "[[]]", "[None]", "[No facts to save.]", "[No lasting facts about the user were mentioned in this message.]", "[No new facts to save.]"] {
+            #expect(MemoryExtraction.parse(empty).isEmpty, "\(empty)")
+        }
+        #expect(MemoryExtraction.parse("[No longer eats meat.]") == ["No longer eats meat."])
+        // Which models ask as a turn of the chat: the 9B and up; the 4B keeps its own prompt.
+        #expect(Catalog.model("qwen3.5-9b").map { $0.quality >= MemoryExtraction.continuationQuality } == true)
+        #expect(Catalog.model("qwen3.5-4b").map { $0.quality >= MemoryExtraction.continuationQuality } == false)
+        #expect(MemoryExtraction.instruction().contains("don't call any tool") && MemoryExtraction.prefill == "[")
+        #expect(!MemoryExtraction.instruction().contains("Already saved"))
+        let told = MemoryExtraction.instruction(alreadySaved: ["Has a new puppy."])
+        #expect(told.contains("Already saved from this conversation (don't repeat these):\n- Has a new puppy.\n\nReply with only a JSON array"))
+    }
+
+    @Test func chatTitlesAreCleaned() {
+        #expect(ChatTitle.clean("\"Sourdough Starter Basics.\"") == "Sourdough Starter Basics")
+        #expect(ChatTitle.clean("Title: **TCP vs UDP**") == "TCP vs UDP")
+        #expect(ChatTitle.clean("\n\nPhotosynthèse expliquée\n") == "Photosynthèse expliquée")
+        #expect(ChatTitle.clean("<think>x</think>Kyoto Budget Trip") == "Kyoto Budget Trip")
+        // The answer going on instead of a title: the caller keeps the first words of the message.
+        #expect(ChatTitle.clean("Yellow leaves on tomato plants usually point to one of these issues:") == nil)
+        #expect(ChatTitle.clean("") == nil)
+        #expect(!ChatTitle.instruction.contains("\"") && ChatTitle.instruction.contains("at most five words"))
+        #expect(Catalog.model("qwen3.5-2b").map { $0.quality < ChatTitle.continuationQuality } == true)
+        #expect(Catalog.model("qwen3.5-4b").map { $0.quality >= ChatTitle.continuationQuality } == true)
+    }
+
+    @Test func memoriesComeInAFixedOrder() {
+        // Saved one after another: the dog first, the guitar last.
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let texts = ["Has a dog named Bruno.", "Is vegetarian.", "Lives in Pune.", "Works as a nurse.", "Is learning fingerstyle guitar and practices daily."]
+        let items = texts.enumerated().map { MemoryItem(id: "m\($0.offset)", text: $0.element, createdAt: t0.addingTimeInterval(Double($0.offset) * 60)) }
+        let section = MemoryStore.promptSection(items) ?? ""
+        // Constraints first, then the rest in the order they were saved; no regrouping per message.
+        #expect(section.contains("Always respect these whenever they apply:\n- Is vegetarian.\nOther things you know:\n- Has a dog named Bruno.\n- Lives in Pune.\n- Works as a nurse.\n- Is learning fingerstyle guitar and practices daily."))
+        #expect(!section.contains("relevant to this message"))
+        // However the list happens to be stored.
+        #expect(MemoryStore.promptSection(items.reversed()) == section)
+        #expect(MemoryStore.promptSection(items.shuffled()) == section)
+    }
+
+    @Test func tooManyMemoriesKeepConstraintsAndTheNewest() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var items = (0..<60).map { MemoryItem(id: String(format: "m%02d", $0), text: "Fact number \($0) about the user.", createdAt: t0.addingTimeInterval(Double($0))) }
+        items.append(MemoryItem(id: "old", text: "Is allergic to peanuts.", createdAt: t0.addingTimeInterval(-1000)))
+        let section = MemoryStore.promptSection(items) ?? ""
+        #expect(section.contains("- Is allergic to peanuts."))
+        #expect(section.contains("- Fact number 59 about the user."))
+        #expect(!section.contains("- Fact number 0 about the user."))
+        #expect(section.components(separatedBy: "\n- ").count - 1 == MemoryStore.promptItems)
+    }
+
+    /// The point of the fixed order: with the same memories, the system prompt is the same bytes
+    /// on every turn, whatever the newest message is about, so llama-server reuses the whole chat.
+    @Test func systemPromptIsIdenticalAcrossTurns() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let memories = ["Has a dog named Bruno.", "Is vegetarian.", "Lives in Pune.", "Works night shifts as a nurse.", "Is studying for CA finals in May."]
+            .enumerated().map { MemoryItem(id: "m\($0.offset)", text: $0.element, createdAt: t0.addingTimeInterval(Double($0.offset))) }
+        var settings = AppSettings()
+        settings.memoryEnabled = true
+        let tools: Set<String> = ["remember", "forget", "search_past_chats", "web_search", "fetch_page"]
+        let turns = ["Hi there", "Suggest a dinner for tonight", "Where can I walk my dog in Pune?", "How do I study for CA finals?",
+                     "Any tips for night shifts?", "Thanks!", "Something about Bruno", "Plan my weekend"]
+        var chat = Chat(id: "c", title: "New chat", createdAt: t0, updatedAt: t0)
+        var prompts: [String] = []
+        for (i, text) in turns.enumerated() {
+            chat.messages.append(Message(id: "u\(i)", role: .user, createdAt: t0.addingTimeInterval(Double(i) * 120), text: text))
+            prompts.append(Prompt.system(chat: chat, settings: settings, toolNames: tools, skills: [], memories: memories, now: t0))
+            chat.messages.append(Message(id: "a\(i)", role: .assistant, createdAt: t0.addingTimeInterval(Double(i) * 120 + 5), blocks: [.text("Sure.")]))
+        }
+        #expect(Set(prompts).count == 1)
+        #expect(prompts[0].contains("- Has a dog named Bruno."))
+        // A newly saved memory changes it, once.
+        let more = memories + [MemoryItem(id: "m9", text: "Has a cat named Mochi.", createdAt: t0.addingTimeInterval(99))]
+        let after = Prompt.system(chat: chat, settings: settings, toolNames: tools, skills: [], memories: more, now: t0)
+        #expect(after != prompts[0])
+        chat.messages.append(Message(id: "u9", role: .user, createdAt: t0.addingTimeInterval(9999), text: "And my cat?"))
+        #expect(Prompt.system(chat: chat, settings: settings, toolNames: tools, skills: [], memories: more, now: t0) == after)
+    }
+
+    /// Facts saved from this chat are already in it: the system prompt stays the same when the
+    /// memory check or `remember` saves one, and they come back once summarized away.
+    @Test func factsSavedInThisChatDontChangeItsSystemPrompt() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let before = [MemoryItem(id: "m0", text: "Has a dog named Bruno.", createdAt: t0)]
+        var settings = AppSettings()
+        settings.memoryEnabled = true
+        var chat = Chat(id: "c", title: "New chat", createdAt: t0, updatedAt: t0)
+        chat.messages = [Message(id: "u0", role: .user, createdAt: t0, text: "I'm a nurse in Pune. Any tips for night shifts?"),
+                         Message(id: "a0", role: .assistant, createdAt: t0, blocks: [.text("Sure.")], status: .done)]
+        let turn1 = Prompt.system(chat: chat, settings: settings, toolNames: ["remember"], skills: [], memories: before, now: t0)
+        // The memory check saved two facts after the first answer; the model saved one with remember in the next.
+        chat.messages[1].memorySaved = ["Is a nurse in Pune.", "Works night shifts."]
+        var a1 = Message(id: "a1", role: .assistant, createdAt: t0, status: .done)
+        a1.blocks = [.tool(ToolBlock(id: "t", name: "remember", label: "", args: #"{"fact":"Has a cat named Mochi."}"#, status: .done, result: "Saved to memory.")), .text("Noted.")]
+        chat.messages += [Message(id: "u1", role: .user, createdAt: t0, text: "Also I have a cat, Mochi."), a1]
+        let after = before + ["Is a nurse in Pune.", "Works night shifts.", "Has a cat named Mochi."].enumerated().map {
+            MemoryItem(id: "n\($0.offset)", text: $0.element, createdAt: t0.addingTimeInterval(Double($0.offset + 1)))
+        }
+        #expect(Prompt.system(chat: chat, settings: settings, toolNames: ["remember"], skills: [], memories: after, now: t0) == turn1)
+        // Another chat sees them.
+        let other = Chat(id: "d", title: "New chat", createdAt: t0, updatedAt: t0)
+        #expect(Prompt.system(chat: other, settings: settings, toolNames: ["remember"], skills: [], memories: after, now: t0).contains("- Has a cat named Mochi."))
+        // Summarized away: back in the prompt (which changes then anyway, for the summary).
+        chat.compaction = ChatCompaction(summary: "The user is a nurse in Pune.", throughId: "a1", createdAt: t0)
+        #expect(Prompt.system(chat: chat, settings: settings, toolNames: ["remember"], skills: [], memories: after, now: t0).contains("- Works night shifts."))
     }
 
     @Test func searchesPastChats() {

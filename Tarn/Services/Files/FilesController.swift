@@ -43,7 +43,7 @@ final class FilesController {
     /// The file being read right now; nil when the index is idle.
     var indexing: String?
     var queuedCount = 0
-    /// Why reading files for the index is waiting (Low Power Mode, heat, battery, memory).
+    /// Why reading files for the index is waiting (Low Power Mode, battery, memory).
     var pausedReason: PauseReason?
     @ObservationIgnored private(set) var index: FileIndex?
     @ObservationIgnored private var watcher: FolderWatcher?
@@ -231,7 +231,7 @@ final class FilesController {
         }
         for i in 0..<min(3, urls.count) { startRead(i) }
         for i in urls.indices {
-            // Low memory, heat, a low battery or Low Power Mode: wait (the window says why).
+            // Low memory, a low battery or Low Power Mode: wait (the window says why).
             while model?.backgroundPause != nil, !Task.isCancelled { try? await Task.sleep(for: .seconds(2)) }
             if Task.isCancelled { break }
             startRead(i + 3)
@@ -575,13 +575,6 @@ final class FilesController {
     /// The pause is over: carry on with what waited.
     func resumeBackground() {
         if engineIsUp { drainRenames() }
-    }
-
-    /// The Mac is very hot. Say so where the person would look: the Files window shows the pause
-    /// line, and screenshots waiting for a name get the notice that job already shows.
-    func sayHot() {
-        guard !renameQueue.isEmpty, model?.settings.autoRename == true else { return }
-        TidyNotice.show(title: "Your Mac is hot", detail: "Tarn will name new screenshots when it cools down.")
     }
 
     // MARK: - Naming new screenshots

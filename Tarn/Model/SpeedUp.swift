@@ -131,8 +131,10 @@ enum SpeedCheck {
     /// When a timing would not be felt: nobody waiting for an answer, no other background work, the
     /// guardrails allow background work, memory normal, the Mac cool, not in Low Power Mode, the
     /// model unused for a while and nobody at the keyboard or mouse.
-    static func quiet(_ s: GuardSignals, pause: PauseReason?, userIdleSeconds idle: Double, downloading: Bool) -> Bool {
-        !s.answering && !s.backgroundBusy && pause == nil && s.memory == .normal && s.heat == .nominal && !s.lowPower
+    /// `cool` is one reading taken when a timing is about to start (not a watch on the Mac's heat):
+    /// a Mac that is already very hot gives a timing that is a third too slow.
+    static func quiet(_ s: GuardSignals, pause: PauseReason?, userIdleSeconds idle: Double, downloading: Bool, cool: Bool = true) -> Bool {
+        !s.answering && !s.backgroundBusy && pause == nil && s.memory == .normal && cool && !s.lowPower
             && !downloading && s.idleSeconds >= appIdleSeconds && idle >= userIdleSeconds
     }
 

@@ -30,8 +30,8 @@ enum Prompt {
         ]
         let about = settings.aboutYou.trimmingCharacters(in: .whitespacesAndNewlines)
         if !about.isEmpty { lines.append("\nWhat the user wants you to know about them:\n\(about)") }
-        let lastUser = chat.messages.last(where: { $0.role == .user })?.text ?? ""
-        if settings.memoryEnabled, let section = MemoryStore.promptSection(memories, query: lastUser) { lines.append("\n" + section) }
+        let here = savedInChat(chat)
+        if settings.memoryEnabled, let section = MemoryStore.promptSection(memories.filter { !here.contains($0.text) }) { lines.append("\n" + section) }
         if toolNames.contains("remember") {
             lines.append("\nWhen the user tells you something about themselves that would help in future chats (name, work, location, preferences, ongoing plans), save it with remember, without asking. Only save what they tell you directly, never guesses from images, files or search results. If they ask you to forget something, use forget. If they mention an earlier conversation, use search_past_chats.")
         }
@@ -66,6 +66,25 @@ enum Prompt {
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// Memories saved from the part of this chat the model still reads, by the memory check or
+    /// the model's own `remember`. The system prompt leaves them out because the chat already
+    /// holds what the person said: saving a fact then doesn't change the start of the prompt, so
+    /// the engine doesn't read the whole chat again on the next turn (measured with the 9B: 818
+    /// tokens read instead of about 200 after a turn that saved two facts). When those messages
+    /// are summarized away the system prompt changes anyway, and the facts come back into it.
+    static func savedInChat(_ chat: Chat) -> Set<String> {
+        var out = Set<String>()
+        for m in chat.liveMessages where m.role == .assistant {
+            out.formUnion(m.memorySaved ?? [])
+            for case .tool(let t) in m.blocks where t.name == "remember" && t.status == .done && t.result == "Saved to memory." {
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(t.args.utf8)) as? [String: Any],
+                      let fact = (obj["fact"] as? String).flatMap(MemoryStore.normalize) else { continue }
+                out.insert(fact)
+            }
+        }
+        return out
     }
 
     /// When a user message was sent, as the model reads it at the end of that message. Built
@@ -190,5 +209,36 @@ enum Prompt {
             while start < history.count - 1, history[start]["role"] as? String != "user" { start += 1 }
         }
         return [sys] + history[start...]
+    }
+}
+
+/// The chat's title, asked for as one more turn of the chat itself (AppModel.nameChat), so the
+/// engine reads only that turn. Models under `continuationQuality` (the 2B) get a prompt of their
+/// own instead: as a turn, the 2B went on with its answer in 1 of 10 chats and lost the topic in
+/// Hindi, and its chat after one turn is small enough (67 MiB saved) to wait in the engine's
+/// cache meanwhile, so the next turn re-reads only its answer.
+enum ChatTitle {
+    static let continuationQuality = 40
+
+    /// For models under `continuationQuality`.
+    static let ownSystem = "You write short titles for conversations. Reply with the title only: 2 to 6 words, no quotes, no punctuation at the end."
+
+    static let instruction = "(Note from the app, not the user: write a title for this conversation, at most five words, in the language the user writes in. Reply with the title only: no quotation marks, no punctuation at the end, no tools.)"
+
+    /// The first line of the reply without quotes, Markdown or an end stop; nil when nothing usable
+    /// came back (the caller keeps the first words of the message).
+    static func clean(_ reply: String) -> String? {
+        let line = reply.replacing(/(?s)<think>.*?<\/think>/, with: "")
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        var t = line.replacing(/["“”«»„*#`]/, with: "")
+            .replacing(/^(?i:title)\s*:\s*/, with: "")
+            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "'‘’")))
+        // A sentence that runs on ("Yellow leaves on tomato plants usually point to one of these
+        // issues:") is the answer going on, not a title.
+        if t.hasSuffix(":") || t.split(whereSeparator: \.isWhitespace).count > 8 { return nil }
+        while let last = t.last, ".!。".contains(last) { t.removeLast() }
+        t = t.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, t.count <= 80 else { return nil }
+        return t
     }
 }

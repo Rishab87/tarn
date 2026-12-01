@@ -241,8 +241,7 @@ struct SpeedCheckTests {
         #expect(!SpeedCheck.quiet(busy, pause: nil, userIdleSeconds: 120, downloading: false))
         busy = s; busy.idleSeconds = 30
         #expect(!SpeedCheck.quiet(busy, pause: nil, userIdleSeconds: 120, downloading: false))
-        busy = s; busy.heat = .fair
-        #expect(!SpeedCheck.quiet(busy, pause: nil, userIdleSeconds: 120, downloading: false))
+        #expect(!SpeedCheck.quiet(s, pause: nil, userIdleSeconds: 120, downloading: false, cool: false))
         busy = s; busy.memory = .warning
         #expect(!SpeedCheck.quiet(busy, pause: nil, userIdleSeconds: 120, downloading: false))
         busy = s; busy.lowPower = true

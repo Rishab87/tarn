@@ -96,6 +96,12 @@ extension AppModel {
 
     /// Called with every guardrail decision (at least every 20 seconds). Starts a timing of the
     /// active model when it has never been timed with this file and engine, and nothing would feel it.
+    /// Read once, when a timing is about to start: not hot enough to spoil the numbers.
+    static var coolEnoughToTime: Bool {
+        let t = ProcessInfo.processInfo.thermalState
+        return t == .nominal || t == .fair
+    }
+
     func maybeTimeSpeedUp(_ d: GuardDecision, _ s: GuardSignals) {
         guard speedCheckTask == nil, settings.onboarded, let id = activeModelId,
               let model = Catalog.model(id), model.mtp != nil,
@@ -115,7 +121,7 @@ extension AppModel {
             signals.idleSeconds = .infinity
             userIdle = .infinity
         }
-        guard SpeedCheck.quiet(signals, pause: d.pause, userIdleSeconds: userIdle, downloading: download != .idle) else { return }
+        guard SpeedCheck.quiet(signals, pause: d.pause, userIdleSeconds: userIdle, downloading: download != .idle, cool: Self.coolEnoughToTime) else { return }
         debugTimedOnce = true
         let wasLoaded = engineState.modelId == id && { if case .ready = engineState { true } else { false } }()
         speedCheckTask = Task { [weak self] in
