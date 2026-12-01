@@ -91,8 +91,10 @@ enum ModelFit {
     /// Where a model's weights land: the share in each pool, fastest pool first, or nil if the
     /// model doesn't fit. The KV cache and buffers must sit in the first pool, where the work
     /// happens; weights fill what is left of it and spill into the next pools.
-    static func placement(_ m: CatalogModel, context: Int, profile: HardwareProfile) -> [Double]? {
-        let extras = footprint(m, context: context) - m.file.size
+    /// `extraBytes` is memory beyond the usual footprint that must also sit in the first pool
+    /// (the faster-answers heads' buffers; see SpeedUp.swift).
+    static func placement(_ m: CatalogModel, context: Int, profile: HardwareProfile, extraBytes: Int64 = 0) -> [Double]? {
+        let extras = footprint(m, context: context) - m.file.size + extraBytes
         guard let first = profile.pools.first, extras <= first.budgetBytes else { return nil }
         var left = m.file.size
         var shares: [Double] = []

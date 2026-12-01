@@ -21,6 +21,10 @@ final class AppModel {
     var engineState: EngineState = .stopped
     var updates: [ModelUpdate] = []
     var dismissedUpdates: Set<String> = []
+    /// This Mac's faster-answers timings per model (AppModel+SpeedUp.swift).
+    var speedChecks: [String: SpeedCheckResult] = [:]
+    @ObservationIgnored var speedCheckTask: Task<Void, Never>?
+    @ObservationIgnored var debugTimedOnce = false
     var summaries: [ChatSummary] = []
     /// Sidebar folders, sorted by name.
     var groups: [ChatGroup] = []
@@ -119,6 +123,7 @@ final class AppModel {
             Catalog.model(m.id) != nil && m.fileNames.allSatisfy { FileManager.default.fileExists(atPath: Paths.models.appendingPathComponent($0).path) }
         }
         persistInstalled()
+        speedChecks = SpeedCheckStore.load()
         summaries = store.summaries
         groups = store.groups
         skills = Skills.list()
@@ -146,7 +151,7 @@ final class AppModel {
         for c in connectors where c.enabled { connect(c) }
         if settings.onboarded {
             updater.start(autoUpdate: settings.autoUpdate)
-            if !Self.offline { Task { await checkModelUpdates() } }
+            if !Self.offline { Task { await checkModelUpdates() } } else { updates = fasterOffers() }
             // Load the model in the background so the first answer doesn't wait for it, unless
             // the Mac is short of memory, hot or low on battery: then it loads on first use. With
             // no window it leaves memory again 5 minutes after its last use (Guardrails).
@@ -301,9 +306,11 @@ final class AppModel {
         #if DEBUG
         if UserDefaults.standard.object(forKey: "TarnIdleSeconds") != nil { idle = UserDefaults.standard.integer(forKey: "TarnIdleSeconds") }
         #endif
+        // Someone needs the model: a faster-answers timing in progress gives way at once.
+        cancelSpeedCheck()
         try await engine.ensure(Engine.Config(modelId: id, modelPath: Paths.models.appendingPathComponent(m.fileName),
                                               contextTokens: contextFor(id), idleSeconds: idle, visionPath: vision,
-                                              fitToDevice: needsFit(id)))
+                                              fitToDevice: needsFit(id), draftTokens: draftTokens(for: id)))
         return id
     }
 
@@ -332,7 +339,10 @@ final class AppModel {
         guard let model = Catalog.model(modelId) else { return }
         if download.modelId == modelId, download.isVision == vision, case .downloading = download { return }
         if case .downloading = download { pauseDownload() }
-        let update = isUpdate && !vision ? updates.first { $0.modelId == modelId && $0.kind == .file } : nil
+        // An update of an installed model (an improved file, or its faster build). "Resume" on an
+        // installed model can only be resuming one, so it stays an update.
+        let update = !vision && (isUpdate || isInstalled(modelId))
+            ? updates.first { $0.modelId == modelId && ($0.kind == .file || $0.kind == .faster) } : nil
         if vision && model.vision == nil { return }
         // The files to fetch: the vision add-on, an improved copy of the model's file, or the
         // model itself (several numbered parts when it is over 50 GB).
@@ -340,18 +350,19 @@ final class AppModel {
         if vision {
             files = [ModelDownloadItem(url: model.visionURL!, fileName: "\(model.id).mmproj.gguf", size: model.vision!.size, sha256: model.vision!.sha256)]
         } else if let update {
-            files = [ModelDownloadItem(url: model.latestURL, fileName: "\(model.id).update.gguf", size: update.sizeBytes, sha256: update.sha256 ?? model.file.sha256)]
+            // The faster build is the catalog's pinned file; an improved file is the latest upstream.
+            let url = update.kind == .faster ? model.downloadURL : model.latestURL
+            files = [ModelDownloadItem(url: url, fileName: "\(model.id).update.gguf", size: update.sizeBytes, sha256: update.sha256 ?? model.file.sha256)]
         } else {
             files = model.downloadItems
         }
-        let items = files.map { ModelDownloader.Item(url: $0.url, dest: Paths.models.appendingPathComponent($0.fileName), size: $0.size, sha256: $0.sha256) }
+        let items = files.map { ModelDownloader.Item(url: Self.debugSource($0.url), dest: Paths.models.appendingPathComponent($0.fileName), size: $0.size, sha256: $0.sha256) }
         let size = files.reduce(0) { $0 + $1.size }
         let sha = files[0].sha256
         let fileName = files[0].fileName
         let have = ModelDownloader.bytesOnDisk(items)
-        let needed = size - have + 500_000_000
-        let free = HardwareInfo.freeDiskBytes()
-        if free < needed {
+        let free = Self.debugFreeDisk ?? HardwareInfo.freeDiskBytes()
+        if let needed = DownloadSpace.shortfall(size: size, have: have, free: free) {
             // Not enough room: say how much is missing and, for a model, name a lighter one that fits.
             let other = vision || update != nil ? nil : smallerOption(than: model, free: free)
             download = .failed(modelId: modelId, message: DownloadSpace.message(needed: needed, free: free, smaller: other), isVision: vision)
@@ -386,9 +397,8 @@ final class AppModel {
                         persistInstalled()
                     }
                     download = .idle
-                } else {
-                    await finishInstall(model, fileName: fileName, sha: sha, size: size, isUpdate: update != nil,
-                                        parts: files.count > 1 ? files.map(\.fileName) : nil)
+                } else if await finishInstall(model, fileName: fileName, sha: sha, size: size, isUpdate: update != nil,
+                                              parts: files.count > 1 ? files.map(\.fileName) : nil) {
                     download = .idle
                     ensureVisionAddOn()
                 }
@@ -415,19 +425,33 @@ final class AppModel {
         return nil
     }
 
-    private func finishInstall(_ model: CatalogModel, fileName: String, sha: String, size: Int64, isUpdate: Bool, parts: [String]? = nil) async {
+    /// False when an update's new file could not be put in place; the old one is kept and in use.
+    @discardableResult
+    private func finishInstall(_ model: CatalogModel, fileName: String, sha: String, size: Int64, isUpdate: Bool, parts: [String]? = nil) async -> Bool {
         var finalName = fileName
+        let previous = installed.first { $0.id == model.id }
         if isUpdate {
-            // Swap the improved file in; the engine must let go of the old one first.
+            // The new file is downloaded and its hash checked. The engine lets go of the old one,
+            // the new one takes its name, and only then is the old one gone (ModelSwap).
             if engineState.modelId == model.id { await engine.stop() }
             finalName = "\(model.id).gguf"
-            let finalURL = Paths.models.appendingPathComponent(finalName)
-            try? FileManager.default.removeItem(at: finalURL)
-            try? FileManager.default.moveItem(at: Paths.models.appendingPathComponent(fileName), to: finalURL)
-            updates.removeAll { $0.modelId == model.id && $0.kind == .file }
+            do {
+                try ModelSwap.replace(in: Paths.models, newName: fileName, finalName: finalName, oldName: previous?.fileName)
+            } catch {
+                download = .failed(modelId: model.id, message: "Tarn couldn’t put the new model file in place. Your current one still works.")
+                if model.id == activeModelId { Task { try? await ensureEngine() } }
+                return false
+            }
+            updates.removeAll { $0.modelId == model.id && ($0.kind == .file || $0.kind == .faster) }
         }
         installed.removeAll { $0.id == model.id }
-        installed.append(InstalledModel(id: model.id, fileName: finalName, sha256: sha, size: size, installedAt: Date(), partFileNames: parts))
+        var record = InstalledModel(id: model.id, fileName: finalName, sha256: sha, size: size, installedAt: Date(), partFileNames: parts)
+        // An updated file keeps the image add-on that is already here.
+        if isUpdate { record.visionFileName = previous?.visionFileName }
+        // Every file Tarn installs now for a model with heads has them: the catalog's file, its
+        // faster build, or an improved copy from the same place.
+        if model.mtp != nil { record.mtpHeads = true }
+        installed.append(record)
         persistInstalled()
         // A replacement finished: remove the model it replaces (unless it's still the lighter pick).
         if let repl = updates.first(where: { $0.kind == .replacement && $0.replacementId == model.id }) {
@@ -435,6 +459,7 @@ final class AppModel {
             if repl.modelId != picks.lighter?.model.id { removeModel(repl.modelId) }
         }
         if model.id == activeModelId { Task { try? await ensureEngine() } }
+        return true
     }
 
     func pauseDownload() {
@@ -480,7 +505,8 @@ final class AppModel {
         defer { session.finishTasksAndInvalidate() }
         for m in installed {
             // A split model has no single file to compare; it changes only with a catalog update.
-            guard let model = Catalog.model(m.id), model.file.parts == nil else { continue }
+            // An older build without faster-answer heads gets the faster build's offer instead.
+            guard let model = Catalog.model(m.id), model.file.parts == nil, !FasterBuild.isOlderBuild(m, model: model) else { continue }
             var req = URLRequest(url: model.latestURL, timeoutInterval: 10)
             req.httpMethod = "HEAD"
             guard let (_, res) = try? await session.data(for: req), let http = res as? HTTPURLResponse else { continue }
@@ -494,11 +520,11 @@ final class AppModel {
            let outdated = installed.first(where: { $0.id != picks.lighter?.model.id }) {
             found.append(ModelUpdate(modelId: outdated.id, kind: .replacement, replacementId: rec.id, sizeBytes: rec.file.size, sha256: nil))
         }
-        updates = found
+        updates = found + fasterOffers()
     }
 
     func applyUpdate(_ u: ModelUpdate) {
-        if u.kind == .file { startDownload(u.modelId, isUpdate: true) } else if let r = u.replacementId { startDownload(r) }
+        if u.kind != .replacement { startDownload(u.modelId, isUpdate: true) } else if let r = u.replacementId { startDownload(r) }
     }
 
     // MARK: Memory
@@ -561,7 +587,7 @@ final class AppModel {
     private func guardSignals() -> GuardSignals {
         var s = GuardSignals()
         s.answering = answeringForeground
-        s.backgroundBusy = afterAnswerJobs > 0 || (files?.busyInBackground ?? false)
+        s.backgroundBusy = afterAnswerJobs > 0 || (files?.busyInBackground ?? false) || speedCheckTask != nil
         s.windowVisible = hasVisibleWindow
         if case .ready = engineState { s.modelLoaded = !unloading }
         s.idleSeconds = engine.idleSeconds
@@ -592,6 +618,7 @@ final class AppModel {
             hotEpisodeTold = true
             files?.sayHot()
         }
+        maybeTimeSpeedUp(d, s)
     }
 
     /// Lets go of the model; it loads again on next use.

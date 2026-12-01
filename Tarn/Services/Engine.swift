@@ -14,6 +14,8 @@ final class Engine {
         var visionPath: URL? = nil
         /// For models bigger than the memory budget: let llama.cpp fit layers to GPU memory.
         var fitToDevice = false
+        /// Faster answers (SpeedUp.swift): words guessed ahead with the model's MTP heads; nil is off.
+        var draftTokens: Int? = nil
     }
 
     private(set) var state: EngineState = .stopped {
@@ -35,6 +37,25 @@ final class Engine {
     var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
 
     func markActive() { lastActive = Date() }
+
+    /// The bundled llama-server's build ("version: 0.8.0-dev (build 11960, …)"), read once. A
+    /// different build means the faster-answers timing is done again.
+    private(set) lazy var build: String? = Self.readBuild()
+
+    private static func readBuild() -> String? {
+        guard let bin = Paths.llamaServer, FileManager.default.isExecutableFile(atPath: bin.path) else { return nil }
+        let p = Process()
+        p.executableURL = bin
+        p.arguments = ["--version"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
+        p.standardInput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        p.waitUntilExit()
+        return text.split(separator: "\n").first { $0.hasPrefix("version:") }.map { String($0.dropFirst(8)).trimmingCharacters(in: .whitespaces) }
+    }
 
     /// Seconds since the model last did anything.
     var idleSeconds: Double { Date().timeIntervalSince(lastActive) }
@@ -85,6 +106,7 @@ final class Engine {
             "--sleep-idle-seconds", cfg.idleSeconds > 0 ? String(cfg.idleSeconds) : "-1",
         ]
         if let vision = cfg.visionPath { args += ["--mmproj", vision.path] }
+        if let n = cfg.draftTokens, n > 0 { args += ["--spec-type", "draft-mtp", "--spec-draft-n-max", String(n)] }
         return args
     }
 

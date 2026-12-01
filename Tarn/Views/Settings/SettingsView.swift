@@ -160,8 +160,19 @@ private struct TierCard: View {
                     .foregroundStyle(Color.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("\(Fmt.bytes(m.file.size)) on disk · uses about \(Fmt.bytes(pick.footprintBytes)) of memory while loaded")
+            let speedUp = installed ? model.draftTokens(for: m.id) != nil : false
+            let extra = speedUp ? m.mtp?.extra(context: pick.contextTokens) ?? 0 : 0
+            Text("\(Fmt.bytes(m.file.size)) on disk · uses about \(Fmt.bytes(pick.footprintBytes + extra)) of memory while loaded")
                 .font(.callout).foregroundStyle(.secondary)
+            if installed, let line = model.speedUpLine(m.id) {
+                Text(line).font(.callout).foregroundStyle(.secondary)
+            } else if installed, model.fasterBuildAvailable(m.id), mine == .idle {
+                HStack(spacing: 6) {
+                    Text("A version that can answer faster is available").foregroundStyle(.secondary)
+                    Button("Download · \(Fmt.bytes(m.file.size))") { model.getFasterBuild(m.id) }.buttonStyle(.link)
+                }
+                .font(.callout)
+            }
             if case .downloading(let p) = mine { ProgressView(value: p.fraction).tint(Color.water) }
             if case .failed(_, let msg, _) = mine { Text(msg).font(.callout).foregroundStyle(.red) }
             if installed, let v = m.vision {
