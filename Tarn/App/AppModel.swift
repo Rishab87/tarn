@@ -588,6 +588,8 @@ final class AppModel {
         unloadAfterAnswer = false
         guard !unloading, case .ready = engineState else { return }
         unloading = true
+        // The alert offers to free the AI's memory; that is done now.
+        memoryAlert = nil
         #if DEBUG
         guardLog("UNLOAD reason=\(why.rawValue)")
         #endif

@@ -121,7 +121,8 @@ enum Guardrails {
                 // alert. It loads again ahead of the next question (typing, ⌥⌘, the quick bar).
                 d.unload = .now(.memoryIdle)
             } else if s.memory >= .warning, s.memorySeconds >= warningSeconds {
-                d.memoryAlert = true
+                // The alert is for a model in use under pressure: used since the warning began.
+                d.memoryAlert = s.modelLoaded && (s.answering || s.backgroundBusy || s.idleSeconds < s.memorySeconds)
                 d.pause = .memory
             }
         }

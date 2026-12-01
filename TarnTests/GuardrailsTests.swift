@@ -74,6 +74,11 @@ struct GuardMemoryTests {
         // In use under a lasting warning: the alert, as before.
         let d = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 60; $0.idleSeconds = 20 })
         #expect(d.memoryAlert && d.unload == .none)
+        // Not used since the warning began: no alert; it is given back quietly at 60 s idle.
+        let unused = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 45; $0.idleSeconds = 50 })
+        #expect(!unused.memoryAlert && unused.unload == .none && unused.pause == .memory)
+        // Nothing loaded: nothing to alert about.
+        #expect(!Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 60; $0.modelLoaded = false }).memoryAlert)
     }
 
     @Test func pressureClears() {
