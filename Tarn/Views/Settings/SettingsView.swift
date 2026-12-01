@@ -49,6 +49,10 @@ private struct GeneralPane: View {
                     Text("Think before answering")
                     Text("Slower, but better at tricky questions, maths and planning.")
                 }
+                Toggle(isOn: Binding(get: { model.settings.menuBarIcon }, set: { v in model.update { $0.menuBarIcon = v } })) {
+                    Text("Show Tarn in the menu bar")
+                    Text("A small icon to ask Tarn, pause ⌥⌘, open Tarn or quit. It shows that Tarn is still running after you close its window.")
+                }
                 Toggle(isOn: Binding(get: { model.settings.memoryGuard }, set: { v in model.update { $0.memoryGuard = v } })) {
                     Text("Warn me when my Mac is low on memory")
                     Text("Suggests the lighter model or freeing Tarn’s memory when you run heavy apps.")
