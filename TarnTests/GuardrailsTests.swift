@@ -171,6 +171,24 @@ struct GuardPowerTests {
 
 @Suite("Guardrails: no window")
 struct GuardNoWindowTests {
+    @Test func withAWindowTheIdleSettingStopsTheModel() {
+        #expect(Guardrails.decide(calm { $0.idleLimitSeconds = 900; $0.idleSeconds = 899 }).unload == .none)
+        #expect(Guardrails.decide(calm { $0.idleLimitSeconds = 900; $0.idleSeconds = 900 }).unload == .now(.idle))
+        #expect(Guardrails.decide(calm { $0.idleLimitSeconds = nil; $0.idleSeconds = 86_400 }).unload == .none) // Never
+        #expect(Guardrails.decide(calm { $0.idleLimitSeconds = 300; $0.idleSeconds = 900; $0.answering = true }).unload == .none)
+    }
+
+    @Test func withNoWindowFiveMinutesAtMost() {
+        #expect(Guardrails.decide(calm { $0.windowVisible = false; $0.idleLimitSeconds = 3600; $0.idleSeconds = 300 }).unload == .now(.noWindow))
+        #expect(Guardrails.decide(calm { $0.windowVisible = false; $0.idleLimitSeconds = nil; $0.idleSeconds = 300 }).unload == .now(.noWindow))
+    }
+
+    @Test func theEngineNeverSleepsInsideItsProcess() {
+        let cfg = Engine.Config(modelId: "m", modelPath: URL(fileURLWithPath: "/tmp/m.gguf"), contextTokens: 8192, idleSeconds: 0)
+        let args = Engine.arguments(cfg, port: 1, apiKey: "k")
+        #expect(args[(args.firstIndex(of: "--sleep-idle-seconds") ?? 0) + 1] == "-1")
+    }
+
     @Test func unloadsFiveMinutesAfterLastUse() {
         #expect(Guardrails.decide(calm { $0.windowVisible = false; $0.idleSeconds = 299 }).unload == .none)
         #expect(Guardrails.decide(calm { $0.windowVisible = false; $0.idleSeconds = 300 }).unload == .now(.noWindow))

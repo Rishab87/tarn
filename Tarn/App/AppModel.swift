@@ -163,7 +163,7 @@ final class AppModel {
         saveSettings()
         if before.theme != settings.theme { applyTheme() }
         if before.autoUpdate != settings.autoUpdate { updater.setAuto(settings.autoUpdate) }
-        if before.idleUnloadMinutes != settings.idleUnloadMinutes, case .ready = engineState { Task { try? await ensureEngine() } }
+        if before.idleUnloadMinutes != settings.idleUnloadMinutes { guardMonitor.evaluate() }
         if before.screenAsk != settings.screenAsk {
             // Turning the switch on again also ends a pause, so "on" always means listening.
             if settings.screenAsk { screenAskPaused = false }
@@ -285,7 +285,9 @@ final class AppModel {
         } else if let cur = engine.currentConfig, cur.modelId == id, cur.visionPath != nil {
             vision = cur.visionPath // already loaded: keep it rather than restarting
         }
-        var idle = settings.idleUnloadMinutes * 60
+        // The idle setting is applied by stopping the process (Guardrails), not by llama-server's
+        // own sleep, which was measured to leave the model's wired memory in place.
+        var idle = 0
         #if DEBUG
         if UserDefaults.standard.object(forKey: "TarnIdleSeconds") != nil { idle = UserDefaults.standard.integer(forKey: "TarnIdleSeconds") }
         #endif
@@ -553,6 +555,7 @@ final class AppModel {
         s.windowVisible = hasVisibleWindow
         if case .ready = engineState { s.modelLoaded = !unloading }
         s.idleSeconds = engine.idleSeconds
+        s.idleLimitSeconds = settings.idleUnloadMinutes > 0 ? Double(settings.idleUnloadMinutes * 60) : nil
         s.memoryGuard = settings.memoryGuard
         return s
     }
@@ -593,7 +596,20 @@ final class AppModel {
             unloading = false
             #if DEBUG
             guardLog("UNLOADED engine=\(engineState)")
-            if guardMonitor.simulation.active, UserDefaults.standard.bool(forKey: "TarnSimQuit"), UserDefaults.standard.string(forKey: "TarnSimThenAsk") == nil {
+            if guardMonitor.simulation.active, UserDefaults.standard.bool(forKey: "TarnSimPrewarm") {
+                // Load ahead of use, called as often as keystrokes would: one load only.
+                try? await Task.sleep(for: .seconds(2))
+                guardMonitor.simulation.memory = .normal
+                guardMonitor.memoryChanged()
+                let t0 = Date()
+                for _ in 0..<5 { prewarm() }
+                _ = await waitUntil(120) { if case .ready = engineState { true } else { false } }
+                guardLog(String(format: "PREWARMED in %.1fs engine=%@", Date().timeIntervalSince(t0), "\(engineState)"))
+                for _ in 0..<5 { prewarm() }
+                try? await Task.sleep(for: .seconds(2))
+                guardLog("PREWARM-AGAIN-WHILE-LOADED done")
+                NSApp.terminate(nil)
+            } else if guardMonitor.simulation.active, UserDefaults.standard.bool(forKey: "TarnSimQuit"), UserDefaults.standard.string(forKey: "TarnSimThenAsk") == nil {
                 try? await Task.sleep(for: .seconds(4))
                 NSApp.terminate(nil)
             }
@@ -1448,6 +1464,7 @@ final class AppModel {
     ///   -TarnSimAt 3        apply them this many seconds after the model is first ready (else at launch)
     ///   -TarnSimThenAsk "q" after the guardrails unload the model, ask this and log the time to the first word
     ///   -TarnSimQuit YES    quit once the model is unloaded (or the -TarnSimThenAsk answer is done)
+    ///   -TarnSimPrewarm YES after the unload, call prewarm() repeatedly, log the reload, quit
     /// Each decision is logged to tour.log as a GUARD line; nothing is shown or notified.
     private func debugSimulateSignals() {
         let d = UserDefaults.standard

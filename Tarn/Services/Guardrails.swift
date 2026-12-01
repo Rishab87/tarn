@@ -60,6 +60,8 @@ struct GuardSignals: Equatable {
     var modelLoaded = false
     /// Seconds since the model last did anything.
     var idleSeconds: Double = 0
+    /// Settings → "Free memory when Tarn isn't in use", in seconds; nil for Never.
+    var idleLimitSeconds: Double? = nil
     /// Settings → "Warn me when my Mac is low on memory". The memory rules sit under it.
     var memoryGuard = true
 }
@@ -72,6 +74,8 @@ struct GuardDecision: Equatable {
         case memoryIdle
         /// No window and unused for 5 minutes: quietly.
         case noWindow
+        /// Unused for as long as the idle setting says: quietly.
+        case idle
     }
 
     enum Unload: Equatable {
@@ -126,8 +130,12 @@ enum Guardrails {
         if s.heat == .critical { d.sayHot = true }
         if s.onBattery, let p = s.batteryPercent, p < lowBatteryPercent { d.pause = d.pause ?? .battery }
         if s.lowPower { d.pause = d.pause ?? .lowPower }
-        if d.unload == .none, s.modelLoaded, !s.windowVisible, !s.answering, !s.backgroundBusy, s.idleSeconds >= noWindowIdleSeconds {
-            d.unload = .now(.noWindow)
+        // Idle: the setting with a window; with none, 5 minutes at most whatever the setting says.
+        // Tarn stops the AI's process rather than letting llama-server sleep inside it: measured,
+        // the sleep left the model's wired memory in place.
+        let limit = s.windowVisible ? s.idleLimitSeconds : min(s.idleLimitSeconds ?? noWindowIdleSeconds, noWindowIdleSeconds)
+        if d.unload == .none, let limit, s.modelLoaded, !s.answering, !s.backgroundBusy, s.idleSeconds >= limit {
+            d.unload = .now(s.windowVisible ? .idle : .noWindow)
         }
         return d
     }

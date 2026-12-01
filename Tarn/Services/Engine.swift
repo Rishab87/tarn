@@ -38,6 +38,8 @@ final class Engine {
     var idleSeconds: Double { Date().timeIntervalSince(lastActive) }
 
     /// llama-server unloads the model after `--sleep-idle-seconds`; this tells whether it probably did.
+    /// Tarn leaves that sleep off (0) and stops the process instead (Guardrails); Debug measurements
+    /// can still turn it on with -TarnIdleSeconds.
     var likelyAsleep: Bool {
         guard let idle = config?.idleSeconds, idle > 0 else { return false }
         return Date().timeIntervalSince(lastActive) > Double(idle) + 5
