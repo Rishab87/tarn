@@ -44,7 +44,7 @@ private struct GeneralPane: View {
                 .pickerStyle(.segmented)
                 Toggle(isOn: Binding(get: { model.settings.webSearch }, set: { v in model.update { $0.webSearch = v } })) {
                     Text("Search the web when needed")
-                    Text("For news, prices and anything recent. Searches go to DuckDuckGo; nothing else leaves your Mac.")
+                    Text("For news, prices and anything recent. Only the search words go to DuckDuckGo, and the addresses of pages Tarn opens go to those websites, never your chats, files or memory. Names, email addresses and phone numbers are taken out of searches, and Tarn opens a link it wasn’t given only after you agree.")
                 }
                 Toggle(isOn: Binding(get: { model.settings.thinking }, set: { v in model.update { $0.thinking = v } })) {
                     Text("Think before answering")
@@ -608,7 +608,11 @@ private struct AboutPane: View {
                 }
             }
             Section("Privacy") {
-                Text("Tarn has no account and sends no analytics. Your chats, files and settings stay on this Mac. Tarn connects to the internet only to download AI models from Hugging Face, to check for app updates, and to search the web through DuckDuckGo when that’s switched on.")
+                Text("Tarn has no account and sends no analytics. What you type and Tarn’s answers are processed by the AI on this Mac and are never sent to any server. Your chats, files, memory and settings stay here.")
+                    .foregroundStyle(.secondary)
+                Text("Tarn connects to the internet only to download AI models and check for model updates (Hugging Face), to check for app updates (GitHub), to search the web when that’s on, and to use connectors you add yourself.")
+                    .foregroundStyle(.secondary)
+                Text("A web search sends only the search words to DuckDuckGo, and opening a page sends only its address to that website, from your internet address like any browser, with no cookies kept. Names, email addresses and phone numbers are taken out of searches, and Tarn opens a link it wasn’t given only after you agree.")
                     .foregroundStyle(.secondary)
             }
             Section("Built with") {

@@ -82,8 +82,8 @@ In Debug builds, `scripts/dev/` has test drivers:
 Tarn sends no analytics and has no account. Only these leave your Mac:
 
 - the one-time model download from Hugging Face
-- web searches, if you turn them on
-- update checks
+- web searches and the pages Tarn opens, if you turn web search on: only the search words and page addresses, sent from your internet address like any browser, with no cookies kept. Names, email addresses and phone numbers are taken out of searches, and Tarn opens a link it wasn't given only after you agree
+- update checks (models on Hugging Face, the app on GitHub)
 - whatever you approve for connectors you add
 
 Your chats, and anything you circle with Ask about your screen, never leave your Mac. Details are in `website/privacy.html`.

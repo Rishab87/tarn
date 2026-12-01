@@ -733,6 +733,11 @@ final class AppModel {
 
     // MARK: Agent loop
 
+    /// The person's names, kept out of web searches and addresses (WebPrivacy.knownNames).
+    private var knownNames: [String] {
+        WebPrivacy.knownNames(fullName: NSFullUserName(), shortName: NSUserName(), notes: [settings.aboutYou] + memories.map(\.text))
+    }
+
     private func availableTools(_ chat: Chat) -> [Tool] {
         var tools: [Tool] = []
         if settings.webSearch { tools += [WebSearchTool(), FetchPageTool()] }
@@ -993,7 +998,8 @@ final class AppModel {
         if !raw.isEmpty {
             if let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] { args = obj } else { parseError = true }
         }
-        var block = ToolBlock(id: blockId, name: call.name, label: tool?.label(args) ?? "Tried to use \(call.name)", args: call.args, status: .running)
+        let ctx = store.chats[chatId].map { ToolContext(chat: $0, names: knownNames) }
+        var block = ToolBlock(id: blockId, name: call.name, label: tool.map { t in ctx.map { t.label(args, $0) } ?? t.label(args) } ?? "Tried to use \(call.name)", args: call.args, status: .running)
         func save(_ b: ToolBlock) {
             setMessage(chatId, messageId) { m in
                 if let i = m.blocks.lastIndex(where: { if case .tool(let t) = $0 { t.id == b.id } else { false } }) { m.blocks[i] = .tool(b) }
@@ -1011,9 +1017,9 @@ final class AppModel {
             block.result = "The arguments were not valid JSON. Call the tool again with a JSON object."
             return save(block)
         }
-        guard let chat = store.chats[chatId] else { return }
-        let ctx = ToolContext(chat: chat)
-        if let request = tool.approval(args, ctx), !(allowedInChat[chatId]?.contains(tool.name) ?? false) {
+        guard let ctx else { return }
+        // A card that asks every time can't be waved through for the whole chat.
+        if let request = tool.approval(args, ctx), request.mustAsk(allowedInChat: allowedInChat[chatId]?.contains(tool.name) ?? false) {
             block.status = .awaitingApproval
             block.approval = request
             save(block)
@@ -1033,7 +1039,7 @@ final class AppModel {
                 block.result = "The user declined this action."
                 return save(block)
             }
-            if decision == .chat { allowedInChat[chatId, default: []].insert(tool.name) }
+            if decision == .chat, request.remembersChat { allowedInChat[chatId, default: []].insert(tool.name) }
             block.status = .running
             save(block)
         }
@@ -1314,11 +1320,27 @@ final class AppModel {
         return condition()
     }
 
+    /// Waits for the current answer. A card that appears meanwhile (a web address the model made
+    /// up) is logged, left on screen for a moment, then answered with `decision`.
+    private func waitForAnswer(_ timeout: Double, decision: ApprovalDecision = .once) async {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, isAnswering(currentId) {
+            if !approvals.isEmpty {
+                for m in current?.messages ?? [] {
+                    for case .tool(let t) in m.blocks where t.status == .awaitingApproval { tourLog("CARD \(t.approval?.title ?? t.name)") }
+                }
+                try? await Task.sleep(for: .seconds(1.5))
+                for k in approvals.keys { approve(k, decision) }
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
     private func tourSend(_ text: String) async {
         let ok = send(text, attachments: [])
         tourLog("INFO sent=\(ok) \(text.prefix(48))")
         try? await Task.sleep(for: .seconds(0.5))
-        _ = await waitUntil(600) { !isAnswering(currentId) }
+        await waitForAnswer(600)
         if let m = current?.messages.last {
             let tools = m.blocks.compactMap { if case .tool(let t) = $0 { "\(t.name):\(t.status.rawValue)" } else { nil } }
             tourLog("INFO answer status=\(m.status?.rawValue ?? "?") tokens=\(m.tokens ?? 0) ms=\(m.ms ?? 0) tools=\(tools) error=\(m.error ?? "-")")
@@ -1380,7 +1402,7 @@ final class AppModel {
             tourLog("STEP \(n + 1): \(step.text.prefix(60))")
             _ = send(step.text, attachments: files)
             try? await Task.sleep(for: .seconds(0.5))
-            _ = await waitUntil(900) { !isAnswering(currentId) }
+            await waitForAnswer(900, decision: .deny)
             let t0 = Date()
             _ = await waitUntil(120) { afterAnswerJobs == 0 }
             if let m = current?.messages.last {
@@ -1447,7 +1469,7 @@ final class AppModel {
         _ = send(text, attachments: attach)
         try? await Task.sleep(for: .seconds(0.4))
         let before = settings.water.ml
-        _ = await waitUntil(600) { !isAnswering(currentId) }
+        await waitForAnswer(600)
         mark("\(scene)-done")
         if Water.milestone(from: before, to: settings.water.ml) != nil { mark("levelup") }
         try? await Task.sleep(for: .seconds(2))
