@@ -8,7 +8,8 @@ struct OnboardingView: View {
             switch model.onboardingStep {
             case 0: Welcome { withAnimation(.smooth) { model.onboardingStep = 1 } }
             case 1: Origin { withAnimation(.smooth) { model.onboardingStep = 2 } }
-            default: Setup()
+            case 2: Setup { withAnimation(.smooth) { model.onboardingStep = 3 } }
+            default: Practice()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -118,6 +119,7 @@ private struct ChoiceCard: View {
 
 private struct Setup: View {
     @Environment(AppModel.self) private var model
+    var next: () -> Void
     @State private var tier: Tier = .recommended
     @State private var started = false
 
@@ -163,7 +165,7 @@ private struct Setup: View {
                     if case .failed = mine, let id = chosen?.model.id {
                         Button("Try again") { model.startDownload(id) }.buttonStyle(.glass).controlSize(.extraLarge)
                     }
-                    Button { model.finishOnboarding() } label: { Text(ready ? "Start chatting" : "Continue to Tarn").frame(minWidth: 150) }
+                    Button(action: next) { Text("Continue").frame(minWidth: 150) }
                         .primaryButton()
                         .controlSize(.extraLarge)
                         .keyboardShortcut(.defaultAction)

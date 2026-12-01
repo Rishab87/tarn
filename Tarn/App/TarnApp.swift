@@ -3,20 +3,23 @@ import SwiftUI
 @main
 struct TarnApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model = AppModel()
+    /// The app delegate owns the model, so it boots at launch even when no window opens (Tarn
+    /// opened by a Services request, or after quitting with its window closed).
+    private var model: AppModel { delegate.model }
 
     var body: some Scene {
         Window("Tarn", id: "main") {
             RootView()
                 .environment(model)
                 .frame(minWidth: 760, minHeight: 540)
-                .task {
-                    delegate.model = model
-                    await model.boot()
-                    delegate.openPending()
-                }
         }
         .defaultSize(width: 1180, height: 800)
+        // Opening Tarn shows its window, even if it last quit with the window closed (Tarn keeps
+        // running windowless while ⌥⌘ is on, so that is a common way to quit). Restoring "no
+        // windows" would make Tarn seem not to open. Size and place are still remembered: the
+        // window's frame autosave is separate from state restoration.
+        .restorationBehavior(.disabled)
+        .defaultLaunchBehavior(.presented)
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -72,43 +75,98 @@ struct RootView: View {
                 OnboardingView()
             } else {
                 MainView()
+                    .overlay {
+                        // Once, for people updating from a version where ⌥⌘ was off by default.
+                        if model.showsScreenAskIntro { ScreenAskIntroCard() }
+                    }
+                    .animation(.smooth, value: model.showsScreenAskIntro)
             }
         }
         .onChange(of: model.openSettingsRequest) { openSettings() }
-        .onChange(of: model.booted) {
-            model.screenAsk?.openWindow = openWindow
-            model.files?.openWindow = openWindow
-        }
+        .onAppear { keepWindowActions() }
+        .onChange(of: model.booted) { keepWindowActions() }
+    }
+
+    /// Hands SwiftUI's window actions to the parts of Tarn that open windows from outside any
+    /// window: the ⌥⌘ box ("Continue in chat"), the Files window and the menu bar icon.
+    private func keepWindowActions() {
+        model.openWindowAction = openWindow
+        model.openSettingsAction = openSettings
+        model.screenAsk?.openWindow = openWindow
+        model.files?.openWindow = openWindow
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var model: AppModel?
+    let model = AppModel()
+    private var menuBar: MenuBarController?
+    private var services: TextServices?
 
-    /// With "Ask about your screen" on, Tarn keeps running after its window closes so ⌥⌘ still works.
-    @MainActor
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !(model?.settings.screenAsk ?? false) }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Services first: when a Services request is what launched Tarn, AppKit delivers it as
+        // soon as launching finishes, and the provider waits for the boot below.
+        let services = TextServices(model: model)
+        self.services = services
+        NSApp.servicesProvider = services
+        NSUpdateDynamicServices()
+        Task {
+            await model.boot()
+            // Files dropped on the Dock icon that launched Tarn were waiting for this.
+            openPending()
+            // Even so, SwiftUI occasionally starts Tarn with no window at all (seen several times
+            // while testing, cause unknown). Tarn must never seem not to open, so
+            // bring the window in, without taking the keyboard in case a Services request is what
+            // launched it.
+            try? await Task.sleep(for: .seconds(1))
+            #if DEBUG
+            // -TarnForgetWindowActions YES: test the path with no window ever created.
+            if UserDefaults.standard.bool(forKey: "TarnForgetWindowActions") {
+                for w in NSApp.windows where AppModel.isMainWindow(w) { w.close() }
+                model.openWindowAction = nil
+                model.openSettingsAction = nil
+                try? await Task.sleep(for: .seconds(0.5))
+            }
+            #endif
+            if !model.hasVisibleMainWindow { model.showMainWindow(activate: false) }
+            let bar = MenuBarController(model: model)
+            menuBar = bar
+            bar.start()
+            #if DEBUG
+            bar.debugAutomation()
+            #endif
+        }
+    }
+
+    /// With ⌥⌘ or the quick bar on, Tarn keeps running after its window closes so they still work.
+    /// The menu bar icon shows it is still there.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !model.worksWithoutWindow }
+
+    /// Clicking the Dock icon with no window open brings the main window back. When no window has
+    /// existed yet (so no SwiftUI action was kept), returning true lets SwiftUI create it.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows, model.openWindowAction != nil else { return true }
+        model.showMainWindow()
+        return false
+    }
 
     /// Files and folders dropped on the Dock icon (or opened with Tarn): offer to tidy them.
-    @MainActor
     func application(_ application: NSApplication, open urls: [URL]) {
         pendingOpen += urls.filter(\.isFileURL)
-        if model?.booted == true { openPending() }
+        if model.booted { openPending() }
     }
 
     /// A drop can launch Tarn; then the files wait until it has started.
     private var pendingOpen: [URL] = []
 
-    @MainActor
     func openPending() {
-        guard !pendingOpen.isEmpty, let files = model?.files else { return }
+        guard !pendingOpen.isEmpty, let files = model.files else { return }
         files.planTidy(pendingOpen)
         pendingOpen = []
     }
 
-    @MainActor
     func applicationWillTerminate(_ notification: Notification) {
         // Closing Tarn frees the model's memory immediately.
-        model?.shutdown()
+        model.shutdown()
     }
 }
