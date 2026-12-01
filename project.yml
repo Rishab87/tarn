@@ -68,6 +68,12 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: None
             LSItemContentTypes: [public.item, public.folder]
+        # Calendar, Reminders and Notes connectors (Tarn/Services/LocalApps). macOS shows these in
+        # its permission dialogs, asked only when the person presses Allow or turns one on. The
+        # "full access" keys are the ones macOS 14 and later read; reading needs full access.
+        NSCalendarsFullAccessUsageDescription: Tarn reads your calendar and adds the events you agree to, when you ask in a chat. It stays on your Mac.
+        NSRemindersFullAccessUsageDescription: Tarn reads your reminders, adds the ones you agree to and ticks them off when you ask. It stays on your Mac.
+        NSAppleEventsUsageDescription: Tarn asks Notes to find, read and add notes when you ask in a chat. It stays on your Mac.
         # Sparkle updates (Release builds only; empty in Debug, so test builds never check).
         SUFeedURL: $(TARN_FEED_URL)
         SUPublicEDKey: $(TARN_ED_PUBLIC_KEY)
@@ -118,7 +124,11 @@ targets:
             NSRequiredContext: {}
     entitlements:
       path: Tarn/Tarn.entitlements
-      properties: {}
+      # The hardened runtime (Release) blocks these unless entitled: Calendar and Reminders
+      # through EventKit (one entitlement covers both), and asking to control Notes.
+      properties:
+        com.apple.security.personal-information.calendars: true
+        com.apple.security.automation.apple-events: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.tarn.mac

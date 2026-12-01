@@ -78,8 +78,11 @@ struct RootView: View {
                     .overlay {
                         // Once, for people updating from a version where ⌥⌘ was off by default.
                         if model.showsScreenAskIntro { ScreenAskIntroCard() }
+                        // Once, for people who had Tarn before Calendar, Reminders and Notes.
+                        else if model.localApps.introOpen { LocalAppsIntroCard() }
                     }
                     .animation(.smooth, value: model.showsScreenAskIntro)
+                    .animation(.smooth, value: model.localApps.introOpen)
             }
         }
         .onChange(of: model.openSettingsRequest) { openSettings() }

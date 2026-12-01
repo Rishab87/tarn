@@ -9,6 +9,7 @@ struct OnboardingView: View {
             case 0: Welcome { withAnimation(.smooth) { model.onboardingStep = 1 } }
             case 1: Origin { withAnimation(.smooth) { model.onboardingStep = 2 } }
             case 2: Setup { withAnimation(.smooth) { model.onboardingStep = 3 } }
+            case 3: LocalAppsStep { withAnimation(.smooth) { model.onboardingStep = 4 } }
             default: Practice()
             }
         }
