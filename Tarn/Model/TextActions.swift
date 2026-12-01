@@ -50,15 +50,17 @@ enum TextAction: String, CaseIterable, Identifiable {
         }
     }
 
-    /// What the model is told. `language` is the language to translate into (the Mac's own).
-    func instruction(language: String = TextAction.macLanguage) -> String {
-        switch self {
+    /// What the model is told. `language` is the language to translate into (the Mac's own), and
+    /// `otherwise` is where text goes that is already in that language.
+    func instruction(language: String = TextAction.macLanguage, otherwise: String? = nil) -> String {
+        let otherwise = otherwise ?? TextAction.secondLanguage(after: language)
+        return switch self {
         case .explain:
             "Explain what this is and what it means. Be brief and concrete."
         case .summarize:
             "Summarize this in a few short bullet points. Keep names, numbers and dates exact."
         case .translate:
-            "Translate this into \(language). If it is already in \(language), translate it into English instead. Reply with only the translation."
+            "Translate this into \(language). If it is already in \(language), translate it into \(otherwise) instead. Reply with only the translation."
         case .reply:
             "Write a reply to this message, in the language it is written in, in the first person, ready to send. Keep it short and natural. Reply with only the reply itself: no explanation, no quotation marks."
         case .table:
@@ -84,9 +86,25 @@ enum TextAction: String, CaseIterable, Identifiable {
         producesText ? "\(request)\n\nReply with only the text to use, with no explanation around it." : request
     }
 
-    /// The Mac's language by its English name ("Hindi"), for the translate instruction.
-    static var macLanguage: String {
-        let code = Locale.preferredLanguages.first.map { Locale(identifier: $0).language.languageCode?.identifier ?? "en" } ?? "en"
-        return Locale(identifier: "en").localizedString(forLanguageCode: code) ?? "English"
+    /// The Mac's languages by their English names ("English", "Hindi"), in the person's order.
+    static var macLanguages: [String] {
+        var names: [String] = []
+        for id in Locale.preferredLanguages {
+            let code = Locale(identifier: id).language.languageCode?.identifier ?? "en"
+            let name = Locale(identifier: "en").localizedString(forLanguageCode: code) ?? "English"
+            if !names.contains(name) { names.append(name) }
+        }
+        return names.isEmpty ? ["English"] : names
+    }
+
+    /// The Mac's first language, for the translate instruction.
+    static var macLanguage: String { macLanguages[0] }
+
+    /// Where a translation goes when the text is already in `language`: the person's next
+    /// language if the Mac lists one, else English, else Spanish (an English-only Mac has to
+    /// translate into something, or "Translate" on English text would do nothing).
+    static func secondLanguage(after language: String, among languages: [String] = macLanguages) -> String {
+        if let next = languages.first(where: { $0 != language }) { return next }
+        return language == "English" ? "Spanish" : "English"
     }
 }

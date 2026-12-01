@@ -969,6 +969,11 @@ struct OutsideTests {
             #expect(action.instruction(language: "Hindi").count > 20)
         }
         #expect(TextAction.translate.instruction(language: "Hindi").contains("Hindi"))
+        // Text already in the Mac's language must still go somewhere, also on an English-only Mac.
+        #expect(TextAction.secondLanguage(after: "English", among: ["English", "Hindi"]) == "Hindi")
+        #expect(TextAction.secondLanguage(after: "English", among: ["English"]) == "Spanish")
+        #expect(TextAction.secondLanguage(after: "Hindi", among: ["Hindi"]) == "English")
+        #expect(TextAction.translate.instruction(language: "English", otherwise: "Hindi").contains("into Hindi instead"))
         // Text meant for another app must come back bare, with nothing around it.
         #expect(TextAction.allCases.filter(\.producesText).allSatisfy { $0.instruction().contains("Reply with only") || $0 == .continueWriting })
         #expect(TextAction.custom("Make it rhyme", producesText: true).contains("Reply with only"))
