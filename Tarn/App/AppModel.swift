@@ -1257,6 +1257,7 @@ final class AppModel {
     /// Test hooks for scripted runs (Debug builds only):
     ///   -TarnAutoSend "question" [-TarnAutoFolder /path]  sends one message once the model is ready.
     ///   -TarnTour YES  walks every screen and asks scripts/dev/tour.sh to screenshot each one.
+    ///   -TarnScript steps.json [-TarnOffScreen YES]  plays chat steps, logging answers and any approval card.
     private func debugAutomation() {
         let d = UserDefaults.standard
         if d.bool(forKey: "TarnTour") {
@@ -1264,6 +1265,14 @@ final class AppModel {
             return
         }
         if let path = d.string(forKey: "TarnScript") {
+            // -TarnOffScreen YES parks the windows off-screen so a test run doesn't get in the way
+            // of whoever is using the Mac (screenshots by window id still work).
+            if d.bool(forKey: "TarnOffScreen") {
+                NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { note in
+                    guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000, !(w is NSPanel) else { return }
+                    w.setFrameOrigin(NSPoint(x: -12000, y: 200))
+                }
+            }
             Task { await runScript(path) }
             return
         }
