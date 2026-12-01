@@ -115,8 +115,9 @@ final class TextDelivery {
 extension AppModel {
     /// One answer to one instruction, outside any chat: no tools, no memory, no thinking. Yields
     /// the whole text so far each time it grows. `image` (JPEG or PNG data) is sent along when
-    /// the model has to look at something.
-    func oneShot(instruction: String, text: String = "", image: Data? = nil, maxTokens: Int = 700) -> AsyncThrowingStream<String, Error> {
+    /// the model has to look at something. `counted` is false for machine work the person never
+    /// reads as an answer (naming one of four hundred files), so it doesn't move the water counter.
+    func oneShot(instruction: String, text: String = "", image: Data? = nil, maxTokens: Int = 700, counted: Bool = true) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task { @MainActor in
                 do {
@@ -152,7 +153,7 @@ extension AppModel {
                         }
                     }
                     engine.markActive()
-                    countAnswer()
+                    if counted { countAnswer() }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

@@ -146,7 +146,7 @@ final class FilesController {
         return { [weak model] instruction, text, maxTokens in
             guard let model else { throw ToolFailure("Tarn is closing.") }
             var all = ""
-            for try await s in await model.oneShot(instruction: instruction, text: text, maxTokens: maxTokens) { all = s }
+            for try await s in await model.oneShot(instruction: instruction, text: text, maxTokens: maxTokens, counted: false) { all = s }
             return all
         }
     }
@@ -156,7 +156,7 @@ final class FilesController {
         return { [weak model] instruction, jpeg, maxTokens in
             guard let model else { throw ToolFailure("Tarn is closing.") }
             var all = ""
-            for try await s in await model.oneShot(instruction: instruction, image: jpeg, maxTokens: maxTokens) { all = s }
+            for try await s in await model.oneShot(instruction: instruction, image: jpeg, maxTokens: maxTokens, counted: false) { all = s }
             return all
         }
     }
