@@ -12,13 +12,21 @@ Tarn's own vision model on this Mac.
 - If nothing is circled within **30 seconds**, the overlay closes by itself. It waits up to 45
   seconds if a loop is still being drawn.
 
-It's off by default: Settings → General → Screen → "Ask about your screen". There is also File →
-Ask About Your Screen… for when Tarn is in front.
+It's on by default; the switch is Settings → General → Screen → "Ask about your screen", and the
+menu bar icon can pause it until the next launch. There is also File → Ask About Your Screen… for
+when Tarn is in front.
 
-**Why off by default:** turning it on makes macOS ask for Screen Recording. Tarn's rule is that
-a feature is on by default only if it needs nothing to be asked. Watching for ⌥⌘ needs no
-permission (see Permissions), so Screen Recording is the only prompt left. It can't be avoided:
-it is the minimum macOS allows for reading another app's pixels.
+**Why on by default, and when macOS asks:** watching for ⌥⌘ needs no permission (see
+Permissions), so being on costs nothing until it is used. The capture needs Screen Recording, the
+minimum macOS allows for reading another app's pixels, and Tarn never shows that prompt by
+itself: it appears only after the person does something, namely holding ⌥⌘ on the onboarding
+practice screen (the last step before the first chat), turning the Settings switch on, or their
+first ⌥⌘ anywhere.
+
+**Existing installs:** 0.2.1 and earlier saved `"screenAsk": false` for everyone who never
+touched the switch. On the first launch of the next version, `AppSettings.turnScreenAskOnOnce()`
+turns it on once and records `screenAskDefaultApplied`; after that the saved switch is respected,
+so someone who turns it off stays off.
 
 ## Code
 
@@ -132,8 +140,9 @@ the conversation so far. Thinking is off and answers are capped at 700 tokens. F
 without a new capture still see the earlier images, because the prompt keeps pixels for the two
 most recent image messages, the same as normal chats.
 
-With the setting on, Tarn keeps running after its window closes, so ⌥⌘ still works. Continue
-in chat reopens the window.
+With the setting on (or the quick bar), Tarn keeps running after its window closes, so ⌥⌘ still
+works; the menu bar icon (Settings → General, on by default) shows it is running and offers Open
+Tarn and Quit. Continue in chat reopens the window.
 
 ## Testing
 
@@ -160,8 +169,28 @@ A batch item is `{"id", "image", "question", "select": [x, y, w, h], "scale", "f
 `select` is in points (pixels ÷ `scale`, default 2). The script holds the heavy-model lock if
 `LOCK=<dir>` is set, and only ever signals the processes it started.
 
+### Onboarding practice, menu bar icon and Services (Debug hooks)
+
+- `-TarnOnboardingStep 3` opens the practice screen; add `-TarnPracticeKeys option|held|fired`
+  to show it as if ⌥, then ⌥⌘, were held, or after the hold counted (no real keyboard, and no
+  capture is started).
+- `-TarnMenuBarList YES` prints the menu bar menu to stdout; `-TarnMenuBarOpen 5` opens the real
+  menu for 5 seconds; `-TarnMenuBarCloseWindows YES -TarnMenuBarAction openTarn` closes every
+  window, then chooses an item (`ask`, `tidy`, `pauseScreen`, `resumeScreen`, `turnOnScreen`,
+  `openTarn`, `settings`, `quit`); `-TarnMenuBarIconPNG path` writes the icon;
+  `-TarnMenuBarQuitAfter 8` quits. `-TarnForgetWindowActions YES` starts as if no window had
+  ever existed, to test reopening through the Dock's reopen event.
+- Services: refresh with `/System/Library/CoreServices/pbs -update`, start the Debug build on a
+  throwaway profile first (otherwise macOS launches it with the real one), then call
+  `NSPerformService("Tarn: Fix", pasteboard)` from a small script. Debug builds print
+  `SERVICE <action> -> <result>` for each request. Afterwards unregister the build with
+  `lsregister -u` and run `pbs -update` again.
+
 ### Manual checklist (needs a person and real permissions)
 
+0. New profile: launch Tarn and expect no Screen Recording prompt at launch. Finish setup; on
+   the practice screen hold ⌥ then ⌘: each key lights, "Keep holding…", then the macOS prompt
+   (first time only) or the frozen screen. The switch there turns the feature off.
 1. Settings → General → Screen: turn on "Ask about your screen". Expect exactly one macOS
    prompt, for Screen Recording, and no other. Allow it, and quit and reopen Tarn if macOS asks.
 2. In another app (Safari, Finder), hold ⌥⌘ about half a second without pressing anything.
