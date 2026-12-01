@@ -28,7 +28,11 @@ struct ComposerView: View {
     }
 
     private var draft: Binding<String> {
-        Binding(get: { model.drafts[draftKey] ?? "" }, set: { model.drafts[draftKey] = $0 })
+        Binding(get: { model.drafts[draftKey] ?? "" }, set: {
+            model.drafts[draftKey] = $0
+            // Typing means a question is coming: load the model now if it was let go.
+            if !$0.isEmpty { model.prewarm() }
+        })
     }
 
     private var answering: Bool { chat.map { model.isAnswering($0.id) } ?? false }

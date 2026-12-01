@@ -120,6 +120,9 @@ extension AppModel {
     func oneShot(instruction: String, text: String = "", image: Data? = nil, maxTokens: Int = 700, counted: Bool = true) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task { @MainActor in
+                // Counted answers are read by someone waiting; the rest is background machine work.
+                if counted { beginAnswer() }
+                defer { if counted { endAnswer() } }
                 do {
                     let modelId = try await ensureEngine(needVision: image != nil)
                     let cat = Catalog.model(modelId)

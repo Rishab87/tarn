@@ -34,7 +34,12 @@ final class Engine {
 
     func markActive() { lastActive = Date() }
 
+    /// Seconds since the model last did anything.
+    var idleSeconds: Double { Date().timeIntervalSince(lastActive) }
+
     /// llama-server unloads the model after `--sleep-idle-seconds`; this tells whether it probably did.
+    /// Tarn leaves that sleep off (0) and stops the process instead (Guardrails); Debug measurements
+    /// can still turn it on with -TarnIdleSeconds.
     var likelyAsleep: Bool {
         guard let idle = config?.idleSeconds, idle > 0 else { return false }
         return Date().timeIntervalSince(lastActive) > Double(idle) + 5
@@ -52,20 +57,9 @@ final class Engine {
         try await task.value
     }
 
-    private func start(_ cfg: Config) async throws {
-        guard let bin = Paths.llamaServer, FileManager.default.isExecutableFile(atPath: bin.path) else {
-            state = .failed(modelId: cfg.modelId, message: EngineError.missing.localizedDescription)
-            throw EngineError.missing
-        }
-        Self.killStale(binary: bin)
-        port = try Self.freePort()
-        apiKey = Self.randomKey()
-        state = .starting(modelId: cfg.modelId)
-
-        let p = Process()
-        // A small zsh watchdog runs llama-server and kills it within a second if Tarn goes away
-        // for any reason (crash, force quit), so the model's memory is never left behind.
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+    /// llama-server's arguments: bound to 127.0.0.1 with an API key, the model from a local file,
+    /// nothing downloaded and no remote workers.
+    nonisolated static func arguments(_ cfg: Config, port: Int, apiKey: String) -> [String] {
         var args: [String] = [
             "-m", cfg.modelPath.path,
             "--host", "127.0.0.1",
@@ -89,6 +83,24 @@ final class Engine {
             "--sleep-idle-seconds", cfg.idleSeconds > 0 ? String(cfg.idleSeconds) : "-1",
         ]
         if let vision = cfg.visionPath { args += ["--mmproj", vision.path] }
+        return args
+    }
+
+    private func start(_ cfg: Config) async throws {
+        guard let bin = Paths.llamaServer, FileManager.default.isExecutableFile(atPath: bin.path) else {
+            state = .failed(modelId: cfg.modelId, message: EngineError.missing.localizedDescription)
+            throw EngineError.missing
+        }
+        Self.killStale(binary: bin)
+        port = try Self.freePort()
+        apiKey = Self.randomKey()
+        state = .starting(modelId: cfg.modelId)
+
+        let p = Process()
+        // A small zsh watchdog runs llama-server and kills it within a second if Tarn goes away
+        // for any reason (crash, force quit), so the model's memory is never left behind.
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        let args = Self.arguments(cfg, port: port, apiKey: apiKey)
         p.arguments = ["-f", "-c", Self.watchdog, "tarn-engine", bin.path] + args
         let logURL = Paths.logs.appendingPathComponent("engine.log")
         FileManager.default.createFile(atPath: logURL.path, contents: nil)

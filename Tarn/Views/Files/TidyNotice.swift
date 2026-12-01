@@ -11,7 +11,7 @@ enum TidyNotice {
     /// Scripted test runs show the notice off-screen (it is still captured by window id).
     static var offScreen = false
 
-    static func show(title: String, detail: String, seconds: Double = 8, undo: @escaping () -> Void) {
+    static func show(title: String, detail: String, seconds: Double = 8, undo: (() -> Void)? = nil) {
         panel?.orderOut(nil)
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 64),
                         styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
@@ -24,10 +24,7 @@ enum TidyNotice {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         p.identifier = NSUserInterfaceItemIdentifier("tarn-tidy-notice")
         p.title = "Tarn notice"
-        let view = NoticeView(title: title, detail: detail, undo: {
-            undo()
-            close()
-        }, close: close)
+        let view = NoticeView(title: title, detail: detail, undo: undo.map { u in { u(); close() } }, close: close)
         p.contentView = NSHostingView(rootView: view)
         if let screen = NSScreen.main {
             let f = screen.visibleFrame
@@ -70,7 +67,7 @@ enum TidyNotice {
     private struct NoticeView: View {
         var title: String
         var detail: String
-        var undo: () -> Void
+        var undo: (() -> Void)?
         var close: () -> Void
 
         var body: some View {
@@ -81,7 +78,7 @@ enum TidyNotice {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 6)
-                Button("Undo", action: undo).controlSize(.small)
+                if let undo { Button("Undo", action: undo).controlSize(.small) }
                 Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).controlSize(.small)
             }
             .padding(.horizontal, 14)

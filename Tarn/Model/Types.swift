@@ -387,6 +387,13 @@ struct ApprovalRequest: Codable, Equatable {
     var detail: String
     /// The detail is a document (a Word or Markdown file): show it formatted, not as raw Markdown.
     var rendered: Bool? = nil
+    /// Ask every time: no "Allow for this chat" (opening a web address nobody gave Tarn).
+    var onlyOnce: Bool? = nil
+
+    /// Whether the card is shown although the person chose "Allow for this chat" for this tool.
+    func mustAsk(allowedInChat: Bool) -> Bool { onlyOnce == true || !allowedInChat }
+    /// Whether "Allow for this chat" switches the card off for the rest of the chat.
+    var remembersChat: Bool { onlyOnce != true }
 }
 
 struct ToolBlock: Codable, Equatable {

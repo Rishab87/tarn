@@ -147,6 +147,8 @@ final class ScreenAskController {
             close()
             return
         }
+        // A question is coming: load the model now if it was let go to give memory back.
+        model?.prewarm()
         start(.quick)
         let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
         clipText = clip?.isEmpty == false ? clip : nil
@@ -670,6 +672,10 @@ final class ScreenAskController {
         var readMs: Int?
         var readChars: Int?
         let deliver = toDeliver.contains(id)
+        // Someone is waiting for this answer: memory guardrails let it finish before unloading.
+        let owner = model
+        owner?.beginAnswer()
+        defer { owner?.endAnswer() }
         do {
             guard let model else { return }
             if !reads.isEmpty {
