@@ -50,6 +50,10 @@ struct AskPanelView: View {
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Glow.water.opacity(0.35), lineWidth: 1))
         .onAppear { focused = true }
         .onChange(of: ctl.focusRequest) { focused = true }
+        // The box gives the keyboard back to your app after it hands text over, so it is often not
+        // the key window; inactive glass buttons would then look disabled exactly when they are
+        // the next step. It always draws as active.
+        .environment(\.controlActiveState, .key)
     }
 
     /// First run, or permission switched off later: say what's needed and why, in plain words.
@@ -223,7 +227,8 @@ struct AskPanelView: View {
                             Button(action: rest[i].action) { Label(rest[i].label, systemImage: rest[i].symbol) }
                         }
                     } label: {
-                        Image(systemName: "ellipsis")
+                        // As tall as the labelled options beside it (a bare symbol sits lower).
+                        Image(systemName: "ellipsis").frame(width: 14, height: 16)
                     }
                     .menuIndicator(.hidden)
                     .buttonStyle(.glass)

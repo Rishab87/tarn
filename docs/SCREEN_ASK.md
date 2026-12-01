@@ -189,7 +189,9 @@ in chat reopens the window.
 - Opened from the menu (no keys held), letting go doesn't apply.
 - The 30-second failsafe still applies.
 
-Measured with `-TarnScreenAskLetGo`: closes 31–36 ms after the keys come up. While the overlay is
+Measured with `-TarnScreenAskLetGo`: closes 31–48 ms after the keys come up. The watch ran 59–60
+times a second with the overlay in front, and 29–32 with it ordered behind other windows (how
+Debug hooks run now, so they never cover the screen). While the overlay is
 up, Tarn holds an activity assertion so App Nap can't slow the watch (napped, it ran about twice a
 second in a background Debug run).
 
@@ -367,6 +369,38 @@ what was asked, with no extra percentages, tips or guesses, and drops the date. 
 same, but answers got shorter, and the invented asides stopped, such as "Storage Management
 view", "~16 min" and "on your Mac" for an iPad. The one consistent miss is explaining unlabeled
 toolbar icons (Tarn's own globe and brain buttons).
+
+## Measured: read the text first? (2026-12-01) — no
+
+The idea: run Apple's text recognition on the circled picture and give the model that text with the
+picture, for exact names and numbers. Kept only if it was not worse. It was worse, so circle
+answers send pixels only (`readTextFirst = false`). Copy text and write here still read text,
+because there the text is the point.
+
+**Fixtures:** 14 screens rendered from HTML for this test (an email, a receipt, an error dialog,
+a settings pane with toggles, code, a German notice, a chat thread, a spreadsheet, dense terms, a
+calendar week, a tracking page, a router label with a password, an icon-only toolbar, a bar
+chart), one question each with a known answer. Same 9B model, same prompt.
+
+**Method:** `-TarnScreenAskReadText both`: every question with and without the text, back to back,
+alternating which goes first, two passes (28 pairs). Two earlier rounds that ran one setting after
+the other were useless: other builds on the Mac moved the median first-word time from 3.3 s to
+6.0 s between rounds with the same setting.
+
+| | pixels only | pixels + text |
+|---|---|---|
+| Right answers | 27 of 28 | 26 of 28 |
+| First word, median / mean | 4.21 / 4.09 s | 4.40 / 4.55 s |
+| Full answer, median / mean | 4.96 / 5.02 s | 5.44 / 5.56 s |
+| Waiting for the text reader (median) | – | 0.10 s |
+
+Paired, the text made the first word later in 26 of 28 pairs (median +0.32 s, full answer +0.39 s):
+the reader itself is quick, but 60–770 characters more prompt cost more than it saved.
+
+The miss is telling. The password "Bl0ssom-7Iris" (a zero): pixels only got it once in two passes
+("Blossom" the other time). With the text, the model copied the reader's own misreading,
+"Bløssom-7Iris", both times. On everything else both were right: amounts, codes, the tracking
+number, the dates, and the settings toggle state, which the text can't show.
 
 ## The demo video
 
