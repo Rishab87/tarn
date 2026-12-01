@@ -159,6 +159,22 @@ struct CompactionStorageTests {
         #expect(c.messages.count == 1)
     }
 
+    @Test func oldChatFileStillLoadsThroughTheStoreReader() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tarn-old-chat-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let json = """
+        {"id":"c1","title":"Old","createdAt":"2026-11-03T15:04:58Z","updatedAt":"2026-11-03T15:04:58Z","pinned":false,
+         "messages":[{"id":"m1","role":"user","createdAt":"2026-11-03T15:04:58Z","text":"hi","blocks":[]}]}
+        """
+        try Data(json.utf8).write(to: url)
+        let c = try #require(JSONFile.read(Chat.self, from: url))
+        #expect(c.compaction == nil)
+        var withSummary = c
+        withSummary.compaction = ChatCompaction(summary: "s", throughId: "m1", createdAt: Date(timeIntervalSince1970: 1_800_000_000))
+        try JSONFile.write(withSummary, to: url)
+        #expect(JSONFile.read(Chat.self, from: url) == withSummary)
+    }
+
     @Test func roundTripKeepsTheSummary() throws {
         let c = chat(conversation(turns: 3), compaction: ChatCompaction(summary: "Budget is 48,250.", throughId: "a0", createdAt: t0))
         let back = try JSONDecoder().decode(Chat.self, from: JSONEncoder().encode(c))

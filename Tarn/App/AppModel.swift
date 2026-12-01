@@ -1407,6 +1407,8 @@ final class AppModel {
         var intoFolder: String?
         /// Type the text into the message box at a human pace before sending, like the demo.
         var typed: Bool?
+        /// Continue this stored chat (by id) instead of starting a new one.
+        var openChat: String?
     }
 
     /// Plays chat steps from a JSON file, logging each answer, then quits (tests the quit path too).
@@ -1417,7 +1419,7 @@ final class AppModel {
         }
         if activeModelId != nil { _ = await waitUntil(180) { if case .ready = engineState { true } else { false } } }
         for (n, step) in steps.enumerated() {
-            if step.newChat ?? true { newChat() }
+            if let id = step.openChat { openChat(id) } else if step.newChat ?? true { newChat() }
             if let t = step.thinking { update { $0.thinking = t } }
             if let raw = step.setTier, let tier = Tier(rawValue: raw) {
                 let target = picks.pick(tier)?.model.id
