@@ -35,6 +35,8 @@ final class AppModel {
     var waterOpen = false
     var toast: Toast?
     var drafts: [String: String] = [:]
+    /// Chats whose earlier messages are being summarized before the answer starts.
+    var summarizing: Set<String> = []
     var searchOpen = false
     var onboardingStep = 0
     var settingsTab = "general"
@@ -247,7 +249,12 @@ final class AppModel {
     func isInstalled(_ id: String?) -> Bool { installed.contains { $0.id == id } }
 
     func contextFor(_ id: String) -> Int {
-        [picks.recommended, picks.lighter, picks.bigger].compactMap { $0 }.first { $0.model.id == id }?.contextTokens ?? 8192
+        #if DEBUG
+        // -TarnContextTokens 4096: a small memory, so scripted runs reach the summary quickly.
+        let forced = UserDefaults.standard.integer(forKey: "TarnContextTokens")
+        if forced > 0 { return forced }
+        #endif
+        return [picks.recommended, picks.lighter, picks.bigger].compactMap { $0 }.first { $0.model.id == id }?.contextTokens ?? 8192
     }
 
     /// Models larger than the memory budget let llama.cpp decide how many layers fit on the GPU.
@@ -688,16 +695,13 @@ final class AppModel {
 
     func retry(_ chatId: String) {
         guard runs[chatId] == nil else { return }
-        mutate(chatId) { c in while c.messages.last?.role == .assistant { c.messages.removeLast() } }
+        mutate(chatId) { $0.dropTrailingAnswers() }
         respond(chatId)
     }
 
     func editAndResend(_ chatId: String, messageId: String, text: String) {
         guard runs[chatId] == nil, let i = store.chats[chatId]?.messages.firstIndex(where: { $0.id == messageId && $0.role == .user }) else { return }
-        mutate(chatId) { c in
-            c.messages[i].text = text
-            c.messages = Array(c.messages.prefix(i + 1))
-        }
+        mutate(chatId) { $0.edit(at: i, text: text) }
         respond(chatId)
     }
 
@@ -773,7 +777,7 @@ final class AppModel {
         var genMs = 0.0
         let started = Date()
         do {
-            let needVision = Prompt.needsVision(store.chats[chatId]?.messages ?? [])
+            let needVision = Prompt.needsVision(store.chats[chatId]?.liveMessages ?? [])
             let modelId = try await ensureEngine(needVision: needVision)
             try Task.checkCancellation()
             setMessage(chatId, messageId) { $0.modelId = modelId }
@@ -786,15 +790,26 @@ final class AppModel {
             // Small models sometimes write the requested document into the chat and forget to save
             // it. When the user asked for a file and none was written, remind the model once.
             var remindedToSave = false, reminderPending = false
+            let budget = ctx - maxOutput - 256
+            let attachmentChars = Int(Double(ctx) * Prompt.charsPerToken * 0.45)
             for round in 0...Self.maxToolRounds {
-                guard let chat = store.chats[chatId] else { return }
+                guard var chat = store.chats[chatId] else { return }
                 let tools = round < Self.maxToolRounds ? availableTools(chat) : []
                 let defs = tools.map(\.definition)
                 let toolsLen = (try? JSONSerialization.data(withJSONObject: defs).count) ?? 0
-                let past = chat.messages.filter { !($0.id == messageId && $0.blocks.isEmpty) }
-                let history = Prompt.history(past, keepFull: 2, attachmentChars: Int(Double(ctx) * Prompt.charsPerToken * 0.45))
-                let system = Prompt.system(chat: chat, settings: settings, toolNames: Set(tools.map(\.name)), skills: Skills.enabled(), memories: memories)
-                var messages = Prompt.fit(system: system, history: history, toolsJSONLength: toolsLen, budget: ctx - maxOutput - 256)
+                let toolNames = Set(tools.map(\.name))
+                var system = Prompt.system(chat: chat, settings: settings, toolNames: toolNames, skills: Skills.enabled(), memories: memories)
+                // Too long for the model's memory: summarize the older part rather than forget it.
+                if try await compactIfNeeded(chatId: chatId, messageId: messageId, system: system, toolsLen: toolsLen,
+                                             budget: budget, ctx: ctx, attachmentChars: attachmentChars),
+                   let updated = store.chats[chatId] {
+                    chat = updated
+                    system = Prompt.system(chat: chat, settings: settings, toolNames: toolNames, skills: Skills.enabled(), memories: memories)
+                }
+                let past = chat.liveMessages.filter { !($0.id == messageId && $0.blocks.isEmpty) }
+                let history = Prompt.history(past, keepFull: 2, attachmentChars: attachmentChars, timeNotes: true)
+                // Last resort when the estimate was off: drop the oldest live turns.
+                var messages = Prompt.fit(system: system, history: history, toolsJSONLength: toolsLen, budget: budget)
                 if reminderPending {
                     messages.append(["role": "user", "content": "(Note from the app, not the user: you haven’t saved the file yet. Call write_file now with the complete content. Don’t repeat the text in the chat.)"])
                     reminderPending = false
@@ -884,6 +899,42 @@ final class AppModel {
         if store.chats[chatId]?.title == "New chat", store.chats[chatId]?.messages.last?.status == .done { await nameChat(chatId) }
         if store.chats[chatId]?.messages.last?.status == .done { await extractMemories(chatId, messageId) }
         afterAnswerJobs -= 1
+    }
+
+    /// Summarizes the chat's older messages when the live part no longer fits. True when a new
+    /// summary was stored. Shows "Summarizing earlier messages…" meanwhile. Stop ends it cleanly
+    /// and stores nothing.
+    private func compactIfNeeded(chatId: String, messageId: String, system: String, toolsLen: Int,
+                                 budget: Int, ctx: Int, attachmentChars: Int) async throws -> Bool {
+        guard let chat = store.chats[chatId] else { return false }
+        let live = chat.liveMessages.filter { !($0.id == messageId && $0.blocks.isEmpty) }
+        let fixed = Prompt.estimateTokens([["role": "system", "content": system]]) + Int((Double(toolsLen) / Prompt.charsPerToken).rounded(.up))
+        let t0 = Date()
+        defer { summarizing.remove(chatId) }
+        guard let new = try await Compaction.prepare(
+            live: live, previous: chat.compaction, fixedTokens: fixed, budget: budget, contextTokens: ctx, attachmentChars: attachmentChars,
+            willSummarize: { summarizing.insert(chatId) },
+            summarize: { [weak self] text in try await self?.summarizeForChat(text) }
+        ) else { return false }
+        // The chat can't be edited while it answers, but check the cut still points at a message.
+        guard store.chats[chatId]?.messages.contains(where: { $0.id == new.throughId }) == true else { return false }
+        mutate(chatId) { $0.compaction = new }
+        #if DEBUG
+        tourLog(String(format: "COMPACT %.1fs through=%d of %d words=%d summary=%@", Date().timeIntervalSince(t0),
+                       (store.chats[chatId]?.compactedThrough ?? -1) + 1, store.chats[chatId]?.messages.count ?? 0,
+                       new.summary.split(whereSeparator: \.isWhitespace).count, new.summary.replacingOccurrences(of: "\n", with: " ")))
+        #else
+        _ = t0
+        #endif
+        return true
+    }
+
+    /// One model call that writes the summary: thinking off, not counted by the water counter.
+    private func summarizeForChat(_ text: String) async throws -> String? {
+        var last = ""
+        for try await all in oneShot(instruction: Compaction.instruction, text: text, maxTokens: 600, counted: false) { last = all }
+        try Task.checkCancellation()
+        return last
     }
 
     /// Titles and memory checks still running after answers finished (scripts wait on these).
@@ -976,6 +1027,11 @@ final class AppModel {
                 calls[d.index] = c
             }
             if let n = chunk.predictedTokens { tokens += n; genMs += chunk.predictedMs ?? 0 }
+            #if DEBUG
+            if let n = chunk.promptTokens {
+                tourLog(String(format: "READ prompt=%d cached=%d %.2fs", n, chunk.cachedTokens ?? -1, (chunk.promptMs ?? 0) / 1000))
+            }
+            #endif
             if Date().timeIntervalSince(lastFlush) > 0.06 {
                 flush()
                 lastFlush = Date()
@@ -1251,6 +1307,10 @@ final class AppModel {
     /// Test hooks for scripted runs (Debug builds only):
     ///   -TarnAutoSend "question" [-TarnAutoFolder /path]  sends one message once the model is ready.
     ///   -TarnTour YES  walks every screen and asks scripts/dev/tour.sh to screenshot each one.
+    ///   -TarnScript steps.json [-TarnOffScreen YES]  plays chat steps (see ScriptStep), logging
+    ///     each answer, the engine's prompt timings (READ) and summaries (COMPACT) to tour.log;
+    ///     -TarnOffScreen parks the windows off-screen.
+    ///   -TarnContextTokens 4096  runs the model with a smaller memory (see contextFor).
     private func debugAutomation() {
         let d = UserDefaults.standard
         if d.bool(forKey: "TarnTour") {
@@ -1258,6 +1318,13 @@ final class AppModel {
             return
         }
         if let path = d.string(forKey: "TarnScript") {
+            if d.bool(forKey: "TarnOffScreen") {
+                // Park every window off-screen as it appears, so a run doesn't get in anyone's way.
+                NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { note in
+                    guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000 else { return }
+                    w.setFrameOrigin(NSPoint(x: -12000, y: 200))
+                }
+            }
             Task { await runScript(path) }
             return
         }
@@ -1400,6 +1467,7 @@ final class AppModel {
             }
         }
         tourLog("MEMORIES \(memories.map(\.text))")
+        if let c = current { tourLog("CHAT messages=\(c.messages.count) summarizedThrough=\((c.compactedThrough ?? -1) + 1)") }
         tourLog("DONE")
         try? await Task.sleep(for: .seconds(1))
         NSApp.terminate(nil)

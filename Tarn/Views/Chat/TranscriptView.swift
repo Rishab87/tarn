@@ -22,12 +22,14 @@ struct TranscriptView: View {
                 ZStack(alignment: .bottom) {
                 Color.clear.containerRelativeFrame(.vertical)
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    let summarizedThrough = chat.compactedThrough.map { chat.messages[$0].id }
                     ForEach(chat.messages) { m in
                         if m.role == .user {
                             UserMessageView(chat: chat, message: m)
                         } else {
                             AssistantMessageView(chat: chat, message: m, isLast: m.id == last?.id)
                         }
+                        if m.id == summarizedThrough { SummarizedDivider() }
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -204,11 +206,34 @@ private struct AssistantMessageView: View {
 
     private var waitingText: String {
         if case .starting = model.engineState { return "Waking up the AI…" }
+        if model.summarizing.contains(chat.id) { return "Summarizing earlier messages…" }
         return message.blocks.isEmpty ? "Thinking…" : "Working…"
     }
 
     private func wordsPerSecond(_ text: String, _ ms: Int) -> Int {
         max(1, Int((Double(text.split(whereSeparator: \.isWhitespace).count) / (Double(ms) / 1000)).rounded()))
+    }
+}
+
+/// Marks where the AI stops reading messages word for word: everything above is summarized for
+/// it. The person still sees every message.
+private struct SummarizedDivider: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            line
+            Text("Earlier messages are summarized for the AI to save memory")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            line
+        }
+        .padding(.top, 18)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var line: some View {
+        Rectangle().fill(.separator).frame(height: 1)
     }
 }
 

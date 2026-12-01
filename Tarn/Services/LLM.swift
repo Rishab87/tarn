@@ -14,6 +14,11 @@ struct StreamChunk: Equatable {
     var finishReason: String?
     var predictedTokens: Int?
     var predictedMs: Double?
+    /// Prompt tokens the engine read for this request, how long that took, and how many it
+    /// reused from its cache (llama-server's timings).
+    var promptTokens: Int?
+    var promptMs: Double?
+    var cachedTokens: Int?
     var error: String?
 }
 
@@ -45,6 +50,9 @@ enum SSE {
         if let timings = json["timings"] as? [String: Any] {
             c.predictedTokens = timings["predicted_n"] as? Int
             c.predictedMs = timings["predicted_ms"] as? Double
+            c.promptTokens = timings["prompt_n"] as? Int
+            c.promptMs = timings["prompt_ms"] as? Double
+            c.cachedTokens = timings["cache_n"] as? Int
         }
         return .chunk(c)
     }
