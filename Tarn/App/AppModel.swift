@@ -61,6 +61,8 @@ final class AppModel {
     /// "Pause ⌥⌘" in the menu bar: stops listening until "Resume ⌥⌘" or the next launch, without
     /// touching the saved switch.
     var screenAskPaused = false
+    /// The one-time card for people who used Tarn before ⌥⌘ was on by default (ScreenAskIntro).
+    var screenAskIntroOpen = false
     /// SwiftUI's window actions, kept from the first window so the menu bar icon can bring the main
     /// window and Settings back after every window is closed (AppKit has no other way to open a
     /// SwiftUI scene).
@@ -74,13 +76,27 @@ final class AppModel {
     func boot() async {
         guard !booted else { return }
         settings = JSONFile.read(AppSettings.self, from: Paths.settings) ?? AppSettings()
-        if settings.turnScreenAskOnOnce() { saveSettings() }
+        let switchedOn = settings.turnScreenAskOnOnce()
+        if switchedOn { saveSettings() }
+        let access = ScreenRecordingAccess.shared
+        access.saveAsked = { [weak self] v in self?.update { $0.screenRecordingAsked = v } }
+        access.loadAsked = { [weak self] in self?.settings.screenRecordingAsked ?? false }
+        access.refresh()
+        if ScreenAskIntro.shows(switchedOnThisLaunch: switchedOn, onboarded: settings.onboarded, screenAsk: settings.screenAsk,
+                                granted: access.granted, alreadyShown: settings.screenAskIntroShown) {
+            screenAskIntroOpen = true
+            settings.screenAskIntroShown = true
+            saveSettings()
+        }
         applyTheme()
         var hw = await HardwareInfo.detect()
         #if DEBUG
         // Test hook: -TarnTheme dark forces the appearance for screenshots.
         if let raw = UserDefaults.standard.string(forKey: "TarnTheme"), let theme = ThemeChoice(rawValue: raw) { update { $0.theme = theme } }
         // Test hook: -TarnSimulateRAMGB 8 makes model picks behave like a Mac with that much memory.
+        // Test hook: -TarnScreenIntro YES shows the one-time Screen Recording card as someone
+        // updating from an earlier version would see it (with an onboarded profile).
+        if UserDefaults.standard.bool(forKey: "TarnScreenIntro") { screenAskIntroOpen = true }
         // Test hook: -TarnOnboardingStep 2 opens onboarding on that screen, for screenshots.
         if UserDefaults.standard.object(forKey: "TarnOnboardingStep") != nil { onboardingStep = UserDefaults.standard.integer(forKey: "TarnOnboardingStep") }
         let simGB = UserDefaults.standard.integer(forKey: "TarnSimulateRAMGB")
@@ -138,6 +154,13 @@ final class AppModel {
             if settings.screenAsk { screenAskPaused = false }
             screenAsk?.apply(enabled: screenAskListening)
         }
+    }
+
+    /// The intro card, while it still applies: never during onboarding or with the feature off.
+    var showsScreenAskIntro: Bool { screenAskIntroOpen && settings.onboarded && settings.screenAsk }
+
+    func dismissScreenAskIntro() {
+        withAnimation(.smooth) { screenAskIntroOpen = false }
     }
 
     /// True while ⌥⌘ should be answered: switched on, past onboarding, and not paused.

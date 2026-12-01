@@ -28,6 +28,21 @@ touched the switch. On the first launch of the next version, `AppSettings.turnSc
 turns it on once and records `screenAskDefaultApplied`; after that the saved switch is respected,
 so someone who turns it off stays off.
 
+**Asking for Screen Recording** (`Tarn/App/ScreenRecordingAsk.swift`): one line and one button,
+the same everywhere (`ScreenRecordingRow`, state in `ScreenRecordingAccess`). macOS shows its own
+dialog only the first time an app asks, so **Allow** asks macOS on the first press and opens
+System Settings → Privacy & Security → Screen Recording after that; whether Tarn has asked is
+saved (`screenRecordingAsked`). Holding ⌥⌘ without the permission also asks macOS, so the
+practice step records that too. The row checks every two seconds and shows a tick once it is
+granted, and says that macOS may ask to quit and reopen Tarn.
+
+- New people: the row sits at the top of the onboarding practice step.
+- People updating from 0.2.1 or earlier: on the launch that switches ⌥⌘ on, if Screen Recording is
+  missing, one card over the main window ("New: ask about anything on your screen", Allow, Not
+  now). `screenAskIntroShown` makes it a one-time card; it never appears during onboarding or with
+  the feature off (`ScreenAskIntro.shows`).
+- After Not now: holding ⌥⌘ without the permission opens the ask panel's permission card.
+
 ## Code
 
 | Part | File |
@@ -171,6 +186,10 @@ A batch item is `{"id", "image", "question", "select": [x, y, w, h], "scale", "f
 
 ### Onboarding practice, menu bar icon and Services (Debug hooks)
 
+- `-TarnScreenRecording granted|missing` shows the permission row and card in that state whatever
+  macOS says. `-TarnScreenIntro YES` shows the one-time card as someone updating would see it
+  (use an onboarded profile; an old settings file with `"screenAsk": false` and no
+  `screenAskDefaultApplied` shows it for real).
 - `-TarnOnboardingStep 3` opens the practice screen; add `-TarnPracticeKeys option|held|fired`
   to show it as if ⌥, then ⌥⌘, were held, or after the hold counted (no real keyboard, and no
   capture is started).

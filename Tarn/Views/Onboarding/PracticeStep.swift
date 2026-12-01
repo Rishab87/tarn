@@ -2,12 +2,14 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// The last onboarding screen: try "Ask about your screen" once before the first chat.
+/// The last onboarding screen: allow Screen Recording, then try "Ask about your screen" once
+/// before the first chat.
 ///
-/// Holding ⌥⌘ here lights the keys as they go down and, once the hold counts, starts the real
-/// thing (the frozen screen to circle on). The first time, that is also when macOS asks for Screen
-/// Recording, so the question follows something the person did rather than appearing by itself.
-/// The switch turns the feature off right here; "Skip for now" moves on without trying.
+/// The permission row asks macOS (or opens System Settings if macOS already asked once) and ticks
+/// when it is granted. Holding ⌥⌘ here lights the keys as they go down and, once the hold counts,
+/// starts the real thing (the frozen screen to circle on), which also asks macOS if the row was
+/// skipped. Either way the question follows something the person did. The switch turns the
+/// feature off right here; "Skip for now" moves on without trying.
 struct Practice: View {
     @Environment(AppModel.self) private var model
     @State private var keys = PracticeKeys()
@@ -24,7 +26,18 @@ struct Practice: View {
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .padding(.bottom, 34)
+                .padding(.bottom, 24)
+
+            // Ask for the permission here, before the practice, so the first ⌥⌘ just works.
+            if on {
+                ScreenRecordingRow()
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: 520)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 18))
+                    .padding(.bottom, 28)
+                    .transition(.opacity)
+            }
 
             HStack(spacing: 16) {
                 KeyCap(symbol: "⌥", word: "option", lit: on && (keys.held.contains(.option) || keys.fired))
@@ -40,7 +53,7 @@ struct Practice: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Ask about your screen").font(.headline)
+                        Text("Ask about your screen")
                         Text("Works in every app. Turn it off here or any time in Settings.").foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -50,7 +63,7 @@ struct Practice: View {
                 }
                 Divider().opacity(0.5)
                 Label {
-                    Text("The first time, macOS asks to let Tarn record the screen. That’s how any app sees what’s on it. Tarn looks only while you hold ⌥⌘, keeps only the part you circle, and never sends it anywhere.")
+                    Text("Tarn looks only while you hold ⌥⌘, keeps only the part you circle, and never sends it anywhere.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } icon: {
@@ -96,7 +109,7 @@ struct Practice: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .font(.headline)
+        .font(.body)
         .contentTransition(.opacity)
         .animation(.smooth(duration: 0.2), value: keys.held)
         .animation(.smooth, value: keys.fired)
@@ -118,7 +131,7 @@ private struct KeyCap: View {
                 Text(symbol).font(.system(size: 26, weight: .regular))
             }
             Spacer()
-            Text(word).font(.system(size: 13, weight: .medium))
+            Text(word).font(.system(size: 13))
         }
         .padding(12)
         .frame(width: 104, height: 92)
@@ -161,6 +174,8 @@ final class PracticeKeys {
         chord.onChord = { [weak self, weak model] mode in
             guard let self else { return }
             self.fired = true
+            // Without the permission, the capture below asks macOS, which uses up its one dialog.
+            if !ScreenRecordingAccess.shared.granted { ScreenRecordingAccess.shared.noteAsked() }
             // The real thing: the frozen screen to circle on, or, the first time, macOS's
             // Screen Recording question and Tarn's note about it.
             Task { await model?.screenAsk?.begin(mode) }

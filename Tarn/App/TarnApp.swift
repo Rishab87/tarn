@@ -66,6 +66,11 @@ struct RootView: View {
                 OnboardingView()
             } else {
                 MainView()
+                    .overlay {
+                        // Once, for people updating from a version where ⌥⌘ was off by default.
+                        if model.showsScreenAskIntro { ScreenAskIntroCard() }
+                    }
+                    .animation(.smooth, value: model.showsScreenAskIntro)
             }
         }
         .onChange(of: model.openSettingsRequest) { openSettings() }

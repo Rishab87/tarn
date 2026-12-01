@@ -66,6 +66,11 @@ struct AppSettings: Codable, Equatable {
     /// everyone who never touched the switch, so the new default alone would reach nobody who
     /// already had Tarn. After the one-time switch-on the saved value is respected.
     var screenAskDefaultApplied = false
+    /// Tarn has asked macOS for Screen Recording. macOS shows its dialog only the first time, so
+    /// after this "Allow" opens System Settings instead (ScreenRecordingAccess).
+    var screenRecordingAsked = false
+    /// The one-time "New: ask about anything on your screen" card was shown (ScreenAskIntro).
+    var screenAskIntroShown = false
     /// After Tarn writes something for another app, press ⌘V there itself (TextDelivery). macOS
     /// requires the Accessibility permission for that, so it is off until the person turns it on.
     var pasteForMe = false
@@ -100,6 +105,8 @@ struct AppSettings: Codable, Equatable {
         memoryEnabled = (try? c.decode(Bool.self, forKey: .memoryEnabled)) ?? d.memoryEnabled
         screenAsk = (try? c.decode(Bool.self, forKey: .screenAsk)) ?? d.screenAsk
         screenAskDefaultApplied = (try? c.decode(Bool.self, forKey: .screenAskDefaultApplied)) ?? d.screenAskDefaultApplied
+        screenRecordingAsked = (try? c.decode(Bool.self, forKey: .screenRecordingAsked)) ?? d.screenRecordingAsked
+        screenAskIntroShown = (try? c.decode(Bool.self, forKey: .screenAskIntroShown)) ?? d.screenAskIntroShown
         pasteForMe = (try? c.decode(Bool.self, forKey: .pasteForMe)) ?? d.pasteForMe
         quickBar = (try? c.decode(Bool.self, forKey: .quickBar)) ?? d.quickBar
         quickBarShortcut = (try? c.decode(String.self, forKey: .quickBarShortcut)) ?? d.quickBarShortcut

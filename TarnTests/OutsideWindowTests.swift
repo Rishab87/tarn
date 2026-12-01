@@ -325,3 +325,125 @@ struct TextServicesTests {
         }
     }
 }
+
+@Suite("Asking for Screen Recording")
+struct ScreenRecordingAskTests {
+    /// The intro card: only on the launch that switched ⌥⌘ on for an existing install, with the
+    /// feature still on and the permission missing, and never twice.
+    @Test func introShowsOnceForExistingUsersWhoNeedIt() {
+        func shows(_ switched: Bool = true, onboarded: Bool = true, on: Bool = true, granted: Bool = false, shown: Bool = false) -> Bool {
+            ScreenAskIntro.shows(switchedOnThisLaunch: switched, onboarded: onboarded, screenAsk: on, granted: granted, alreadyShown: shown)
+        }
+        #expect(shows())
+        #expect(!shows(false))              // not the launch that switched it on
+        #expect(!shows(onboarded: false))   // a new person: onboarding asks instead
+        #expect(!shows(on: false))          // switched off
+        #expect(!shows(granted: true))      // nothing to ask
+        #expect(!shows(shown: true))        // already shown once
+    }
+
+    /// The whole upgrade: the old file, the first launch (card), then every later launch (no card).
+    @Test func introAcrossLaunches() throws {
+        var s = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"onboarded":true,"screenAsk":false}"#.utf8))
+        let switched = s.turnScreenAskOnOnce()
+        #expect(ScreenAskIntro.shows(switchedOnThisLaunch: switched, onboarded: s.onboarded, screenAsk: s.screenAsk, granted: false, alreadyShown: s.screenAskIntroShown))
+        s.screenAskIntroShown = true
+        var next = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
+        let again = next.turnScreenAskOnOnce()
+        #expect(!ScreenAskIntro.shows(switchedOnThisLaunch: again, onboarded: next.onboarded, screenAsk: next.screenAsk, granted: false, alreadyShown: next.screenAskIntroShown))
+    }
+
+    /// A new person: the switch-on runs during their first (onboarding) launch, so no card ever.
+    @Test func newPeopleNeverSeeTheIntro() {
+        var s = AppSettings()
+        let switched = s.turnScreenAskOnOnce()
+        #expect(!ScreenAskIntro.shows(switchedOnThisLaunch: switched, onboarded: s.onboarded, screenAsk: s.screenAsk, granted: false, alreadyShown: false))
+    }
+
+    @MainActor @Test func introHidesDuringOnboardingOrWhenSwitchedOff() throws {
+        try #require(ProcessInfo.processInfo.environment["TARN_DATA_DIR"] != nil)
+        let model = AppModel()
+        model.settings = AppSettings()
+        model.screenAskIntroOpen = true
+        #expect(!model.showsScreenAskIntro)
+        model.settings.onboarded = true
+        #expect(model.showsScreenAskIntro)
+        model.settings.screenAsk = false
+        #expect(!model.showsScreenAskIntro)
+    }
+
+    @Test func whatAllowDoes() {
+        #expect(ScreenRecordingAccess.action(asked: false, granted: false) == .askMacOS)
+        #expect(ScreenRecordingAccess.action(asked: true, granted: false) == .openSettings)
+        #expect(ScreenRecordingAccess.action(asked: true, granted: true) == .none)
+        #expect(ScreenRecordingAccess.action(asked: false, granted: true) == .none)
+    }
+
+    /// First press: macOS's own dialog, remembered. Every later press, this launch or the next:
+    /// System Settings, because macOS won't show its dialog again.
+    @MainActor @Test func allowAsksOnceThenOpensSettings() {
+        var saved = false
+        var log: [String] = []
+        func make() -> ScreenRecordingAccess {
+            let a = ScreenRecordingAccess(forced: nil)
+            a.check = { false }
+            a.askMacOS = { log.append("ask") }
+            a.openSettings = { log.append("settings") }
+            a.saveAsked = { saved = $0 }
+            a.loadAsked = { saved }
+            a.refresh()
+            return a
+        }
+        let a = make()
+        #expect(a.buttonTitle == "Allow")
+        a.allow()
+        #expect(log == ["ask"])
+        #expect(saved && a.asked)
+        #expect(a.buttonTitle == "Open Settings")
+        a.allow()
+        a.allow()
+        #expect(log == ["ask", "settings", "settings"])
+        // The next launch remembers.
+        let b = make()
+        #expect(b.asked)
+        b.allow()
+        #expect(log.last == "settings" && log.filter { $0 == "ask" }.count == 1)
+    }
+
+    @MainActor @Test func grantedMeansNothingToDo() {
+        var granted = false
+        var log: [String] = []
+        let a = ScreenRecordingAccess(forced: nil)
+        a.check = { granted }
+        a.askMacOS = { log.append("ask") }
+        a.openSettings = { log.append("settings") }
+        a.refresh()
+        #expect(!a.granted)
+        granted = true // switched on in System Settings; the next poll sees it
+        a.refresh()
+        #expect(a.granted)
+        a.allow()
+        #expect(log.isEmpty)
+    }
+
+    /// Holding ⌥⌘ before pressing Allow asks macOS through the capture; the button must then
+    /// open System Settings rather than ask again into silence.
+    @MainActor @Test func aChordUsesUpTheDialog() {
+        var log: [String] = []
+        let a = ScreenRecordingAccess(forced: nil)
+        a.check = { false }
+        a.askMacOS = { log.append("ask") }
+        a.openSettings = { log.append("settings") }
+        a.refresh()
+        a.noteAsked()
+        a.allow()
+        #expect(log == ["settings"])
+    }
+
+    @Test func decodesTheNewFields() throws {
+        let s = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"screenRecordingAsked":true,"screenAskIntroShown":true}"#.utf8))
+        #expect(s.screenRecordingAsked && s.screenAskIntroShown)
+        let d = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(!d.screenRecordingAsked && !d.screenAskIntroShown)
+    }
+}
