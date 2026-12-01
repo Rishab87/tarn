@@ -256,7 +256,8 @@ struct GuardAnyMacTests {
         let budget = ModelFit.budget(ramBytes: 16 << 30, gpuWorkingSetBytes: nil)
         #expect(abs(Double(budget) / 1e9 - 8.59) < 0.01)
         let nine = try #require(Catalog.model("qwen3.5-9b"))
-        #expect(abs(Double(ModelFit.footprint(nine, context: 32768)) / 1e9 - 6.79) < 0.01)
+        // 6.98 GB with the faster-answers build of the file (5.87 GB; the older one was 5.68 GB).
+        #expect(abs(Double(ModelFit.footprint(nine, context: 32768)) / 1e9 - 6.98) < 0.01)
         #expect(abs(Double(nine.kvBytesPerToken * 32768) / 1e9 - 0.57) < 0.01)
     }
 }

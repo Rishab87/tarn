@@ -20,10 +20,12 @@
    "budgetBytes": 3758096384,
    "recommended": "qwen3.5-4b",
    "recommendedContext": 16384,
-   "recommendedFootprint": 3550679732,
+   "recommendedFootprint": 3644716884,
    "lighter": "qwen3.5-2b",
    "bigger": "qwen3.5-9b",
-   "biggerContext": 8192
+   "biggerContext": 8192,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": false
   }
  },
  {
@@ -47,10 +49,12 @@
    "budgetBytes": 8589934592,
    "recommended": "qwen3.5-4b",
    "recommendedContext": 32768,
-   "recommendedFootprint": 3835892404,
+   "recommendedFootprint": 3929929556,
    "lighter": "qwen3.5-2b",
    "bigger": "qwen3.6-35b-a3b-compact",
-   "biggerContext": 8192
+   "biggerContext": 8192,
+   "recommendedSpeedUp": true,
+   "lighterSpeedUp": false
   }
  },
  {
@@ -74,10 +78,12 @@
    "budgetBytes": 8589934592,
    "recommended": "qwen3.5-9b",
    "recommendedContext": 32768,
-   "recommendedFootprint": 6792254196,
+   "recommendedFootprint": 6980558708,
    "lighter": "qwen3.5-4b",
    "bigger": "qwen3.6-35b-a3b-compact",
-   "biggerContext": 8192
+   "biggerContext": 8192,
+   "recommendedSpeedUp": true,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -101,10 +107,12 @@
    "budgetBytes": 12884901888,
    "recommended": "qwen3.5-9b",
    "recommendedContext": 32768,
-   "recommendedFootprint": 6792254196,
+   "recommendedFootprint": 6980558708,
    "lighter": "qwen3.5-4b",
    "bigger": "qwen3.6-35b-a3b",
-   "biggerContext": 8192
+   "biggerContext": 8192,
+   "recommendedSpeedUp": true,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -131,7 +139,9 @@
    "recommendedFootprint": 18855461088,
    "lighter": "qwen3.5-9b",
    "bigger": "qwen3.8-27b",
-   "biggerContext": 8192
+   "biggerContext": 8192,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -158,7 +168,9 @@
    "recommendedFootprint": 18855461088,
    "lighter": "qwen3.5-9b",
    "bigger": "qwen3.8-27b",
-   "biggerContext": 8192
+   "biggerContext": 8192,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -185,7 +197,9 @@
    "recommendedFootprint": 18473726368,
    "lighter": "qwen3.5-9b",
    "bigger": null,
-   "biggerContext": null
+   "biggerContext": null,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -212,7 +226,9 @@
    "recommendedFootprint": 18473726368,
    "lighter": "qwen3.5-9b",
    "bigger": null,
-   "biggerContext": null
+   "biggerContext": null,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -239,7 +255,9 @@
    "recommendedFootprint": 18473726368,
    "lighter": "qwen3.5-9b",
    "bigger": "qwen3.8-flash-next-compact",
-   "biggerContext": 32768
+   "biggerContext": 32768,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -266,7 +284,9 @@
    "recommendedFootprint": 18473726368,
    "lighter": "qwen3.5-9b",
    "bigger": "glm-5.3-flash",
-   "biggerContext": 32768
+   "biggerContext": 32768,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -293,7 +313,9 @@
    "recommendedFootprint": 18473726368,
    "lighter": "qwen3.5-9b",
    "bigger": "glm-5.3-flash",
-   "biggerContext": 32768
+   "biggerContext": 32768,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -317,10 +339,12 @@
    "budgetBytes": 8589934592,
    "recommended": "qwen3.5-9b",
    "recommendedContext": 32768,
-   "recommendedFootprint": 6792254196,
+   "recommendedFootprint": 6980558708,
    "lighter": "qwen3.5-4b",
    "bigger": "qwen3.6-35b-a3b-compact",
-   "biggerContext": 8192
+   "biggerContext": 8192,
+   "recommendedSpeedUp": true,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -347,7 +371,9 @@
    "recommendedFootprint": 18473726368,
    "lighter": "qwen3.5-9b",
    "bigger": null,
-   "biggerContext": null
+   "biggerContext": null,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -374,7 +400,9 @@
    "recommendedFootprint": 14336106720,
    "lighter": "qwen3.5-9b",
    "bigger": "qwen3.6-35b-a3b",
-   "biggerContext": 8192
+   "biggerContext": 8192,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  },
  {
@@ -396,7 +424,9 @@
    "recommendedFootprint": 18855461088,
    "lighter": "qwen3.5-9b",
    "bigger": "qwen3.8-27b",
-   "biggerContext": 8192
+   "biggerContext": 8192,
+   "recommendedSpeedUp": false,
+   "lighterSpeedUp": true
   }
  }
 ]

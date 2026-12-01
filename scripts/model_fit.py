@@ -34,9 +34,10 @@ def bytes_per_token(m: dict) -> float:
     return float(m["file"]["size"]) * (m["activeParamsB"] / m["totalParamsB"])
 
 
-def placement(m: dict, context: int, pools: list[dict]) -> list[float] | None:
-    """Share of the weights in each pool, fastest first; None if the model doesn't fit."""
-    extras = footprint(m, context) - m["file"]["size"]
+def placement(m: dict, context: int, pools: list[dict], extra_bytes: int = 0) -> list[float] | None:
+    """Share of the weights in each pool, fastest first; None if the model doesn't fit.
+    extra_bytes must also sit in the first pool (faster answers' buffers)."""
+    extras = footprint(m, context) - m["file"]["size"] + extra_bytes
     if not pools or extras > pools[0]["budgetBytes"]:
         return None
     left = m["file"]["size"]
@@ -60,6 +61,23 @@ def tokens_per_sec(m: dict, shares: list[float], pools: list[dict]) -> float | N
             return None
         seconds += share * bytes_per_token(m) / pool["bytesPerSec"]
     return 1 / seconds if seconds > 0 else None
+
+
+def mtp_extra(m: dict, context: int) -> int | None:
+    """Faster answers' (MTP) extra memory at this context: the measured step, or the next larger one."""
+    steps = [(int(k), v) for k, v in ((m.get("mtp") or {}).get("extraBytes") or {}).items() if int(k) >= context]
+    return min(steps)[1] if steps else None
+
+
+def speed_up_fits(pick: dict | None, pools: list[dict]) -> bool:
+    """MTP may go on only if its extra memory fits at the pick's own context step: context wins."""
+    if not pick:
+        return False
+    m, ctx = pick["model"], pick["context"]
+    extra = mtp_extra(m, ctx)
+    if extra is None or placement(m, ctx, pools) is None:
+        return False
+    return placement(m, ctx, pools, extra) is not None
 
 
 def fit(m: dict, pools: list[dict]) -> dict | None:
@@ -160,6 +178,8 @@ def vectors(catalog: list[dict]) -> list[dict]:
             "recommended": ident(p["recommended"]), "recommendedContext": p["recommended"]["context"] if p["recommended"] else None,
             "recommendedFootprint": p["recommended"]["footprint"] if p["recommended"] else None,
             "lighter": ident(p["lighter"]), "bigger": ident(p["bigger"]), "biggerContext": p["bigger"]["context"] if p["bigger"] else None,
+            "recommendedSpeedUp": speed_up_fits(p["recommended"], c["profile"]["pools"]),
+            "lighterSpeedUp": speed_up_fits(p["lighter"], c["profile"]["pools"]),
         }
         c["_speeds"] = {k: (None if p[k] is None or p[k]["tps"] is None else round(p[k]["tps"], 1)) for k in ("recommended", "bigger")}
     return cases
@@ -168,12 +188,13 @@ def vectors(catalog: list[dict]) -> list[dict]:
 def main() -> None:
     catalog = json.loads((ROOT / "Tarn" / "Resources" / "catalog.json").read_text())
     cases = vectors(catalog)
-    print(f"{'computer':38} {'budget':>8}  {'recommended':26} {'lighter':12} most capable")
+    print(f"{'computer':38} {'budget':>8}  {'recommended':26} {'lighter':12} most capable   (+ = faster answers fit)")
     for c in cases:
         e, s = c["expect"], c["_speeds"]
-        rec = f"{e['recommended']} @{(e['recommendedContext'] or 0) // 1024}K" + (f" {s['recommended']:.0f}/s" if s["recommended"] else "")
+        rec = f"{e['recommended']}{'+' if e['recommendedSpeedUp'] else ''} @{(e['recommendedContext'] or 0) // 1024}K" + (f" {s['recommended']:.0f}/s" if s["recommended"] else "")
         big = "-" if not e["bigger"] else f"{e['bigger']} @{e['biggerContext'] // 1024}K" + (f" {s['bigger']:.0f}/s" if s["bigger"] else "")
-        print(f"{c['name']:38} {e['budgetBytes'] / GIB:7.1f}G  {rec:26} {str(e['lighter']):12} {big}")
+        light = str(e["lighter"]) + ("+" if e["lighterSpeedUp"] else "")
+        print(f"{c['name']:38} {e['budgetBytes'] / GIB:7.1f}G  {rec:26} {light:12} {big}")
     if "--write" in sys.argv:
         for c in cases:
             del c["_speeds"]
