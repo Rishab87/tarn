@@ -1336,10 +1336,10 @@ final class AppModel {
 
     /// The chat's request as its last turn sent it: the same system text, tools and history, so a
     /// request that adds one turn after it (the title; the memory check on the 9B and up) reads
-    /// only that turn and leaves the chat in the engine's single slot. A request with a prompt of its own would push
-    /// the chat out, and the engine's in-memory copy of old prompts (`--cache-ram`) is too small
-    /// to keep a chat's saved state (265 MiB for the 9B after one turn), so the next turn would
-    /// read the whole chat again. Nil when the engine isn't ready.
+    /// only that turn and leaves the chat in the engine's single slot. A request with a prompt of
+    /// its own pushes the chat out, and the engine's in-memory copy of old prompts (`--cache-ram`)
+    /// is too small to keep a chat's saved state (176 MiB for the 4B or 9B at 1,500 tokens), so
+    /// the next turn would read the whole chat again. Nil when the engine isn't ready.
     private func continuation(_ chatId: String) -> (messages: [[String: Any]], tools: [[String: Any]])? {
         guard case .ready(_, let ctx) = engineState, let chat = store.chats[chatId] else { return nil }
         let tools = availableTools(chat)
