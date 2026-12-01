@@ -59,10 +59,11 @@ struct AskPanelView: View {
     /// First run, or permission switched off later: say what's needed and why, in plain words.
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Hold ⌥⌘ in any app, circle what you see, and ask Tarn about it. To see your screen, Tarn needs your OK in macOS first:")
+            Text("Hold ⌥⌘ in any app, circle something, and ask Tarn about it. To see the part you circle, macOS asks you to allow Screen Recording once.")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
-            ScreenAskPermissionsView()
+            // The same row, wording and Allow button as onboarding and the one-time card.
+            ScreenRecordingRow()
             Spacer(minLength: 0)
             HStack {
                 Spacer()
@@ -407,43 +408,5 @@ private struct AnswerView: View {
             if message.status == .stopped { Text("Stopped").font(.caption).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Explains the two macOS permissions in plain words, with live status. Shown in Settings and
-/// in the panel when something is missing.
-struct ScreenAskPermissionsView: View {
-    @Environment(ScreenAskController.self) private var ctl
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            row(ok: ctl.screenRecording, title: "Screen Recording",
-                detail: "Lets Tarn take a picture of the screen when you hold ⌥⌘. Only the part you circle is kept, and it goes to Tarn’s AI on this Mac, nowhere else.",
-                open: ScreenAskController.screenRecordingSettings) { ScreenCapture.requestPermission() }
-            if !ctl.screenRecording {
-                Text("After you switch Tarn on in System Settings, macOS may ask you to quit and reopen Tarn.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func row(ok: Bool, title: String, detail: String, open: URL, request: @escaping () -> Void) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(ok ? Color.water : .secondary)
-                .font(.system(size: 15))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            if !ok {
-                Button("Allow…") {
-                    request()
-                    NSWorkspace.shared.open(open)
-                }
-                .controlSize(.small)
-            }
-        }
     }
 }

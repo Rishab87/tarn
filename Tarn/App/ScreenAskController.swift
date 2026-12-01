@@ -227,7 +227,11 @@ final class ScreenAskController {
         TextDelivery.shared.rememberFrontApp()
         refreshPermissions()
         guard screenRecording || fixtureFrame != nil else {
-            if mayPrompt { ScreenCapture.requestPermission() }
+            if mayPrompt {
+                ScreenCapture.requestPermission()
+                // macOS shows its dialog only once; remember, so the Allow buttons open Settings next time.
+                ScreenRecordingAccess.shared.noteAsked()
+            }
             showPermissions = true
             showPanel(near: nil, visible: ScreenCapture.screenUnderPointer()?.visibleFrame ?? .zero)
             return

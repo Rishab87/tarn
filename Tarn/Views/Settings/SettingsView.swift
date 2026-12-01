@@ -638,13 +638,16 @@ private struct ScreenAskSection: View {
             Toggle(isOn: Binding(get: { model.settings.screenAsk }, set: { v in
                 model.update { $0.screenAsk = v }
                 // The only permission: Screen Recording, asked for when the person turns this on.
-                if v, let ask = model.screenAsk, !ask.screenRecording { ScreenCapture.requestPermission() }
+                if v, let ask = model.screenAsk, !ask.screenRecording {
+                    ScreenCapture.requestPermission()
+                    ScreenRecordingAccess.shared.noteAsked()
+                }
             })) {
                 Text("Ask about your screen")
                 Text("Hold ⌥⌘ in any app, circle something, and ask or pick an action. Click instead of circling to have Tarn write where you clicked. Let go or press Esc to cancel.")
             }
             if model.settings.screenAsk, let ask = model.screenAsk {
-                ScreenAskPermissionsView().environment(ask)
+                ScreenRecordingRow()
                     .onAppear { ask.refreshPermissions() }
             }
             Toggle(isOn: Binding(get: { model.settings.quickBar }, set: { v in model.update { $0.quickBar = v } })) {
