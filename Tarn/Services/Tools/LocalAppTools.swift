@@ -157,7 +157,7 @@ struct CalendarAddTool: PreparingTool {
             let start = calendar.startOfDay(for: m.start)
             let days = seconds.map { $0 == .infinity ? 1 : max(1, Int(($0 / 86400).rounded(.up))) } ?? 1
             end = calendar.date(byAdding: .day, value: min(days, 14), to: start)!
-            let event = NewEvent(title: title, start: start, end: end, allDay: true, notes: LocalToolText.line(args.optString("note"), 2000))
+            let event = NewEvent(title: title, start: start, end: end, allDay: true, notes: args.optString("note").map { String($0.prefix(2000)) })
             return finish(&args, event)
         }
         if let e = m.end { end = e } else {

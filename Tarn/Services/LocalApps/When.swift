@@ -108,7 +108,7 @@ enum When {
         if ["an hour", "one hour", "a hour", "hour"].contains(s) { return 3600 }
         var total = 0.0
         var rest = s
-        let unit = /(\d+(?:[.,]\d+)?|an|a|one|two|three|four|five|six|eight|ten|twelve)\s*(hours|hour|hrs|hr|h|minutes|minute|mins|min|m|days|day|d)\b/
+        let unit = /(\d+(?:[.,]\d+)?|an|a|one|two|three|four|five|six|eight|ten|twelve)\s*(hours|hour|hrs|hr|h|minutes|minute|mins|min|m|days|day|d)(?![a-z])/
         var found = false
         while let m = rest.firstMatch(of: unit) {
             found = true
@@ -125,7 +125,8 @@ enum When {
     }
 
     /// The resolved time in the Mac's own date and time format, as the card and the model see it.
-    static func describe(_ m: Moment, calendar: Calendar, locale: Locale = .current) -> String {
+    static func describe(_ m: Moment, calendar: Calendar, locale given: Locale? = nil) -> String {
+        let locale = given ?? calendar.locale ?? .current
         if !m.hasTime {
             let f = DateFormatter()
             f.locale = locale; f.calendar = calendar; f.timeZone = calendar.timeZone
@@ -144,7 +145,8 @@ enum When {
         return f.string(from: m.start)
     }
 
-    static func describe(_ span: DateInterval, calendar: Calendar, locale: Locale = .current) -> String {
+    static func describe(_ span: DateInterval, calendar: Calendar, locale given: Locale? = nil) -> String {
+        let locale = given ?? calendar.locale ?? .current
         let f = DateIntervalFormatter()
         f.locale = locale; f.calendar = calendar; f.timeZone = calendar.timeZone
         let wholeDays = calendar.startOfDay(for: span.start) == span.start && calendar.startOfDay(for: span.end) == span.end
