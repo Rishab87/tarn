@@ -135,7 +135,7 @@ one_take() {
   [[ $scene == (sky|menubar) ]] && args+=(-TarnNoPreload YES)
   if [[ $scene == files ]]; then
     ./make_feature_props props >/dev/null
-    args+=(-TarnFeatureFolder $V/props/Downloads -TarnFeatureFind "find my flight ticket")
+    args+=(-TarnFeatureFolder $V/props/Downloads)
   fi
   [[ $scene == quick ]] && args+=(-TarnFeatureClip "$(<props/notes.txt)")
 

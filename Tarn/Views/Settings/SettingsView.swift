@@ -11,7 +11,6 @@ struct SettingsView: View {
             Tab("Memory", systemImage: "brain.head.profile", value: "memory") { MemoryPane() }
             Tab("Connectors", systemImage: "puzzlepiece.extension", value: "connectors") { ConnectorsPane() }
             Tab("Skills", systemImage: "sparkles", value: "skills") { SkillsPane() }
-            Tab("Files", systemImage: "folder", value: "files") { FilesPane() }
             Tab("Chats & Backup", systemImage: "archivebox", value: "data") { DataPane() }
             Tab("Updates", systemImage: "arrow.triangle.2.circlepath", value: "updates") { UpdatesPane() }
             Tab("About", systemImage: "info.circle", value: "about") { AboutPane() }
@@ -720,106 +719,5 @@ private struct ScreenAskSection: View {
             Text("The picture is taken only while you hold ⌥⌘, and only the part you circle or the window you click in is kept. It stays on this Mac. With this on, Tarn keeps running after you close its window.")
                 .foregroundStyle(.secondary)
         }
-    }
-}
-
-// MARK: - Files
-
-/// Settings → Files: the folders Tarn keeps searchable, the index's state, and naming new
-/// screenshots. Nothing is read or watched until a folder is added here.
-struct FilesPane: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if let files = model.files {
-            FilesPaneContent(files: files)
-        }
-    }
-}
-
-private struct FilesPaneContent: View {
-    @Environment(AppModel.self) private var model
-    var files: FilesController
-    @State private var confirmForget: String?
-
-    var body: some View {
-        Form {
-            Section {
-                if files.watched.isEmpty {
-                    Text("No folders yet. Add the ones you want to find things in, like Downloads or Documents.").foregroundStyle(.secondary)
-                }
-                ForEach(files.watched, id: \.self) { path in
-                    LabeledContent {
-                        Menu {
-                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                            Button("Forget This Folder…") { confirmForget = path }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.borderless)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                    } label: {
-                        Label {
-                            Text(URL(fileURLWithPath: path).lastPathComponent)
-                            Text("\((path as NSString).abbreviatingWithTildeInPath) · \((files.folderCounts[path] ?? 0).formatted()) files")
-                        } icon: {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 20, height: 20)
-                        }
-                    }
-                }
-                HStack {
-                    Button("Add Folder…") { files.addFolderWithPanel() }
-                    Spacer()
-                    Menu {
-                        Button("Rebuild Index") { files.rebuildIndex() }.disabled(files.watched.isEmpty)
-                        Button("Undo Last Tidy") { files.undoLastTidy().map { model.showToast(FilesController.describe($0)) } }
-                            .disabled(!files.canUndo)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.borderless)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("More")
-                }
-            } header: {
-                Text("Searchable folders")
-            } footer: {
-                Text(status).foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle(isOn: Binding(get: { model.settings.autoRename }, set: { v in model.update { $0.autoRename = v } })) {
-                    Text("Name new screenshots by what’s in them")
-                    Text("In the folders above, a new “Screenshot … at …” becomes something like “2026-11-30 Discord profile settings.png”. Tarn waits until its AI is already loaded, and every rename can be undone.")
-                }
-                .disabled(files.watched.isEmpty)
-            } header: {
-                Text("Naming")
-            } footer: {
-                Text("Every tidy and rename can be undone from Tidy in the Files window, even after a restart.").foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .task { files.openIndexIfWatching(); await files.refreshCounts() }
-        .confirmationDialog("Forget this folder?", isPresented: Binding(get: { confirmForget != nil }, set: { if !$0 { confirmForget = nil } })) {
-            Button("Forget Folder", role: .destructive) {
-                if let p = confirmForget { files.forgetFolder(p) }
-                confirmForget = nil
-            }
-        } message: {
-            Text("Tarn stops watching it and deletes what it read from it. The folder and its files stay as they are.")
-        }
-    }
-
-    private var status: String {
-        if files.watched.isEmpty { return "Files are read on this Mac, without the AI, and the index stays in Tarn’s data folder." }
-        var parts = ["\(files.indexedCount.formatted()) files indexed"]
-        if let d = files.lastUpdate { parts.append("updated \(d.formatted(.relative(presentation: .named)))") }
-        if let r = files.pausedReason { parts.append(r.short) }
-        else if let name = files.indexing { parts.append("reading \(name)") }
-        return parts.joined(separator: " · ") + ". Files are read on this Mac, without the AI."
     }
 }

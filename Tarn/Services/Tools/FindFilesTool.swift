@@ -1,3 +1,5 @@
+// Switched off since 1 December 2026: macOS's own search covers finding files, so nothing in Tarn
+// offers this chat tool (find_files) to the model. Kept so Find can come back.
 import Foundation
 
 /// Lets a chat find files in the folders the person keeps searchable (Settings → Files). The

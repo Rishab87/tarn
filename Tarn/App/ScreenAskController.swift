@@ -1932,11 +1932,7 @@ extension ScreenAskController {
             guard let files = model.files, let raw = d.string(forKey: "TarnFeatureFolder") else { return fail("FILES", "no folder") }
             let url = URL(fileURLWithPath: raw)
             folder = url
-            if let problem = files.addFolder(url) { log("INFO add folder: \(problem)") }
-            try? await Task.sleep(for: .seconds(1))
-            _ = await until(240) { files.indexIdle }
-            log("INFO indexed=\(files.indexedCount)")
-            files.show("tidy")
+            files.show()
             _ = await until(5) { NSApp.windows.contains { $0.identifier?.rawValue == "files" && $0.isVisible } }
             if let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "files" }) {
                 let v = main.visibleFrame
@@ -2026,27 +2022,6 @@ extension ScreenAskController {
             mark("undo")
             if let u = files.undoLastTidy() { log("UNDO restored=\(u.restored) missing=\(u.missing) message=\(files.tidyMessage ?? "-")") }
             try? await Task.sleep(for: .seconds(3.0))
-            // The index notices the moves (FSEvents, then 3 s of quiet) before the search.
-            mark("reindex")
-            try? await Task.sleep(for: .seconds(4.5))
-            _ = await until(60) { files.indexIdle }
-            files.show("find")
-            try? await Task.sleep(for: .seconds(1.0))
-            mark("type")
-            let q = d.string(forKey: "TarnFeatureFind") ?? "find my flight ticket"
-            files.findText = ""
-            for ch in q {
-                files.findText.append(ch)
-                try? await Task.sleep(for: .milliseconds(Int.random(in: 45...75)))
-            }
-            try? await Task.sleep(for: .seconds(0.4))
-            mark("search")
-            files.find(q)
-            try? await Task.sleep(for: .milliseconds(200))
-            _ = await until(60) { !files.findBusy }
-            mark("found")
-            for h in files.results.prefix(4) { log("HIT \(h.name) | \(h.why ?? "-")") }
-            try? await Task.sleep(for: .seconds(5.0))
         case "menubar":
             guard let bar = MenuBarController.current else { return fail("MENUBAR", "no menu bar icon") }
             box("menuicon", bar.demoIconFrame)

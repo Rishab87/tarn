@@ -1,3 +1,5 @@
+// Switched off since 1 December 2026: macOS's own search covers finding files, so nothing in Tarn
+// starts this watcher. Kept so Find can come back.
 import CoreServices
 import Foundation
 

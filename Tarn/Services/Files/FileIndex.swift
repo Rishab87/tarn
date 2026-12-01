@@ -1,3 +1,6 @@
+// Switched off since 1 December 2026: macOS's own search covers finding files, so nothing in Tarn
+// opens, builds or searches this index (an index left on disk by an earlier version stays
+// untouched). Kept, with its unit tests, so Find can come back.
 import Foundation
 import SQLite3
 

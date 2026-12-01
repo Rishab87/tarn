@@ -204,14 +204,14 @@ q.caption(m["open"] - 0.2, m["panel"] + 1.4, "⌥Space, with notes copied")
 q.caption(m["pick"] - 0.3, m["first"] + 0.2, "Summarize")
 shots.append((q, 0.0))
 
-# 5. Files: tidy, apply, undo; then a search in plain words.
+# 5. Files: tidy, apply, undo. (The search in plain words was taken out with Find, 1 Dec 2026.)
 f = Shot("files")
 m, b = f.m, f.b
 f.play(m["plan"] - 0.8, m["plan"] + 0.6)
 f.wait(m["plan"] + 0.6, m["planned"])
 f.play(m["planned"], m["undo"] + 2.0)
 fx, fy, fw, fh = b["files"]
-top = f.frame((fx, fy, fw, 330), fill=0.97)     # the plan's rows, the search and its results
+top = f.frame((fx, fy, fw, 330), fill=0.97)     # the plan's rows
 whole = f.frame(b["files"], fill=0.94)          # the whole window: "Tidied 8 files." sits in the middle
 f.key(m["plan"] - 0.8, top)
 f.key(m["apply"] - 0.2, top)
@@ -220,13 +220,6 @@ f.caption(m["plan"] - 0.6, m["planned"], "tidy a messy folder")
 f.caption(m["apply"] - 0.2, m["apply"] + 1.6, "Apply")
 f.caption(m["undo"] - 0.2, m["undo"] + 1.6, "Undo")
 shots.append((f, 0.0))
-f2 = Shot("files")
-f2.play(m["type"] - 0.5, m["search"] + 0.3)
-f2.wait(m["search"] + 0.3, m["found"])
-f2.play(m["found"], m["found"] + 4.0)
-f2.key(m["type"] - 0.5, top)
-f2.caption(m["type"] - 0.3, m["search"] + 1.0, "search in plain words")
-shots.append((f2, 0.25))
 
 # 6. The menu bar icon and its menu.
 mb = Shot("menubar")

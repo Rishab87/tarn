@@ -55,6 +55,11 @@ struct TranscriptView: View {
                 pinnedToBottom = true
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
+            .onChange(of: model.revealCardRequest) {
+                // Show in a notification: the waiting card is at the end of the chat.
+                pinnedToBottom = true
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
         }
     }
 }
