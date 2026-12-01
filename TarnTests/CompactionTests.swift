@@ -199,7 +199,20 @@ struct CompactionTimeTests {
         #expect(text.contains("Budget 48,250."))      // the previous summary is always there
         #expect(text.contains("[Earlier messages left out]"))
         #expect(!text.contains("My name is Ishita"))  // the oldest turn was left out…
-        #expect(text.hasSuffix(String(retired.last!.visibleText.suffix(40)).trimmingCharacters(in: .whitespaces))) // …the newest is whole
+        #expect(text.contains("Tarn: " + retired.last!.visibleText.prefix(200))) // …the newest is there
+    }
+
+    @Test func moderateTimeBoundShortensButKeepsTheEarlyFacts() {
+        // About the 9B before anything is measured: 150 tokens a second reading, 20 writing.
+        let timeChars = Compaction.readableChars(.init(readTokensPerSecond: 150, writeTokensPerSecond: 20))
+        let maxChars = Int(32768 * Prompt.charsPerToken * 0.4)
+        var retired: [Message] = []
+        for m in realisticChat(turns: 200, words: 120) where Compaction.tokens(retired + [m], attachmentChars: 60_000) <= 24320 / 2 + 1000 { retired.append(m) }
+        let text = Compaction.input(previous: nil, retired: retired, maxChars: maxChars, timeChars: timeChars)
+        #expect(timeChars < maxChars)
+        #expect(text.count <= timeChars)
+        #expect(text.contains("My name is Ishita and the budget is 48,250 rupees."))
+        #expect(!text.contains("left out"))
     }
 
     @Test func fastModelIsBoundBySizeNotTime() {

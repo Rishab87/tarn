@@ -923,7 +923,7 @@ final class AppModel {
         let modelId = store.chats[chatId]?.messages.first(where: { $0.id == messageId })?.modelId ?? ""
         guard let new = try await Compaction.prepare(
             live: live, previous: chat.compaction, fixedTokens: fixed, budget: budget, contextTokens: ctx, attachmentChars: attachmentChars,
-            speed: engineSpeed[modelId] ?? Compaction.defaultSpeed,
+            speed: engineSpeed[modelId] ?? unmeasuredSpeed(modelId),
             willSummarize: { summarizing.insert(chatId) },
             summarize: { [weak self] text in try await self?.summarizeForChat(text) }
         ) else { return false }
@@ -940,11 +940,20 @@ final class AppModel {
         return true
     }
 
+    /// Before this model has answered anything long enough to measure: the default reading speed,
+    /// and the writing speed estimated for this Mac when there is one.
+    private func unmeasuredSpeed(_ modelId: String) -> Compaction.Speed {
+        var s = Compaction.defaultSpeed
+        let pick = [picks.recommended, picks.lighter, picks.bigger].compactMap { $0 }.first { $0.model.id == modelId }
+        if let est = pick?.estTokensPerSec, est > 0 { s.writeTokensPerSecond = est }
+        return s
+    }
+
     /// Remembers how fast the engine read and wrote, from requests long enough to be a fair
     /// measure (short ones are dominated by fixed overhead and look slower than they are).
     private func noteSpeed(chatId: String, messageId: String, _ chunk: StreamChunk) {
         guard let modelId = store.chats[chatId]?.messages.first(where: { $0.id == messageId })?.modelId else { return }
-        var s = engineSpeed[modelId] ?? Compaction.defaultSpeed
+        var s = engineSpeed[modelId] ?? unmeasuredSpeed(modelId)
         var changed = false
         if let r = chunk.promptPerSecond, r > 0, (chunk.promptTokens ?? 0) >= 256 { s.readTokensPerSecond = r; changed = true }
         if let w = chunk.predictedPerSecond, w > 0, (chunk.predictedTokens ?? 0) >= 32 { s.writeTokensPerSecond = w; changed = true }
@@ -953,6 +962,9 @@ final class AppModel {
 
     /// One model call that writes the summary: thinking off, not counted by the water counter.
     private func summarizeForChat(_ text: String) async throws -> String? {
+        #if DEBUG
+        tourLog("SUMMARIZE input=\(text.count) chars leftOut=\(text.contains("[Earlier messages left out]"))")
+        #endif
         var last = ""
         for try await all in oneShot(instruction: Compaction.instruction, text: text, maxTokens: Compaction.summaryTokens, counted: false) { last = all }
         try Task.checkCancellation()
@@ -1026,8 +1038,13 @@ final class AppModel {
                     else { m.blocks.append(.thinking(text: th, ms: elapsed)) }
                 }
                 if !t.isEmpty {
-                    if case .text(let old) = m.blocks.last { m.blocks[m.blocks.count - 1] = .text(Prompt.removeTimeNotes(old + t)) }
-                    else { m.blocks.append(.text(Prompt.removeTimeNotes(t))) }
+                    let raw: String
+                    if case .text(let old) = m.blocks.last { raw = old + t; m.blocks.removeLast() } else { raw = t }
+                    let clean = Prompt.removeTimeNotes(raw)
+                    m.blocks.append(.text(clean))
+                    #if DEBUG
+                    if clean != raw { tourLog("NOTE removed a copied time note") }
+                    #endif
                 }
             }
         }

@@ -30,6 +30,7 @@ enum Compaction {
     /// (people report 140 to 200 tokens a second reading), so a first summary on an unmeasured
     /// big model still stays near a minute. The 9B on an M5 Air reads about 420 and writes
     /// about 20, so this default makes its first summary shorter than it needs to be, never slower.
+    /// The app replaces the writing speed with the model's estimate for this Mac when it has one.
     static let defaultSpeed = Speed(readTokensPerSecond: 150, writeTokensPerSecond: 10)
 
     /// How many characters the summarizer can be handed at this speed and still finish in about
@@ -67,13 +68,15 @@ enum Compaction {
     /// (user and assistant text, one short line per tool call with the start of its result,
     /// attached files by name with the start of their text, images by name).
     ///
-    /// Two bounds. Size: never longer than `maxChars` (about 40% of the model's memory), whatever
-    /// the messages hold; when they don't fit, the longest items are shortened first and the
-    /// order is kept. Time: `timeChars` is what this engine can read in about a minute. A slow
-    /// (big) model can't read even 40% of its memory that fast, so then only the newest retired
-    /// turns go in and the older ones are left out, apart from what the previous summary already
-    /// holds: the newest are the likeliest to matter next, and a summary that took minutes would
-    /// leave the person staring at "Summarizing…".
+    /// Two bounds, and the smaller one applies. Size: never longer than `maxChars` (about 40% of
+    /// the model's memory), whatever the messages hold. Time: `timeChars` is what this engine can
+    /// read in about a minute; a slow (big) model can't read even 40% of its memory that fast, and
+    /// a summary that took minutes would leave the person staring at "Summarizing…".
+    /// To fit, the longest items are shortened first, in order, down to `minLength` characters
+    /// each; past that the oldest items are left out (marked), so a slow model summarizes the
+    /// newest turns. Shortening comes first because the facts people ask about later (a name, a
+    /// budget, a decision) are usually stated briefly near the start of a chat, and leaving the
+    /// oldest turns out first lost them.
     static func input(previous: String?, retired: [Message], maxChars: Int, timeChars: Int = .max) -> String {
         func oneLine(_ s: String, _ n: Int) -> String {
             let flat = s.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
@@ -122,17 +125,6 @@ enum Compaction {
             return lo
         }
         var older = 0 // items left out at the start
-        if timeChars < maxChars, total(items) > room {
-            // Too much to read in time: keep the newest items that fit whole (at least the newest).
-            var used = marker.count + sep
-            older = items.count
-            while older > 0, older == items.count || used + items[older - 1].count + sep <= room {
-                used += items[older - 1].count + sep
-                older -= 1
-            }
-        }
-        // Too much for the size bound: shorten the longest items, but not below a useful length;
-        // past that, leave out the oldest ones as well.
         let minLength = 240
         while items.count - older > 1, total(Array(items[older...])) > room - (older > 0 ? marker.count + sep : 0),
               cap(Array(items[older...]), room - marker.count - sep) < minLength {
