@@ -37,7 +37,7 @@
     "totalParamsB": 4,
     "activeParamsB": 4,
     "quality": 40,
-    "repo": "unsloth/Qwen3.5-4B-GGUF",
+    "repo": "unsloth/Qwen3.5-4B-MTP-GGUF",
     "path": "Qwen3.5-4B-Q4_K_M.gguf",
     "kvBytesPerToken": 17408,
     "overheadBytes": 256093716,
@@ -59,7 +59,16 @@
       "min_p": 0,
       "presence_penalty": 1.5
     },
-    "visionPath": "mmproj-F16.gguf"
+    "visionPath": "mmproj-F16.gguf",
+    "visionRepo": "unsloth/Qwen3.5-4B-GGUF",
+    "mtp": {
+      "draftTokens": 3,
+      "extraBytes": {
+        "8192": 448958300,
+        "16384": 583197000,
+        "32768": 851653427
+      }
+    }
   },
   {
     "id": "qwen3.5-9b",
@@ -68,7 +77,7 @@
     "totalParamsB": 9,
     "activeParamsB": 9,
     "quality": 60,
-    "repo": "unsloth/Qwen3.5-9B-GGUF",
+    "repo": "unsloth/Qwen3.5-9B-MTP-GGUF",
     "path": "Qwen3.5-9B-Q4_K_M.gguf",
     "kvBytesPerToken": 17408,
     "overheadBytes": 272870932,
@@ -90,7 +99,16 @@
       "min_p": 0,
       "presence_penalty": 1.5
     },
-    "visionPath": "mmproj-F16.gguf"
+    "visionPath": "mmproj-F16.gguf",
+    "visionRepo": "unsloth/Qwen3.5-9B-GGUF",
+    "mtp": {
+      "draftTokens": 3,
+      "extraBytes": {
+        "8192": 463638364,
+        "16384": 597877064,
+        "32768": 866333491
+      }
+    }
   },
   {
     "id": "qwen3.6-35b-a3b",

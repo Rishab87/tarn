@@ -862,6 +862,9 @@ struct PortableRuleTests {
             let lighter: String?
             let bigger: String?
             let biggerContext: Int?
+            /// Faster answers' extra memory fits next to the pick at its context step.
+            let recommendedSpeedUp: Bool?
+            let lighterSpeedUp: Bool?
         }
         let name: String
         let mac: Mac?
@@ -891,6 +894,8 @@ struct PortableRuleTests {
             #expect(p.lighter?.model.id == c.expect.lighter, "\(c.name): lighter")
             #expect(p.bigger?.model.id == c.expect.bigger, "\(c.name): most capable")
             #expect(p.bigger?.contextTokens == c.expect.biggerContext, "\(c.name): most capable context")
+            #expect(p.recommended.map { ModelFit.speedUpFits($0, profile: profile) } ?? false == c.expect.recommendedSpeedUp, "\(c.name): faster answers fit (recommended)")
+            #expect(p.lighter.map { ModelFit.speedUpFits($0, profile: profile) } ?? false == c.expect.lighterSpeedUp, "\(c.name): faster answers fit (lighter)")
         }
     }
 }

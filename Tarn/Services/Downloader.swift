@@ -146,7 +146,12 @@ final class Downloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        var status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        #if DEBUG
+        // -TarnModelSource: a local copy stands in for Hugging Face. A file has no status and no
+        // ranges, so it always starts from the beginning.
+        if url.isFileURL, !(response is HTTPURLResponse) { status = 200 }
+        #endif
         do {
             if status == 206 || status == 200 {
                 let fh = try FileHandle(forWritingTo: partURL)
@@ -306,6 +311,17 @@ enum DownloadSpace {
         let label: String
         let sizeBytes: Int64
         let installed: Bool
+    }
+
+    /// Room kept free beyond the download itself.
+    static let margin: Int64 = 500_000_000
+
+    /// The free space a download needs, when the disk has less; nil when it fits. `have` is what a
+    /// paused download already left. Files already on disk (an old build being replaced) stay
+    /// there during the download, and `free` is measured with them in it, so both fit.
+    static func shortfall(size: Int64, have: Int64, free: Int64) -> Int64? {
+        let needed = size - have + margin
+        return free < needed ? needed : nil
     }
 
     static func message(needed: Int64, free: Int64, smaller: Option?) -> String {

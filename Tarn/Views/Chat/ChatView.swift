@@ -202,8 +202,9 @@ struct ModelUpdateBanner: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let u = model.updates.first(where: { !model.dismissedUpdates.contains($0.id) }) {
-            let targetId = u.kind == .file ? u.modelId : u.replacementId
+        if let u = model.updates.first(where: { !model.dismissedUpdates.contains($0.id)
+            && !($0.kind == .faster && model.settings.fasterBuildDeclined.contains($0.modelId)) }) {
+            let targetId = u.kind == .replacement ? u.replacementId : u.modelId
             let busy = model.download.modelId == targetId && model.download.progress != nil
             HStack(spacing: 12) {
                 Image(systemName: "sparkles")
@@ -211,6 +212,9 @@ struct ModelUpdateBanner: View {
                     if u.kind == .file {
                         Text("An improved version of your AI is available.").fontWeight(.semibold)
                         Text("\(Fmt.bytes(u.sizeBytes)) download.").foregroundStyle(.secondary)
+                    } else if u.kind == .faster {
+                        Text("A version of your AI that can answer faster is available.")
+                        Text("\(Fmt.bytes(u.sizeBytes)) download. Your current one keeps working until it’s ready.").foregroundStyle(.secondary)
                     } else {
                         Text("There’s a smarter AI for your Mac: \(Fmt.tierLabel(.recommended, model.picks.recommended)).").fontWeight(.semibold)
                         Text("It replaces your current one when it’s ready.").foregroundStyle(.secondary)
@@ -221,7 +225,11 @@ struct ModelUpdateBanner: View {
                 if busy, let p = model.download.progress {
                     Text("Downloading… \(Int(p.fraction * 100))%").font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 } else {
-                    Button("Later") { model.dismissedUpdates.insert(u.id) }.buttonStyle(.borderless)
+                    if u.kind == .faster {
+                        Button("Not now") { model.declineFasterBuild(u.modelId) }.buttonStyle(.borderless)
+                    } else {
+                        Button("Later") { model.dismissedUpdates.insert(u.id) }.buttonStyle(.borderless)
+                    }
                     Button(u.kind == .file ? "Update" : "Download") { model.applyUpdate(u) }.primaryButton()
                 }
             }

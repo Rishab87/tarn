@@ -6,6 +6,10 @@ sampling). This adds what must be exact, read from the Hugging Face API: the pin
 file size and SHA-256. Run after editing the source: python3 scripts/build_catalog.py
 
 Models already in catalog.json keep their pins; pass --refresh to re-pin all of them.
+
+A model's image add-on comes from its own repo unless "visionRepo" names another one (the MTP
+builds keep the projector people already have; theirs differs only in its metadata). An "mtp"
+entry is copied as it is: it says the file carries multi-token-prediction heads.
 """
 from __future__ import annotations
 
@@ -33,12 +37,14 @@ def main() -> None:
     entries = json.loads((ROOT / "scripts" / "catalog.source.json").read_text())
     out = []
     for e in entries:
-        entry = {k: v for k, v in e.items() if k not in ("repo", "path", "revision", "visionPath")}
+        entry = {k: v for k, v in e.items() if k not in ("repo", "path", "revision", "visionPath", "visionRepo")}
+        vision_repo = e.get("visionRepo", e["repo"])
         old = pinned.get(e["id"])
         # A model already in the catalog keeps its pinned commit, size and hashes, so adding a
         # model never changes the files other users were given. --refresh re-pins everything.
         if old and not refresh and old["file"]["repo"] == e["repo"] and old["file"]["path"] == e["path"] \
-                and (old.get("vision") or {}).get("path") == e.get("visionPath"):
+                and (old.get("vision") or {}).get("path") == e.get("visionPath") \
+                and (not e.get("visionPath") or old["vision"]["repo"] == vision_repo):
             entry["file"] = old["file"]
             if old.get("vision"):
                 entry["vision"] = old["vision"]
@@ -49,15 +55,15 @@ def main() -> None:
         if info.get("gated"):
             raise SystemExit(f"{e['repo']} is gated; Tarn can only use models anyone can download.")
         revision = e.get("revision") or info["sha"]
-        trees: dict[str, list] = {}
+        trees: dict[tuple[str, str], list] = {}
 
-        def lfs(path: str) -> dict:
+        def lfs(path: str, repo: str = e["repo"], rev: str = revision) -> dict:
             folder = path.rsplit("/", 1)[0] if "/" in path else ""
-            if folder not in trees:
-                trees[folder] = get(f"https://huggingface.co/api/models/{e['repo']}/tree/{revision}" + (f"/{folder}" if folder else ""))
-            f = next((x for x in trees[folder] if x["path"] == path), None)
+            if (repo, folder) not in trees:
+                trees[(repo, folder)] = get(f"https://huggingface.co/api/models/{repo}/tree/{rev}" + (f"/{folder}" if folder else ""))
+            f = next((x for x in trees[(repo, folder)] if x["path"] == path), None)
             if not f or not f.get("lfs"):
-                raise SystemExit(f"{e['repo']}/{path} not found at {revision}")
+                raise SystemExit(f"{repo}/{path} not found at {rev}")
             return f["lfs"]
 
         first = lfs(e["path"])
@@ -74,8 +80,15 @@ def main() -> None:
             entry["file"]["size"] = sum(p["size"] for p in parts)
             entry["file"]["parts"] = parts
         if e.get("visionPath"):
-            v = lfs(e["visionPath"])
-            entry["vision"] = {"repo": e["repo"], "path": e["visionPath"], "revision": revision, "size": v["size"], "sha256": v["oid"]}
+            if vision_repo == e["repo"]:
+                vrev = revision
+            elif old and (old.get("vision") or {}).get("repo") == vision_repo and old["vision"]["path"] == e["visionPath"] and not refresh:
+                # Same add-on as before from the other repo: keep its pin.
+                vrev = old["vision"]["revision"]
+            else:
+                vrev = e.get("visionRevision") or get(f"https://huggingface.co/api/models/{vision_repo}")["sha"]
+            v = lfs(e["visionPath"], vision_repo, vrev)
+            entry["vision"] = {"repo": vision_repo, "path": e["visionPath"], "revision": vrev, "size": v["size"], "sha256": v["oid"]}
         out.append(entry)
         vis = f" + vision {entry['vision']['size'] / 1e9:.2f} GB" if "vision" in entry else ""
         parts = f" in {len(entry['file']['parts'])} parts" if "parts" in entry["file"] else ""

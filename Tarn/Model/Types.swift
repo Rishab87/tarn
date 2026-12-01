@@ -85,6 +85,9 @@ struct AppSettings: Codable, Equatable {
     /// Rename new screenshots and downloads in the watched folders by what is in them.
     var autoRename = false
     var water = WaterStats()
+    /// Models whose faster build the person turned down ("Not now"). Not offered again; Settings
+    /// still shows it under the model.
+    var fasterBuildDeclined: [String] = []
 
     init() {}
 
@@ -116,6 +119,7 @@ struct AppSettings: Codable, Equatable {
         var w = (try? c.decode(WaterStats.self, forKey: .water)) ?? d.water
         if w.answers < 0 || !w.ml.isFinite || w.ml < 0 { w = WaterStats() }
         water = w
+        fasterBuildDeclined = (try? c.decode([String].self, forKey: .fasterBuildDeclined)) ?? d.fasterBuildDeclined
     }
 
     /// The one-time step that brings "Ask about your screen" to people who installed Tarn when it
@@ -222,6 +226,8 @@ struct CatalogModel: Codable, Equatable, Identifiable {
     /// Nobody has run this model with Tarn on real hardware: its memory numbers are estimates.
     /// Never recommended; only offered as "Most capable", and every place that offers it says so.
     var untested: Bool? = nil
+    /// The file carries multi-token-prediction heads ("Faster answers", SpeedUp.swift).
+    var mtp: MTPSupport? = nil
 
     var isUntested: Bool { untested ?? false }
 
@@ -284,6 +290,9 @@ struct InstalledModel: Codable, Equatable {
     var visionFileName: String? = nil
     /// Every file of a split model, `fileName` first. nil for the usual single-file model.
     var partFileNames: [String]? = nil
+    /// The file has multi-token-prediction heads (FasterBuild). nil for files installed before
+    /// Tarn recorded it.
+    var mtpHeads: Bool? = nil
 
     /// All model files on disk (without the vision add-on).
     var fileNames: [String] { partFileNames ?? [fileName] }
@@ -331,7 +340,8 @@ enum DownloadState: Equatable {
 }
 
 struct ModelUpdate: Equatable, Identifiable {
-    enum Kind: String { case file, replacement }
+    /// `faster`: the catalog's build of the same model with faster-answer heads (FasterBuild).
+    enum Kind: String { case file, replacement, faster }
     let modelId: String
     let kind: Kind
     /// For .replacement: the model the new catalog recommends instead.
