@@ -64,6 +64,51 @@ targets:
         # Sparkle updates (Release builds only; empty in Debug, so test builds never check).
         SUFeedURL: $(TARN_FEED_URL)
         SUPublicEDKey: $(TARN_ED_PUBLIC_KEY)
+        # Services menu: rewrite selected text in any app, in place, with no permission
+        # (Tarn/Services/TextServices.swift). NSTimeout (ms) leaves room for loading the model cold;
+        # Tarn answers or gives up by itself before it. An empty NSRequiredContext lets macOS show
+        # them without the person first enabling them in Keyboard settings.
+        NSServices:
+          - NSMenuItem: {default: "Tarn: Fix"}
+            NSMessage: rewrite
+            NSUserData: fix
+            NSPortName: Tarn
+            NSSendTypes: [public.utf8-plain-text]
+            NSReturnTypes: [public.utf8-plain-text]
+            NSTimeout: "60000"
+            NSRequiredContext: {}
+          - NSMenuItem: {default: "Tarn: Shorter"}
+            NSMessage: rewrite
+            NSUserData: shorter
+            NSPortName: Tarn
+            NSSendTypes: [public.utf8-plain-text]
+            NSReturnTypes: [public.utf8-plain-text]
+            NSTimeout: "60000"
+            NSRequiredContext: {}
+          - NSMenuItem: {default: "Tarn: More formal"}
+            NSMessage: rewrite
+            NSUserData: formal
+            NSPortName: Tarn
+            NSSendTypes: [public.utf8-plain-text]
+            NSReturnTypes: [public.utf8-plain-text]
+            NSTimeout: "60000"
+            NSRequiredContext: {}
+          - NSMenuItem: {default: "Tarn: Friendlier"}
+            NSMessage: rewrite
+            NSUserData: friendly
+            NSPortName: Tarn
+            NSSendTypes: [public.utf8-plain-text]
+            NSReturnTypes: [public.utf8-plain-text]
+            NSTimeout: "60000"
+            NSRequiredContext: {}
+          - NSMenuItem: {default: "Tarn: Translate"}
+            NSMessage: rewrite
+            NSUserData: translate
+            NSPortName: Tarn
+            NSSendTypes: [public.utf8-plain-text]
+            NSReturnTypes: [public.utf8-plain-text]
+            NSTimeout: "60000"
+            NSRequiredContext: {}
     entitlements:
       path: Tarn/Tarn.entitlements
       properties: {}
