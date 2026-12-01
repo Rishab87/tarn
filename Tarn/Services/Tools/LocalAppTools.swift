@@ -189,7 +189,7 @@ struct CalendarAddTool: PreparingTool {
     var calendar: Calendar = .current
     var locale: Locale = .current
     let name = "calendar_add"
-    let description = "Add an event to the user’s calendar. The user confirms first."
+    let description = "Add an event to the user’s calendar."
     var parameters: [String: Any] {
         schema([
             "title": ["type": "string"],
@@ -312,7 +312,7 @@ struct ReminderAddTool: PreparingTool {
     var calendar: Calendar = .current
     var locale: Locale = .current
     let name = "reminder_add"
-    let description = "Add a reminder. The user confirms first."
+    let description = "Add a reminder."
     var parameters: [String: Any] {
         schema([
             "title": ["type": "string"],
@@ -358,7 +358,7 @@ struct ReminderDoneTool: PreparingTool {
     var calendar: Calendar = .current
     var locale: Locale = .current
     let name = "reminder_done"
-    let description = "Mark an open reminder done, by its title. The user confirms first."
+    let description = "Mark an open reminder done, by its title."
     var parameters: [String: Any] { schema(["title": ["type": "string"]], required: ["title"]) }
     func label(_ args: [String: Any]) -> String { "Marked “\(LocalToolText.line(args["title"] as? String, 60) ?? "a reminder")” done" }
 
@@ -487,7 +487,7 @@ struct NoteReadTool: Tool {
 struct NoteAddTool: PreparingTool {
     let store: any NotesStore
     let name = "note_add"
-    let description = "Save a new note. The user confirms first."
+    let description = "Save a new note."
     var parameters: [String: Any] { schema(["title": ["type": "string"], "text": ["type": "string"]], required: ["title", "text"]) }
     func label(_ args: [String: Any]) -> String { "Added “\(LocalToolText.line(args["title"] as? String, 60) ?? "a note")” to Notes" }
 
