@@ -148,7 +148,7 @@ final class AppModel {
             updater.start(autoUpdate: settings.autoUpdate)
             if !Self.offline { Task { await checkModelUpdates() } }
             // Load the model in the background so the first answer doesn't wait for it, unless
-            // the Mac is short of memory, hot or low on battery: then it loads on first use. With
+            // the Mac is short of memory or low on battery: then it loads on first use. With
             // no window it leaves memory again 5 minutes after its last use (Guardrails).
             if activeModelId != nil, Guardrails.mayPreload(guardMonitor.signals()), !Self.debugNoPreload { Task { try? await ensureEngine() } }
             ensureVisionAddOn()
@@ -512,7 +512,6 @@ final class AppModel {
     @ObservationIgnored private var unloading = false
     @ObservationIgnored private var foregroundAnswers = 0
     @ObservationIgnored private var memoryEpisodeTold = false
-    @ObservationIgnored private var hotEpisodeTold = false
 
     /// An answer someone is waiting for is being written: a chat, the ⌥⌘ box, a rewrite.
     var answeringForeground: Bool { !runs.isEmpty || foregroundAnswers > 0 }
@@ -576,7 +575,6 @@ final class AppModel {
         logGuard(d, s)
         #endif
         if s.memory == .normal { memoryEpisodeTold = false }
-        if s.heat != .critical { hotEpisodeTold = false }
         if backgroundPause != d.pause {
             backgroundPause = d.pause
             if d.pause == nil { files?.resumeBackground() }
@@ -585,13 +583,10 @@ final class AppModel {
         switch d.unload {
         case .now(let why): unloadModel(why)
         case .afterAnswer: unloadAfterAnswer = true
-        case .none: if unloadAfterAnswer, !s.answering { unloadModel(.memoryCritical) }
+        // Memory came back while the answer was written: keep the model.
+        case .none: if unloadAfterAnswer, !s.answering { unloadAfterAnswer = false }
         }
         if d.memoryAlert { showMemoryAlert(critical: s.memory == .critical) }
-        if d.sayHot, !hotEpisodeTold {
-            hotEpisodeTold = true
-            files?.sayHot()
-        }
     }
 
     /// Lets go of the model; it loads again on next use.
@@ -1579,7 +1574,7 @@ final class AppModel {
     }
 
     /// Simulated signals for checking the guardrails in the running app without stressing the Mac:
-    ///   -TarnSimMemory normal|warning|critical  -TarnSimHeat nominal|fair|serious|critical
+    ///   -TarnSimMemory normal|warning|critical  -TarnSimFreePercent 4 (free-memory share, 0–100)
     ///   -TarnSimBattery 10 (on battery at 10%)  -TarnSimLowPower YES  -TarnSimNoWindow YES
     ///   -TarnSimAt 3        apply them this many seconds after the model is first ready (else at launch)
     ///   -TarnSimThenAsk "q" after the guardrails unload the model, ask this and log the time to the first word
@@ -1590,9 +1585,7 @@ final class AppModel {
         let d = UserDefaults.standard
         var sim = GuardMonitor.Simulation()
         if let m = d.string(forKey: "TarnSimMemory") { sim.memory = ["normal": .normal, "warning": .warning, "critical": .critical][m] }
-        if let h = d.string(forKey: "TarnSimHeat") {
-            sim.heat = ["nominal": .nominal, "fair": .fair, "serious": .serious, "critical": .critical][h] as ProcessInfo.ThermalState?
-        }
+        if d.object(forKey: "TarnSimFreePercent") != nil { sim.freePercent = d.integer(forKey: "TarnSimFreePercent") }
         if d.object(forKey: "TarnSimBattery") != nil { sim.batteryPercent = d.integer(forKey: "TarnSimBattery") }
         if d.object(forKey: "TarnSimLowPower") != nil { sim.lowPower = d.bool(forKey: "TarnSimLowPower") }
         sim.noWindow = d.bool(forKey: "TarnSimNoWindow")
@@ -1600,7 +1593,7 @@ final class AppModel {
         let at = d.double(forKey: "TarnSimAt")
         let apply = { [weak self] in
             guard let self else { return }
-            self.guardLog("SIM memory=\(sim.memory.map { "\($0)" } ?? "real") heat=\(sim.heat.map(Guardrails.heatName) ?? "real") battery=\(sim.batteryPercent.map(String.init) ?? "real") lowPower=\(sim.lowPower.map(String.init) ?? "real") noWindow=\(sim.noWindow)")
+            self.guardLog("SIM memory=\(sim.memory.map { "\($0)" } ?? "real") free=\(sim.freePercent.map { "\($0)%" } ?? "real") battery=\(sim.batteryPercent.map(String.init) ?? "real") lowPower=\(sim.lowPower.map(String.init) ?? "real") noWindow=\(sim.noWindow)")
             self.guardMonitor.simulation = sim
             self.guardMonitor.memoryChanged()
         }
@@ -1689,7 +1682,7 @@ final class AppModel {
     private func logGuard(_ d: GuardDecision, _ s: GuardSignals) {
         guard guardMonitor.simulation.active || UserDefaults.standard.bool(forKey: "TarnGuardLog") else { return }
         let battery = s.onBattery ? "\(s.batteryPercent.map(String.init) ?? "?")%" : "plugged"
-        let line = "GUARD memory=\(s.memory)\(s.memory == .normal ? "" : s.memorySeconds >= Guardrails.criticalSeconds ? "(held)" : "(new)") heat=\(Guardrails.heatName(s.heat)) battery=\(battery) lowPower=\(s.lowPower) answering=\(s.answering) window=\(s.windowVisible) loaded=\(s.modelLoaded) -> pause=\(d.pause?.rawValue ?? "-") cancel=\(d.cancelBackground) unload=\(d.unload) alert=\(d.memoryAlert) hot=\(d.sayHot)"
+        let line = "GUARD memory=\(s.memory)\(s.memory == .normal ? "" : s.memorySeconds >= Guardrails.criticalSeconds ? "(held)" : "(new)") free=\(s.freeMemoryPercent.map { "\($0)%" } ?? "?") battery=\(battery) lowPower=\(s.lowPower) answering=\(s.answering) window=\(s.windowVisible) loaded=\(s.modelLoaded) -> pause=\(d.pause?.rawValue ?? "-") cancel=\(d.cancelBackground) unload=\(d.unload) alert=\(d.memoryAlert)"
         if line != lastGuardLine { lastGuardLine = line; guardLog(line) }
     }
 

@@ -4,10 +4,15 @@ import Testing
 
 /// A Mac at rest with the model loaded and a window open.
 private func calm(_ change: (inout GuardSignals) -> Void = { _ in }) -> GuardSignals {
-    var s = GuardSignals(memory: .normal, memorySeconds: 600, heat: .nominal, onBattery: false, batteryPercent: 80, lowPower: false,
+    var s = GuardSignals(memory: .normal, memorySeconds: 600, freeMemoryPercent: 40, onBattery: false, batteryPercent: 80, lowPower: false,
                          answering: false, backgroundBusy: false, windowVisible: true, modelLoaded: true, idleSeconds: 10, memoryGuard: true)
     change(&s)
     return s
+}
+
+/// Memory critical, held `seconds`, with `free` percent of memory free.
+private func critical(_ seconds: Double, free: Int?, _ change: (inout GuardSignals) -> Void = { _ in }) -> GuardSignals {
+    calm { $0.memory = .critical; $0.memorySeconds = seconds; $0.freeMemoryPercent = free; change(&$0) }
 }
 
 @Suite("Guardrails: memory")
@@ -16,31 +21,50 @@ struct GuardMemoryTests {
         #expect(Guardrails.decide(calm()) == GuardDecision())
     }
 
-    @Test func criticalWhileIdleUnloadsAtOnce() {
-        let d = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 5; $0.backgroundBusy = true })
+    @Test func criticalWithAlmostNothingFreeForFifteenSecondsUnloads() {
+        let d = Guardrails.decide(critical(15, free: 5) { $0.backgroundBusy = true })
         #expect(d.cancelBackground)
         #expect(d.pause == .memory)
         #expect(d.unload == .now(.memoryCritical))
         #expect(!d.memoryAlert)
+        #expect(Guardrails.decide(critical(60, free: 0)).unload == .now(.memoryCritical))
+    }
+
+    @Test func criticalAloneNeverTakesTheModel() {
+        // Critical, but more than 5% free: background work stops, the model stays.
+        let d = Guardrails.decide(critical(600, free: 6))
+        #expect(d.cancelBackground && d.pause == .memory)
+        #expect(d.unload == .none)
+        // Almost nothing free, but not yet for 15 seconds.
+        #expect(Guardrails.decide(critical(14.9, free: 2)).unload == .none)
+        // The share couldn't be read: never counts as low.
+        #expect(Guardrails.decide(critical(600, free: nil)).unload == .none)
+        // Almost nothing free but only a warning: the model stays.
+        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 600; $0.freeMemoryPercent = 1 }).unload == .none)
     }
 
     @Test func aShortCriticalSpikeIsIgnored() {
-        let d = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 4 })
-        #expect(d == GuardDecision())
+        #expect(Guardrails.decide(critical(4, free: 3)) == GuardDecision())
+    }
+
+    @Test func criticalStopsBackgroundWorkAfterFiveSeconds() {
+        let d = Guardrails.decide(critical(5, free: 20))
+        #expect(d.cancelBackground && d.pause == .memory && d.unload == .none)
     }
 
     @Test func criticalDuringAnAnswerLetsItFinishThenUnloads() {
-        let during = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 8; $0.answering = true })
+        let during = Guardrails.decide(critical(20, free: 3) { $0.answering = true })
         #expect(during.unload == .afterAnswer)
         #expect(during.cancelBackground)
-        let after = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 30; $0.answering = false })
+        let after = Guardrails.decide(critical(40, free: 3))
         #expect(after.unload == .now(.memoryCritical))
     }
 
     @Test func criticalWithNoModelLoadedStillStopsBackgroundWork() {
-        let d = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 10; $0.modelLoaded = false })
+        let d = Guardrails.decide(critical(30, free: 2) { $0.modelLoaded = false })
         #expect(d.cancelBackground)
         #expect(d.unload == .none)
+        #expect(!d.memoryAlert)
     }
 
     @Test func aLastingWarningShowsTheAlertAndPausesBackgroundWork() {
@@ -50,36 +74,21 @@ struct GuardMemoryTests {
         #expect(d.pause == .memory)
         #expect(d.unload == .none)
         #expect(!d.cancelBackground)
-    }
-
-    @Test func aWarningGivesBackAnUnusedModelAtOnceWithoutAnAlert() {
-        let d = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 1; $0.idleSeconds = 60 })
-        #expect(d.unload == .now(.memoryIdle))
-        #expect(!d.memoryAlert)
-        #expect(!d.cancelBackground)
-        // Even a warning that lasts: an unused model goes, no alert.
-        let lasting = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 300; $0.idleSeconds = 120 })
-        #expect(lasting.unload == .now(.memoryIdle))
-        #expect(!lasting.memoryAlert)
-        #expect(lasting.pause == .memory)
-        // A critical spike not yet held 5 s: an unused model goes quietly too.
-        #expect(Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 2; $0.idleSeconds = 90 }).unload == .now(.memoryIdle))
-    }
-
-    @Test func aWarningKeepsAModelThatIsInUse() {
-        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 1; $0.idleSeconds = 59 }).unload == .none)
-        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.idleSeconds = 600; $0.answering = true }).unload == .none)
-        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.idleSeconds = 600; $0.backgroundBusy = true }).unload == .none)
-        #expect(Guardrails.decide(calm { $0.memory = .normal; $0.idleSeconds = 600 }).unload == .none)
-        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.idleSeconds = 600; $0.memoryGuard = false }).unload == .none)
-        // In use under a lasting warning: the alert, as before.
-        let d = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 60; $0.idleSeconds = 20 })
-        #expect(d.memoryAlert && d.unload == .none)
-        // Not used since the warning began: no alert; it is given back quietly at 60 s idle.
-        let unused = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 45; $0.idleSeconds = 50 })
-        #expect(!unused.memoryAlert && unused.unload == .none && unused.pause == .memory)
+        // A lasting critical that isn't bad enough to take the model: the alert too.
+        #expect(Guardrails.decide(critical(45, free: 12)).memoryAlert)
         // Nothing loaded: nothing to alert about.
         #expect(!Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 60; $0.modelLoaded = false }).memoryAlert)
+    }
+
+    @Test func aWarningNeverGivesBackTheModelEarly() {
+        // The rule the owner asked to remove: an unused model under a warning stays loaded.
+        for idle in [60.0, 600, 3600] {
+            let d = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 300; $0.idleSeconds = idle; $0.idleLimitSeconds = nil })
+            #expect(d.unload == .none)
+            #expect(d.memoryAlert)
+        }
+        // A critical spike under 15 s with an unused model: still nothing.
+        #expect(Guardrails.decide(critical(2, free: 3) { $0.idleSeconds = 900 }).unload == .none)
     }
 
     @Test func pressureClears() {
@@ -90,44 +99,20 @@ struct GuardMemoryTests {
     }
 
     @Test func memoryRulesSitUnderTheSetting() {
-        let d = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 60; $0.memoryGuard = false; $0.heat = .serious })
+        let d = Guardrails.decide(critical(60, free: 1) { $0.memoryGuard = false })
         #expect(!d.cancelBackground)
         #expect(d.unload == .none)
         #expect(!d.memoryAlert)
-        #expect(d.pause == .hot) // heat needs no setting
+        #expect(d.pause == nil)
     }
 
     @Test func memoryLevelsFromMacOS() {
         #expect(MemoryLevel(sysctl: 1) == .normal)
         #expect(MemoryLevel(sysctl: 2) == .warning)
         #expect(MemoryLevel(sysctl: 4) == .critical)
-    }
-}
-
-@Suite("Guardrails: heat")
-struct GuardHeatTests {
-    @Test func seriousPausesBackgroundWork() {
-        let d = Guardrails.decide(calm { $0.heat = .serious })
-        #expect(d.pause == .hot)
-        #expect(!d.sayHot)
-        #expect(d.unload == .none)
-    }
-
-    @Test func criticalAlsoSaysSo() {
-        let d = Guardrails.decide(calm { $0.heat = .critical })
-        #expect(d.pause == .hot)
-        #expect(d.sayHot)
-    }
-
-    @Test func neverCutsOffAnAnswer() {
-        let d = Guardrails.decide(calm { $0.heat = .critical; $0.answering = true })
-        #expect(d.unload == .none)
-        #expect(!d.cancelBackground)
-    }
-
-    @Test func coolsDownToFair() {
-        #expect(Guardrails.decide(calm { $0.heat = .fair }) == GuardDecision())
-        #expect(Guardrails.decide(calm { $0.heat = .nominal }) == GuardDecision())
+        // The free share is read on this Mac and is a percentage.
+        let free = MemoryWatcher.freePercent()
+        #expect(free.map { (0...100).contains($0) } == true)
     }
 }
 
@@ -157,14 +142,20 @@ struct GuardPowerTests {
         #expect(!d.cancelBackground)
     }
 
-    @Test func memoryComesFirstThenHeatThenBattery() {
-        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 60; $0.heat = .serious; $0.onBattery = true; $0.batteryPercent = 5 }).pause == .memory)
-        #expect(Guardrails.decide(calm { $0.heat = .serious; $0.onBattery = true; $0.batteryPercent = 5; $0.lowPower = true }).pause == .hot)
+    @Test func memoryComesFirstThenBattery() {
+        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 60; $0.onBattery = true; $0.batteryPercent = 5 }).pause == .memory)
         #expect(Guardrails.decide(calm { $0.onBattery = true; $0.batteryPercent = 5; $0.lowPower = true }).pause == .battery)
     }
 
+    @Test func heatIsNotWatched() {
+        // No heat signal at all: nothing in the rules can pause, unload or skip the launch load on it.
+        let labels = Mirror(reflecting: GuardSignals()).children.compactMap(\.label)
+        #expect(!labels.contains { $0.lowercased().contains("heat") || $0.lowercased().contains("therm") })
+        #expect(!Mirror(reflecting: GuardDecision()).children.compactMap(\.label).contains { $0.lowercased().contains("hot") })
+    }
+
     @Test func linesSayWhyInPlainWords() {
-        for r in [PauseReason.memory, .hot, .battery, .lowPower] {
+        for r in [PauseReason.memory, .battery, .lowPower] {
             for text in [r.line, r.short] {
                 #expect(!text.lowercased().contains("thermal"))
                 #expect(!text.lowercased().contains("pressure"))
@@ -222,7 +213,6 @@ struct GuardNoWindowTests {
         #expect(!Guardrails.mayPreload(calm { $0.memory = .warning }))
         #expect(!Guardrails.mayPreload(calm { $0.memory = .critical; $0.memorySeconds = 0 }))
         #expect(Guardrails.mayPreload(calm { $0.memory = .warning; $0.memoryGuard = false }))
-        #expect(!Guardrails.mayPreload(calm { $0.heat = .serious }))
         #expect(!Guardrails.mayPreload(calm { $0.onBattery = true; $0.batteryPercent = 10 }))
         #expect(Guardrails.mayPreload(calm { $0.onBattery = true; $0.batteryPercent = 40 }))
         #expect(!Guardrails.mayPreload(calm { $0.lowPower = true }))
@@ -246,7 +236,9 @@ struct GuardAnyMacTests {
         #expect(large.model.file.size > 10_000_000_000)
         #expect(small.footprintBytes <= ModelFit.budget(ramBytes: 8 << 30, gpuWorkingSetBytes: nil))
         // The only numbers are times and a charge, read against macOS's own signals.
-        #expect(Guardrails.criticalSeconds == 5 && Guardrails.warningSeconds == 45 && Guardrails.memoryIdleSeconds == 60)
+        #expect(Guardrails.criticalSeconds == 5 && Guardrails.unloadCriticalSeconds == 15 && Guardrails.warningSeconds == 45)
+        // The one memory figure is a share of whatever the Mac has, not an amount.
+        #expect(Guardrails.unloadFreePercent == 5)
         #expect(Guardrails.noWindowIdleSeconds == 300 && Guardrails.lowBatteryPercent == 15)
     }
 
@@ -263,30 +255,23 @@ struct GuardAnyMacTests {
 
 @Suite("Guardrails: models that are slow to load")
 struct GuardLoadTimeTests {
-    @Test func aQuickModelKeepsThePlainLimits() {
+    @Test func aQuickModelKeepsThePlainLimit() {
         // The 9B loads in about 2.4 s here; unmeasured counts as quick too.
-        for load in [0.0, 1.0, 2.4, 6.0] {
-            #expect(Guardrails.memoryIdleLimit(loadSeconds: load) == 60)
+        for load in [0.0, 1.0, 2.4, 6.0, 10.0] {
             #expect(Guardrails.noWindowIdleLimit(loadSeconds: load) == 300)
         }
     }
 
     @Test func aSlowModelWaitsLongerBeforeItIsLetGo() {
-        // About a minute to load (a file near 100 GB): 10 minutes under a memory warning, 30 with no window.
-        #expect(Guardrails.memoryIdleLimit(loadSeconds: 60) == 600)
+        // About a minute to load (a file near 100 GB): 30 minutes with no window.
         #expect(Guardrails.noWindowIdleLimit(loadSeconds: 60) == 1800)
-        let warned = calm { $0.memory = .warning; $0.memorySeconds = 20; $0.loadSeconds = 60; $0.idleSeconds = 599 }
-        #expect(Guardrails.decide(warned).unload == .none)
-        var later = warned; later.idleSeconds = 600
-        #expect(Guardrails.decide(later).unload == .now(.memoryIdle))
         let hidden = calm { $0.windowVisible = false; $0.loadSeconds = 60; $0.idleSeconds = 1799 }
         #expect(Guardrails.decide(hidden).unload == .none)
         var hiddenLater = hidden; hiddenLater.idleSeconds = 1800
         #expect(Guardrails.decide(hiddenLater).unload == .now(.noWindow))
     }
 
-    @Test func theLimitsAreCapped() {
-        #expect(Guardrails.memoryIdleLimit(loadSeconds: 600) == 900)
+    @Test func theLimitIsCapped() {
         #expect(Guardrails.noWindowIdleLimit(loadSeconds: 600) == 3600)
     }
 
@@ -296,7 +281,7 @@ struct GuardLoadTimeTests {
     }
 
     @Test func memoryCriticalNeverWaitsForASlowModel() {
-        let d = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 5; $0.loadSeconds = 120; $0.idleSeconds = 1 })
+        let d = Guardrails.decide(critical(15, free: 4) { $0.loadSeconds = 120; $0.idleSeconds = 1 })
         #expect(d.unload == .now(.memoryCritical))
     }
 }

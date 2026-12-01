@@ -2,12 +2,15 @@ import AppKit
 import Foundation
 import IOKit.ps
 
-/// Keeps Tarn from being the reason a Mac runs out of memory, overheats or runs flat. Tarn runs in
-/// the background (menu bar, ⌥⌘), so it watches what macOS reports and steps back by itself.
+/// Keeps Tarn from being the reason a Mac runs out of memory or runs flat. Tarn runs in the
+/// background (menu bar, ⌥⌘), so it watches what macOS reports and steps back by itself.
 ///
-/// Every threshold here comes from a macOS signal (memory pressure, heat, power source, Low Power
-/// Mode) or from time; none assumes a model size or an amount of memory, so the same rules hold
-/// for a 2B on an 8 GB Mac and a large model on a 64 GB one.
+/// Every threshold here comes from a macOS signal (memory pressure, the free-memory share, power
+/// source, Low Power Mode) or from time; none assumes a model size or an amount of memory, so the
+/// same rules hold for a 2B on an 8 GB Mac and a large model on a 64 GB one.
+///
+/// Heat is not watched: a Mac without a fan heats up within seconds of any heavy work, and macOS
+/// already slows it down.
 
 enum MemoryLevel: Int, Comparable {
     case normal = 1, warning = 2, critical = 4
@@ -18,13 +21,12 @@ enum MemoryLevel: Int, Comparable {
 
 /// Why background machine work (naming files, reading files for the index) is waiting.
 enum PauseReason: String, Equatable {
-    case memory, hot, battery, lowPower
+    case memory, battery, lowPower
 
-    /// For Settings → Files: "1,204 files indexed · paused while your Mac is hot".
+    /// For Settings → Files: "1,204 files indexed · paused while the battery is low".
     var short: String {
         switch self {
         case .memory: "paused while memory is low"
-        case .hot: "paused while your Mac is hot"
         case .battery: "paused while the battery is low"
         case .lowPower: "paused in Low Power Mode"
         }
@@ -34,7 +36,6 @@ enum PauseReason: String, Equatable {
     var line: String {
         switch self {
         case .memory: "Paused while your Mac is low on memory."
-        case .hot: "Paused while your Mac is hot. Tarn carries on when it cools down."
         case .battery: "Paused while the battery is low. Tarn carries on when your Mac is plugged in."
         case .lowPower: "Paused in Low Power Mode."
         }
@@ -45,7 +46,8 @@ struct GuardSignals: Equatable {
     var memory: MemoryLevel = .normal
     /// How long memory has been at this level.
     var memorySeconds: Double = 0
-    var heat: ProcessInfo.ThermalState = .nominal
+    /// macOS's kern.memorystatus_level: the share of memory that is free, 0–100; nil when unread.
+    var freeMemoryPercent: Int? = nil
     var onBattery = false
     /// Charge of the internal battery, 0–100; nil without one.
     var batteryPercent: Int? = nil
@@ -71,10 +73,8 @@ struct GuardSignals: Equatable {
 
 struct GuardDecision: Equatable {
     enum Why: String, Equatable {
-        /// Memory critical: tell the person once.
+        /// Memory critical and almost none free: tell the person once.
         case memoryCritical
-        /// Memory is getting short and the model sat unused: give it back quietly.
-        case memoryIdle
         /// No window and unused for 5 minutes: quietly.
         case noWindow
         /// Unused for as long as the idle setting says: quietly.
@@ -96,32 +96,36 @@ struct GuardDecision: Equatable {
     var unload: Unload = .none
     /// Show the existing low-memory alert (memory warning that lasts).
     var memoryAlert = false
-    /// The Mac is very hot: say so where the person would look.
-    var sayHot = false
 }
 
 enum Guardrails {
-    /// Memory critical for this long: act. A short spike isn't worth losing the loaded model.
+    /// Memory critical for this long: background machine work stops. A short spike isn't worth it.
     static let criticalSeconds = 5.0
+    /// Memory critical for this long, with almost nothing free, before Tarn lets go of the model
+    /// by itself. Only then: the model is what the person came for, and loading it again costs them.
+    static let unloadCriticalSeconds = 15.0
+    /// ...and the free-memory share (kern.memorystatus_level) at or under this. A share, not an
+    /// amount, so it means the same on an 8 GB Mac and a 64 GB one.
+    static let unloadFreePercent = 5
     /// Memory warning for this long: the alert, and background work waits. (As the alert always did.)
     static let warningSeconds = 45.0
-    /// Under a memory warning, a model unused this long is given back at once.
-    static let memoryIdleSeconds = 60.0
     /// With no window, the model leaves memory this long after its last use, whatever the idle setting.
     static let noWindowIdleSeconds = 300.0
     /// Below this charge on battery, background batch work waits.
     static let lowBatteryPercent = 15
 
-    /// The two "unused for a while" rules scale with how long the model takes to load, because
-    /// that is what a wrong guess costs the person. A 9B loads in about 2 seconds, so it keeps the
-    /// plain 60 seconds and 5 minutes; a model near 100 GB takes about a minute (measured rate:
-    /// about 2 GB a second), so it gets 10 and 30 minutes. Memory critical never waits for either.
-    static func memoryIdleLimit(loadSeconds: Double) -> Double {
-        min(max(memoryIdleSeconds, 10 * loadSeconds), 15 * 60)
-    }
-
+    /// The "no window" rule scales with how long the model takes to load, because that is what a
+    /// wrong guess costs the person. A 9B loads in about 2 seconds, so it keeps the plain 5
+    /// minutes; a model near 100 GB takes about a minute (measured rate: about 2 GB a second), so
+    /// it gets 30 minutes. Memory critical never waits for it.
     static func noWindowIdleLimit(loadSeconds: Double) -> Double {
         min(max(noWindowIdleSeconds, 30 * loadSeconds), 60 * 60)
+    }
+
+    /// Memory is critical, has been for a while, and almost none is free: the Mac is struggling
+    /// and the model is the biggest thing Tarn can give back. An unread share never counts as low.
+    static func mustGiveBack(_ s: GuardSignals) -> Bool {
+        s.memory == .critical && s.memorySeconds >= unloadCriticalSeconds && (s.freeMemoryPercent ?? 100) <= unloadFreePercent
     }
 
     static func decide(_ s: GuardSignals) -> GuardDecision {
@@ -130,21 +134,14 @@ enum Guardrails {
             if s.memory == .critical, s.memorySeconds >= criticalSeconds {
                 d.cancelBackground = true
                 d.pause = .memory
-                if s.modelLoaded { d.unload = s.answering ? .afterAnswer : .now(.memoryCritical) }
-            } else if s.memory >= .warning, s.modelLoaded, !s.answering, !s.backgroundBusy, s.idleSeconds >= memoryIdleLimit(loadSeconds: s.loadSeconds) {
-                // Memory is getting short and the model isn't in use: give it back now, without an
-                // alert. It loads again ahead of the next question (typing, ⌥⌘, the quick bar).
-                d.unload = .now(.memoryIdle)
-                if s.memorySeconds >= warningSeconds { d.pause = .memory }
+            }
+            if mustGiveBack(s), s.modelLoaded {
+                d.unload = s.answering ? .afterAnswer : .now(.memoryCritical)
             } else if s.memory >= .warning, s.memorySeconds >= warningSeconds {
-                // The alert is for a model in use under pressure: used since the warning began.
-                d.memoryAlert = s.modelLoaded && (s.answering || s.backgroundBusy || s.idleSeconds < s.memorySeconds)
+                d.memoryAlert = s.modelLoaded
                 d.pause = .memory
             }
         }
-        // Heat never cuts off an answer: macOS already slows the Mac down. Only background work waits.
-        if s.heat == .serious || s.heat == .critical { d.pause = d.pause ?? .hot }
-        if s.heat == .critical { d.sayHot = true }
         if s.onBattery, let p = s.batteryPercent, p < lowBatteryPercent { d.pause = d.pause ?? .battery }
         if s.lowPower { d.pause = d.pause ?? .lowPower }
         // Idle: the setting with a window; with none, 5 minutes at most whatever the setting says.
@@ -160,18 +157,8 @@ enum Guardrails {
 
     /// Loading the model at launch, before anyone asked: only when nothing says to hold back.
     static func mayPreload(_ s: GuardSignals) -> Bool {
-        !(s.memoryGuard && s.memory >= .warning) && s.heat != .serious && s.heat != .critical
+        !(s.memoryGuard && s.memory >= .warning)
             && !(s.onBattery && (s.batteryPercent ?? 100) < lowBatteryPercent) && !s.lowPower
-    }
-
-    static func heatName(_ t: ProcessInfo.ThermalState) -> String {
-        switch t {
-        case .nominal: "nominal"
-        case .fair: "fair"
-        case .serious: "serious"
-        case .critical: "critical"
-        @unknown default: "unknown"
-        }
     }
 }
 
@@ -211,19 +198,17 @@ final class GuardMonitor {
     /// Debug simulation (launch arguments); nil fields read the real signal.
     struct Simulation {
         var memory: MemoryLevel?
-        var heat: ProcessInfo.ThermalState?
+        /// Free-memory share, 0–100.
+        var freePercent: Int?
         var batteryPercent: Int?
         var lowPower: Bool?
         var noWindow = false
-        var active: Bool { memory != nil || heat != nil || batteryPercent != nil || lowPower != nil || noWindow }
+        var active: Bool { memory != nil || freePercent != nil || batteryPercent != nil || lowPower != nil || noWindow }
     }
     var simulation = Simulation()
 
     func start() {
         let nc = NotificationCenter.default
-        observers.append(nc.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.evaluate() }
-        })
         observers.append(nc.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.evaluate() }
         })
@@ -269,7 +254,7 @@ final class GuardMonitor {
         var s = appSignals()
         s.memory = memory
         s.memorySeconds = Date().timeIntervalSince(memorySince)
-        s.heat = simulation.heat ?? ProcessInfo.processInfo.thermalState
+        s.freeMemoryPercent = simulation.freePercent ?? MemoryWatcher.freePercent()
         let power = PowerSource.read()
         if let p = simulation.batteryPercent { s.onBattery = true; s.batteryPercent = p } else { s.onBattery = power.onBattery; s.batteryPercent = power.percent }
         s.lowPower = simulation.lowPower ?? ProcessInfo.processInfo.isLowPowerModeEnabled

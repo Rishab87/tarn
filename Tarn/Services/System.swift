@@ -104,6 +104,12 @@ final class MemoryWatcher {
         Int(HardwareInfo.sysctlInt("kern.memorystatus_vm_pressure_level") ?? 1)
     }
 
+    /// The share of memory that is free, 0–100 (kern.memorystatus_level, what macOS's own
+    /// memory pressure tool calls "System-wide memory free percentage"); nil when unread.
+    static func freePercent() -> Int? {
+        HardwareInfo.sysctlInt("kern.memorystatus_level").map { Int($0) }.flatMap { (0...100).contains($0) ? $0 : nil }
+    }
+
     static func notify(title: String, body: String) {
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert]) { granted, _ in
