@@ -120,6 +120,7 @@ enum Guardrails {
                 // Memory is getting short and the model isn't in use: give it back now, without an
                 // alert. It loads again ahead of the next question (typing, ⌥⌘, the quick bar).
                 d.unload = .now(.memoryIdle)
+                if s.memorySeconds >= warningSeconds { d.pause = .memory }
             } else if s.memory >= .warning, s.memorySeconds >= warningSeconds {
                 // The alert is for a model in use under pressure: used since the warning began.
                 d.memoryAlert = s.modelLoaded && (s.answering || s.backgroundBusy || s.idleSeconds < s.memorySeconds)

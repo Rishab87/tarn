@@ -61,6 +61,7 @@ struct GuardMemoryTests {
         let lasting = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 300; $0.idleSeconds = 120 })
         #expect(lasting.unload == .now(.memoryIdle))
         #expect(!lasting.memoryAlert)
+        #expect(lasting.pause == .memory)
         // A critical spike not yet held 5 s: an unused model goes quietly too.
         #expect(Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 2; $0.idleSeconds = 90 }).unload == .now(.memoryIdle))
     }
