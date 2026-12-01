@@ -48,7 +48,7 @@ private struct GeneralPane: View {
                 }
                 Toggle(isOn: Binding(get: { model.settings.keepMemoryOutOfSearches }, set: { v in model.update { $0.keepMemoryOutOfSearches = v } })) {
                     Text("Keep what Tarn remembers about you out of web searches")
-                    Text("Words from your memories and About you are left out unless you type them in the chat. Places stay in.")
+                    Text("Names and other details from your memories, About you, calendar, reminders and notes are left out unless you type them in the chat. Places stay in.")
                 }
                 .disabled(!model.settings.webSearch)
                 Toggle(isOn: Binding(get: { model.settings.thinking }, set: { v in model.update { $0.thinking = v } })) {
