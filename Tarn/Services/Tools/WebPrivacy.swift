@@ -209,9 +209,50 @@ enum WebPrivacy {
         var name: NLTag?
     }
 
-    /// Nouns that say nothing about anyone: the way memories are written ("The user's name is …").
+    /// Nouns that say nothing about anyone: the way memories and tool results are written ("The
+    /// user's name is …", "Events for today (2):") and the time words searches need.
     private static let plainNouns: Set<String> = ["user", "users", "person", "people", "name", "names", "thing", "things", "something",
-                                                  "anything", "everything", "lot", "way", "kind", "sort", "type", "part", "bit"]
+                                                  "anything", "everything", "lot", "way", "kind", "sort", "type", "part", "bit",
+                                                  "event", "events", "reminder", "reminders", "note", "notes", "list", "calendar", "item", "items",
+                                                  "today", "tonight", "tomorrow", "yesterday", "morning", "afternoon", "evening", "night",
+                                                  "day", "days", "week", "weeks", "weekend", "month", "months", "year", "years", "time", "am", "pm",
+                                                  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+                                                  "january", "february", "march", "april", "may", "june", "july", "august", "september",
+                                                  "october", "november", "december"]
+
+    /// Tools whose results hold the person's own details (who they meet, where, what they wrote).
+    /// With the switch on, their people, organisations, nouns and numbers stay out of searches
+    /// like memories do, unless the person typed them. Add new tools of that kind here.
+    static let personalToolNames: Set<String> = ["calendar_events", "reminders_list", "notes_search", "note_read"]
+
+    /// Clock times ("1:00 – 2:00 PM") in tool results are formatting, not details to keep out.
+    private static let clockTime = regex(#"\b\d{1,2}[:.]\d{2}\b"#)
+
+    /// The personal terms in this chat's results from `personalToolNames`.
+    static func toolTerms(_ chat: Chat) -> PersonalTerms {
+        var texts: [String] = []
+        for m in chat.messages where m.role == .assistant {
+            for b in m.blocks {
+                if case .tool(let t) = b, t.status == .done, personalToolNames.contains(t.name), let r = t.result {
+                    texts.append(clockTime.stringByReplacingMatches(in: r, range: NSRange(r.startIndex..., in: r), withTemplate: " "))
+                }
+            }
+        }
+        return personalTerms(notes: texts)
+    }
+
+    /// What must stay out of this tool call: memory and "about you" (`ctx.memory`) and the chat's
+    /// personal tool results; nothing when the switch is off.
+    static func keptOut(_ ctx: ToolContext) -> PersonalTerms {
+        guard ctx.strictSearch else { return PersonalTerms() }
+        let fromTools = toolTerms(ctx.chat)
+        guard !fromTools.isEmpty else { return ctx.memory }
+        var all = ctx.memory
+        let have = Set(all.terms)
+        all.terms += fromTools.terms.filter { !have.contains($0) }
+        if all.language == nil { all.language = fromTools.language }
+        return all
+    }
 
     /// Whether macOS can tell nouns and names apart in this language (English, German and a few
     /// others out of the box; more after macOS downloads their language files).
@@ -351,7 +392,7 @@ enum WebPrivacy {
 
     /// One line for the model, in the tool result, when words from memory were left out.
     static func leftOutNote(_ words: [String]) -> String {
-        "Left out of the search because they come from what you remember about the user, not from this chat: \(words.joined(separator: ", ")). If one of them matters for the answer, ask the user."
+        "Left out of the search because they come from what you know about the user (memory, their calendar, reminders or notes), not from what they typed: \(words.joined(separator: ", ")). If one of them matters for the answer, ask the user."
     }
 
     // MARK: Addresses
@@ -445,7 +486,7 @@ enum WebPrivacy {
     static let refusedAddress = "Not opened: that address contains personal details (a name, email address, phone number or long number) that the user didn’t type. Don’t put personal details in addresses. Open links exactly as they appear in the search results or in the user’s message."
 
     static func refusedFromMemory(_ words: [String]) -> String {
-        "Not opened: the address has words from what you remember about the user (\(words.joined(separator: ", "))) that they didn’t type in this chat. If one of them matters, ask the user. Open links exactly as they appear in the search results or in the user’s message."
+        "Not opened: the address has words from what you know about the user (\(words.joined(separator: ", "))) that they didn’t type in this chat. If one of them matters, ask the user. Open links exactly as they appear in the search results or in the user’s message."
     }
 
     /// Whether `fetch_page` may open this address straight away. `memory` is what Tarn remembers

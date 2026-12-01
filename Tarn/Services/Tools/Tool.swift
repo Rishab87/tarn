@@ -8,6 +8,9 @@ struct ToolContext {
     /// What Tarn remembers about the person, kept out of what web tools send unless typed in this
     /// chat. Empty when Settings lets searches use it.
     var memory: WebPrivacy.PersonalTerms = WebPrivacy.PersonalTerms()
+    /// Settings → "Keep what Tarn remembers about you out of web searches": memory and the chat's
+    /// calendar, reminders and notes results stay out (WebPrivacy.keptOut).
+    var strictSearch = false
 }
 
 struct ToolFailure: LocalizedError {

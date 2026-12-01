@@ -1279,7 +1279,7 @@ final class AppModel {
         if !raw.isEmpty {
             if let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] { args = obj } else { parseError = true }
         }
-        let ctx = store.chats[chatId].map { ToolContext(chat: $0, names: knownNames, memory: memoryTerms) }
+        let ctx = store.chats[chatId].map { ToolContext(chat: $0, names: knownNames, memory: memoryTerms, strictSearch: settings.keepMemoryOutOfSearches) }
         var block = ToolBlock(id: blockId, name: call.name, label: tool.map { t in ctx.map { t.label(args, $0) } ?? t.label(args) } ?? "Tried to use \(call.name)", args: call.args, status: .running)
         func save(_ b: ToolBlock) {
             setMessage(chatId, messageId) { m in

@@ -373,7 +373,7 @@ struct WebMemoryTests {
     }
 
     @Test func searchSaysWhatWasLeftOutAndShowsWhatItSends() async throws {
-        let ctx = ToolContext(chat: chat([userMessage("Any dinner ideas?")]), names: ["Marla", "Quenby"], memory: terms)
+        let ctx = ToolContext(chat: chat([userMessage("Any dinner ideas?")]), names: ["Marla", "Quenby"], memory: terms, strictSearch: true)
         let args: [String: Any] = ["query": "type 2 diabetes dinner ideas for Marla"]
         let sent = WebSearchTool.outgoing(args, ctx)
         #expect(sent.text == "type 2 dinner ideas for")
@@ -383,7 +383,7 @@ struct WebMemoryTests {
         let note = WebPrivacy.leftOutNote(sent.fromMemory)
         #expect(note.contains("diabetes") && note.contains("ask the user"))
         // Nothing left: not sent, and the model is told why in one line it can act on.
-        let none = ToolContext(chat: chat([userMessage("Find my work profile")]), names: [], memory: terms)
+        let none = ToolContext(chat: chat([userMessage("Find my work profile")]), names: [], memory: terms, strictSearch: true)
         let result = try await WebSearchTool().run(["query": "Brightwater Logistics accountant"], none)
         #expect(result.hasPrefix(WebSearchTool.notSent))
         #expect(result.contains("Brightwater, Logistics, accountant"))
@@ -415,5 +415,55 @@ struct WebMemoryTests {
         let words = Set(de.terms.map(\.word))
         #expect(words.contains("krankenpfleger"))
         #expect(!words.contains("münchen"))
+    }
+}
+
+@Suite("Web privacy: calendar, reminders and notes stay out of searches")
+struct WebToolResultTests {
+    private func calendarMessage(_ result: String, tool: String = "calendar_events") -> Message {
+        var m = Message(id: newId(), role: .assistant, createdAt: Date())
+        m.blocks = [.tool(ToolBlock(id: newId(), name: tool, label: "", args: "{}", status: .done, result: result))]
+        return m
+    }
+
+    // Made up: no such person or café.
+    private let events = "Events for today (2):\n- 1:00 – 2:00 PM: Lunch with Priya Nair (Work, Café Lumen)\n- 6:30 – 7:30 PM: Dentist (Home)"
+
+    @Test func aCafeAndAnAttendeeFromTheCalendarAreLeftOut() {
+        let c = chat([userMessage("Any reviews for where I'm having lunch today?"), calendarMessage(events)])
+        let ctx = ToolContext(chat: c, strictSearch: true)
+        let sent = WebSearchTool.outgoing(["query": "Café Lumen reviews Priya Nair"], ctx)
+        #expect(sent.text == "Café reviews")
+        #expect(sent.fromMemory == ["Lumen", "Priya", "Nair"])
+        // Time words and clock times from the result are not details: "today" stays.
+        #expect(WebSearchTool.outgoing(["query": "lunch spots open today 30 minutes"], ctx).fromMemory.isEmpty)
+    }
+
+    @Test func keptOnceThePersonTypesThem() {
+        let c = chat([userMessage("Any reviews for where I'm having lunch today?"), calendarMessage(events),
+                      userMessage("Yes, search Café Lumen reviews, and is Priya Nair on LinkedIn?")])
+        let sent = WebSearchTool.outgoing(["query": "Café Lumen reviews Priya Nair"], ToolContext(chat: c, strictSearch: true))
+        #expect(sent.text == "Café Lumen reviews Priya Nair")
+        #expect(sent.fromMemory.isEmpty)
+    }
+
+    @Test func remindersAndNotesCountToo() {
+        for tool in ["reminders_list", "notes_search", "note_read"] {
+            let c = chat([userMessage("What's on my list?"), calendarMessage("- Call Dr Okafor about the Halvorsen invoice", tool: tool)])
+            let out = WebSearchTool.outgoing(["query": "Okafor Halvorsen invoice template"], ToolContext(chat: c, strictSearch: true))
+            #expect(out.fromMemory.contains("Okafor") && out.fromMemory.contains("Halvorsen"), "\(tool)")
+        }
+        // Other tools' results (a web page) don't count, and the switch off lets everything through.
+        let web = chat([userMessage("Lunch spots?"), calendarMessage(events, tool: "web_search")])
+        #expect(WebSearchTool.outgoing(["query": "Café Lumen reviews"], ToolContext(chat: web, strictSearch: true)).fromMemory.isEmpty)
+        let off = chat([userMessage("Lunch spots?"), calendarMessage(events)])
+        #expect(WebSearchTool.outgoing(["query": "Café Lumen reviews"], ToolContext(chat: off, strictSearch: false)).text == "Café Lumen reviews")
+        #expect(WebPrivacy.personalToolNames == ["calendar_events", "reminders_list", "notes_search", "note_read"])
+    }
+
+    @Test func anAddressWithACalendarDetailIsRefused() {
+        let c = chat([userMessage("Where am I having lunch?"), calendarMessage(events)])
+        let d = WebPrivacy.openDecision("https://maps.example/search?q=Cafe+Lumen", chat: c, names: [], memory: WebPrivacy.keptOut(ToolContext(chat: c, strictSearch: true)))
+        #expect(d == .refuse(WebPrivacy.refusedFromMemory(["Lumen"])))
     }
 }

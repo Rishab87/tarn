@@ -137,7 +137,7 @@ struct WebSearchTool: Tool {
         let typed = WebPrivacy.typed(ctx.chat)
         var q = WebPrivacy.scrub(query, names: ctx.names, typed: typed)
         guard !q.nothingLeft else { return q }
-        let m = WebPrivacy.withoutMemory(q.text, terms: ctx.memory, typed: typed)
+        let m = WebPrivacy.withoutMemory(q.text, terms: WebPrivacy.keptOut(ctx), typed: typed)
         q.text = m.text
         q.nothingLeft = m.nothingLeft
         q.fromMemory = m.removed
@@ -198,13 +198,13 @@ struct FetchPageTool: Tool {
     /// An address nobody gave Tarn (the model made it up, or a page told it to) is opened only
     /// after the person agrees, each time: the card has no "allow for this chat".
     func approval(_ args: [String: Any], _ ctx: ToolContext) -> ApprovalRequest? {
-        guard let raw = args["url"] as? String, case .ask(let url) = WebPrivacy.openDecision(raw, chat: ctx.chat, names: ctx.names, memory: ctx.memory) else { return nil }
+        guard let raw = args["url"] as? String, case .ask(let url) = WebPrivacy.openDecision(raw, chat: ctx.chat, names: ctx.names, memory: WebPrivacy.keptOut(ctx)) else { return nil }
         return ApprovalRequest(title: "Open \(WebPrivacy.shortAddress(url))?", detail: url, onlyOnce: true)
     }
 
     func run(_ args: [String: Any], _ ctx: ToolContext) async throws -> String {
         let start: String
-        switch WebPrivacy.openDecision(try args.string("url"), chat: ctx.chat, names: ctx.names, memory: ctx.memory) {
+        switch WebPrivacy.openDecision(try args.string("url"), chat: ctx.chat, names: ctx.names, memory: WebPrivacy.keptOut(ctx)) {
         case .refuse(let why):
             WebPrivacy.log("OPEN-REFUSED \(args["url"] as? String ?? "")")
             throw ToolFailure(why)
