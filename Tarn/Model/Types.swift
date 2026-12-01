@@ -477,8 +477,47 @@ struct Chat: Codable, Equatable, Identifiable {
     /// The sidebar folder (`ChatGroup`) this chat is filed in. Unrelated to `folder`.
     var groupId: String? = nil
     var messages: [Message] = []
+    /// Earlier messages the model now gets as a summary instead of word for word. Every message
+    /// stays stored and visible; only what the model is sent changes. Absent in older files.
+    var compaction: ChatCompaction? = nil
 
     var isAnswering: Bool { messages.contains { $0.role == .assistant && $0.status == .streaming } }
+
+    /// Index of the last message the summary covers, or nil when there is none (or it no longer
+    /// points at a message).
+    var compactedThrough: Int? {
+        guard let id = compaction?.throughId else { return nil }
+        return messages.firstIndex { $0.id == id }
+    }
+
+    /// The messages the model reads word for word: everything after the summarized part.
+    var liveMessages: [Message] {
+        guard let k = compactedThrough else { return messages }
+        return Array(messages[(k + 1)...])
+    }
+
+    /// Call before a message at `index` is changed or removed (an edit, a regenerated answer):
+    /// if the summary covers it, the summary no longer matches the chat and is dropped.
+    mutating func touchMessage(at index: Int) {
+        guard compaction != nil else { return }
+        guard let k = compactedThrough else { compaction = nil; return }
+        if index <= k { compaction = nil }
+    }
+
+    /// Removes the answers after the last user message (Try again).
+    mutating func dropTrailingAnswers() {
+        while messages.last?.role == .assistant {
+            touchMessage(at: messages.count - 1)
+            messages.removeLast()
+        }
+    }
+
+    /// Changes a user message and drops everything after it (Edit, then Send).
+    mutating func edit(at index: Int, text: String) {
+        touchMessage(at: index)
+        messages[index].text = text
+        messages = Array(messages.prefix(index + 1))
+    }
 
     var preview: String {
         for m in messages.reversed() {
@@ -487,6 +526,16 @@ struct Chat: Codable, Equatable, Identifiable {
         }
         return ""
     }
+}
+
+/// A summary of a chat's earlier messages, sent to the model in their place so a long chat keeps
+/// what was said without outgrowing the model's memory.
+struct ChatCompaction: Codable, Equatable {
+    /// The summary text. Empty when the summary could not be written; the cut still moves.
+    var summary: String
+    /// The id of the last message the summary covers.
+    var throughId: String
+    var createdAt: Date
 }
 
 struct ChatSummary: Equatable, Identifiable {

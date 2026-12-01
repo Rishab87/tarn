@@ -22,12 +22,14 @@ struct TranscriptView: View {
                 ZStack(alignment: .bottom) {
                 Color.clear.containerRelativeFrame(.vertical)
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    let summarizedThrough = chat.compactedThrough.map { chat.messages[$0].id }
                     ForEach(chat.messages) { m in
                         if m.role == .user {
                             UserMessageView(chat: chat, message: m)
                         } else {
                             AssistantMessageView(chat: chat, message: m, isLast: m.id == last?.id)
                         }
+                        if m.id == summarizedThrough { SummarizedDivider() }
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -204,11 +206,34 @@ private struct AssistantMessageView: View {
 
     private var waitingText: String {
         if case .starting = model.engineState { return "Waking up the AI…" }
+        if model.summarizing.contains(chat.id) { return "Summarizing earlier messages…" }
         return message.blocks.isEmpty ? "Thinking…" : "Working…"
     }
 
     private func wordsPerSecond(_ text: String, _ ms: Int) -> Int {
         max(1, Int((Double(text.split(whereSeparator: \.isWhitespace).count) / (Double(ms) / 1000)).rounded()))
+    }
+}
+
+/// Marks where the AI stops reading messages word for word: everything above is summarized for
+/// it. The person still sees every message.
+private struct SummarizedDivider: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            line
+            Text("Earlier messages are summarized for the AI to save memory")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            line
+        }
+        .padding(.top, 18)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var line: some View {
+        Rectangle().fill(.separator).frame(height: 1)
     }
 }
 
@@ -477,3 +502,41 @@ private struct CodeBlockView: View {
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.quaternary))
     }
 }
+
+#if DEBUG
+/// `-TarnRenderTranscript <dir>`: draws the messages around a stored chat's summary divider, with
+/// an answer waiting on "Summarizing earlier messages…", to PNGs in light and dark. No model.
+@MainActor
+enum TranscriptRender {
+    static func render(model: AppModel, chat: Chat, to dir: String, log: (String) -> Void) {
+        guard let k = chat.compactedThrough else { return log("ERROR the chat has no summary") }
+        var c = chat
+        let waiting = Message(id: "render-waiting", role: .assistant, createdAt: Date(), status: .streaming)
+        c.messages = Array(chat.messages[max(0, k - 1)...min(chat.messages.count - 1, k + 2)]) + [waiting]
+        model.summarizing.insert(c.id)
+        defer { model.summarizing.remove(c.id) }
+        for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
+            let view = VStack(alignment: .leading, spacing: 0) {
+                ForEach(c.messages) { m in
+                    if m.role == .user {
+                        UserMessageView(chat: c, message: m)
+                    } else {
+                        AssistantMessageView(chat: c, message: m, isLast: m.id == waiting.id)
+                    }
+                    if m.id == c.compaction?.throughId { SummarizedDivider() }
+                }
+            }
+            .frame(width: 740)
+            .padding(28)
+            .background(scheme == .dark ? Color(white: 0.13) : Color.white)
+            .environment(model)
+            .environment(\.colorScheme, scheme)
+            let r = ImageRenderer(content: view)
+            r.scale = 2
+            guard let cg = r.cgImage, let png = try? ScreenCapture.png(cg) else { log("ERROR render \(name)"); continue }
+            try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("transcript-summary-\(name).png"))
+            log("INFO rendered transcript-summary-\(name).png")
+        }
+    }
+}
+#endif

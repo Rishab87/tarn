@@ -35,6 +35,11 @@ final class AppModel {
     var waterOpen = false
     var toast: Toast?
     var drafts: [String: String] = [:]
+    /// Chats whose earlier messages are being summarized before the answer starts.
+    var summarizing: Set<String> = []
+    /// The engine's measured reading and writing speeds per model, from chat requests with
+    /// enough tokens to be meaningful. Sizes how much one summarizing step may read.
+    @ObservationIgnored private var engineSpeed: [String: Compaction.Speed] = [:]
     var searchOpen = false
     var onboardingStep = 0
     var settingsTab = "general"
@@ -260,7 +265,12 @@ final class AppModel {
     func isInstalled(_ id: String?) -> Bool { installed.contains { $0.id == id } }
 
     func contextFor(_ id: String) -> Int {
-        [picks.recommended, picks.lighter, picks.bigger].compactMap { $0 }.first { $0.model.id == id }?.contextTokens ?? 8192
+        #if DEBUG
+        // -TarnContextTokens 4096: a small memory, so scripted runs reach the summary quickly.
+        let forced = UserDefaults.standard.integer(forKey: "TarnContextTokens")
+        if forced > 0 { return forced }
+        #endif
+        return [picks.recommended, picks.lighter, picks.bigger].compactMap { $0 }.first { $0.model.id == id }?.contextTokens ?? 8192
     }
 
     /// Models larger than the memory budget let llama.cpp decide how many layers fit on the GPU.
@@ -842,16 +852,13 @@ final class AppModel {
 
     func retry(_ chatId: String) {
         guard runs[chatId] == nil else { return }
-        mutate(chatId) { c in while c.messages.last?.role == .assistant { c.messages.removeLast() } }
+        mutate(chatId) { $0.dropTrailingAnswers() }
         respond(chatId)
     }
 
     func editAndResend(_ chatId: String, messageId: String, text: String) {
         guard runs[chatId] == nil, let i = store.chats[chatId]?.messages.firstIndex(where: { $0.id == messageId && $0.role == .user }) else { return }
-        mutate(chatId) { c in
-            c.messages[i].text = text
-            c.messages = Array(c.messages.prefix(i + 1))
-        }
+        mutate(chatId) { $0.edit(at: i, text: text) }
         respond(chatId)
     }
 
@@ -932,7 +939,7 @@ final class AppModel {
         var genMs = 0.0
         let started = Date()
         do {
-            let needVision = Prompt.needsVision(store.chats[chatId]?.messages ?? [])
+            let needVision = Prompt.needsVision(store.chats[chatId]?.liveMessages ?? [])
             let modelId = try await ensureEngine(needVision: needVision)
             try Task.checkCancellation()
             setMessage(chatId, messageId) { $0.modelId = modelId }
@@ -940,20 +947,30 @@ final class AppModel {
             let ctx: Int = if case .ready(_, let c) = engineState { c } else { contextFor(modelId) }
             let thinking = model?.thinking == .always || (model?.thinking == .optional && settings.thinking)
             let sampling = (thinking ? model?.thinkingSampling : nil) ?? model?.sampling
-            let maxOutput = min(8192, ctx / 3)
+            let (maxOutput, budget) = Prompt.budget(contextTokens: ctx)
 
             // Small models sometimes write the requested document into the chat and forget to save
             // it. When the user asked for a file and none was written, remind the model once.
             var remindedToSave = false, reminderPending = false
+            let attachmentChars = Int(Double(ctx) * Prompt.charsPerToken * 0.45)
             for round in 0...Self.maxToolRounds {
-                guard let chat = store.chats[chatId] else { return }
+                guard var chat = store.chats[chatId] else { return }
                 let tools = round < Self.maxToolRounds ? availableTools(chat) : []
                 let defs = tools.map(\.definition)
                 let toolsLen = (try? JSONSerialization.data(withJSONObject: defs).count) ?? 0
-                let past = chat.messages.filter { !($0.id == messageId && $0.blocks.isEmpty) }
-                let history = Prompt.history(past, keepFull: 2, attachmentChars: Int(Double(ctx) * Prompt.charsPerToken * 0.45))
-                let system = Prompt.system(chat: chat, settings: settings, toolNames: Set(tools.map(\.name)), skills: Skills.enabled(), memories: memories)
-                var messages = Prompt.fit(system: system, history: history, toolsJSONLength: toolsLen, budget: ctx - maxOutput - 256)
+                let toolNames = Set(tools.map(\.name))
+                var system = Prompt.system(chat: chat, settings: settings, toolNames: toolNames, skills: Skills.enabled(), memories: memories)
+                // Too long for the model's memory: summarize the older part rather than forget it.
+                if try await compactIfNeeded(chatId: chatId, messageId: messageId, system: system, toolsLen: toolsLen,
+                                             budget: budget, ctx: ctx, attachmentChars: attachmentChars),
+                   let updated = store.chats[chatId] {
+                    chat = updated
+                    system = Prompt.system(chat: chat, settings: settings, toolNames: toolNames, skills: Skills.enabled(), memories: memories)
+                }
+                let past = chat.liveMessages.filter { !($0.id == messageId && $0.blocks.isEmpty) }
+                let history = Prompt.history(past, keepFull: 2, attachmentChars: attachmentChars, timeNotes: true)
+                // Last resort when the estimate was off: drop the oldest live turns.
+                var messages = Prompt.fit(system: system, history: history, toolsJSONLength: toolsLen, budget: budget)
                 if reminderPending {
                     messages.append(["role": "user", "content": "(Note from the app, not the user: you haven’t saved the file yet. Call write_file now with the complete content. Don’t repeat the text in the chat.)"])
                     reminderPending = false
@@ -981,6 +998,13 @@ final class AppModel {
                         body["chat_template_kwargs"] = kwargs
                     }
                     engine.markActive()
+                    #if DEBUG
+                    if UserDefaults.standard.bool(forKey: "TarnDumpRequests"), let data = try? JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys]) {
+                        let dir = Paths.data.appendingPathComponent("requests")
+                        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                        try? data.write(to: dir.appendingPathComponent(String(format: "%.3f.json", Date().timeIntervalSince1970)))
+                    }
+                    #endif
                     do {
                         try await streamRound(chatId: chatId, messageId: messageId, body: body, calls: &calls, tokens: &tokens, genMs: &genMs)
                         break
@@ -1047,6 +1071,67 @@ final class AppModel {
         if store.chats[chatId]?.title == "New chat", store.chats[chatId]?.messages.last?.status == .done { await nameChat(chatId) }
         if store.chats[chatId]?.messages.last?.status == .done { await extractMemories(chatId, messageId) }
         afterAnswerJobs -= 1
+    }
+
+    /// Summarizes the chat's older messages when the live part no longer fits. True when a new
+    /// summary was stored. Shows "Summarizing earlier messages…" meanwhile. Stop ends it cleanly
+    /// and stores nothing.
+    private func compactIfNeeded(chatId: String, messageId: String, system: String, toolsLen: Int,
+                                 budget: Int, ctx: Int, attachmentChars: Int) async throws -> Bool {
+        guard let chat = store.chats[chatId] else { return false }
+        let live = chat.liveMessages.filter { !($0.id == messageId && $0.blocks.isEmpty) }
+        let fixed = Prompt.estimateTokens([["role": "system", "content": system]]) + Int((Double(toolsLen) / Prompt.charsPerToken).rounded(.up))
+        let t0 = Date()
+        defer { summarizing.remove(chatId) }
+        let modelId = store.chats[chatId]?.messages.first(where: { $0.id == messageId })?.modelId ?? ""
+        guard let new = try await Compaction.prepare(
+            live: live, previous: chat.compaction, fixedTokens: fixed, budget: budget, contextTokens: ctx, attachmentChars: attachmentChars,
+            speed: engineSpeed[modelId] ?? unmeasuredSpeed(modelId),
+            willSummarize: { summarizing.insert(chatId) },
+            summarize: { [weak self] text in try await self?.summarizeForChat(text) }
+        ) else { return false }
+        // The chat can't be edited while it answers, but check the cut still points at a message.
+        guard store.chats[chatId]?.messages.contains(where: { $0.id == new.throughId }) == true else { return false }
+        mutate(chatId) { $0.compaction = new }
+        #if DEBUG
+        tourLog(String(format: "COMPACT %.1fs through=%d of %d words=%d summary=%@", Date().timeIntervalSince(t0),
+                       (store.chats[chatId]?.compactedThrough ?? -1) + 1, store.chats[chatId]?.messages.count ?? 0,
+                       new.summary.split(whereSeparator: \.isWhitespace).count, new.summary.replacingOccurrences(of: "\n", with: " ")))
+        #else
+        _ = t0
+        #endif
+        return true
+    }
+
+    /// Before this model has answered anything long enough to measure: the default reading speed,
+    /// and the writing speed estimated for this Mac when there is one.
+    private func unmeasuredSpeed(_ modelId: String) -> Compaction.Speed {
+        var s = Compaction.defaultSpeed
+        let pick = [picks.recommended, picks.lighter, picks.bigger].compactMap { $0 }.first { $0.model.id == modelId }
+        if let est = pick?.estTokensPerSec, est > 0 { s.writeTokensPerSecond = est }
+        return s
+    }
+
+    /// Remembers how fast the engine read and wrote, from requests long enough to be a fair
+    /// measure (short ones are dominated by fixed overhead and look slower than they are).
+    private func noteSpeed(chatId: String, messageId: String, _ chunk: StreamChunk) {
+        guard let modelId = store.chats[chatId]?.messages.first(where: { $0.id == messageId })?.modelId else { return }
+        var s = engineSpeed[modelId] ?? unmeasuredSpeed(modelId)
+        var changed = false
+        if let r = chunk.promptPerSecond, r > 0, (chunk.promptTokens ?? 0) >= 256 { s.readTokensPerSecond = r; changed = true }
+        if let w = chunk.predictedPerSecond, w > 0, (chunk.predictedTokens ?? 0) >= 32 { s.writeTokensPerSecond = w; changed = true }
+        if changed { engineSpeed[modelId] = s }
+    }
+
+    /// One model call that writes the summary: thinking off, not counted by the water counter.
+    private func summarizeForChat(_ text: String) async throws -> String? {
+        #if DEBUG
+        tourLog("SUMMARIZE input=\(text.count) chars leftOut=\(text.contains("[Earlier messages left out]"))")
+        #endif
+        var last = ""
+        for try await all in oneShot(instruction: Compaction.instruction, text: text, maxTokens: Compaction.summaryTokens, counted: false) { last = all }
+        try Task.checkCancellation()
+        return last
     }
 
     /// Titles and memory checks still running after answers finished (scripts wait on these).
@@ -1116,7 +1201,13 @@ final class AppModel {
                     else { m.blocks.append(.thinking(text: th, ms: elapsed)) }
                 }
                 if !t.isEmpty {
-                    if case .text(let old) = m.blocks.last { m.blocks[m.blocks.count - 1] = .text(old + t) } else { m.blocks.append(.text(t)) }
+                    let raw: String
+                    if case .text(let old) = m.blocks.last { raw = old + t; m.blocks.removeLast() } else { raw = t }
+                    let clean = Prompt.removeTimeNotes(raw)
+                    m.blocks.append(.text(clean))
+                    #if DEBUG
+                    if clean != raw { tourLog("NOTE removed a copied time note") }
+                    #endif
                 }
             }
         }
@@ -1139,6 +1230,12 @@ final class AppModel {
                 calls[d.index] = c
             }
             if let n = chunk.predictedTokens { tokens += n; genMs += chunk.predictedMs ?? 0 }
+            noteSpeed(chatId: chatId, messageId: messageId, chunk)
+            #if DEBUG
+            if let n = chunk.promptTokens {
+                tourLog(String(format: "READ prompt=%d cached=%d %.2fs", n, chunk.cachedTokens ?? -1, (chunk.promptMs ?? 0) / 1000))
+            }
+            #endif
             if Date().timeIntervalSince(lastFlush) > 0.06 {
                 flush()
                 lastFlush = Date()
@@ -1415,8 +1512,13 @@ final class AppModel {
     /// Test hooks for scripted runs (Debug builds only):
     ///   -TarnAutoSend "question" [-TarnAutoFolder /path]  sends one message once the model is ready.
     ///   -TarnTour YES  walks every screen and asks scripts/dev/tour.sh to screenshot each one.
-    ///   -TarnScript steps.json  plays chat steps, logging answers and any approval card.
+    ///   -TarnScript steps.json  plays chat steps (see ScriptStep), logging each answer, any
+    ///     approval card, the engine's prompt timings (READ) and summaries (COMPACT) to tour.log.
     ///   -TarnOffScreen YES  parks every window off-screen (any Debug run).
+    ///   -TarnContextTokens 4096  runs the model with a smaller memory (see contextFor).
+    ///   -TarnDumpRequests YES  saves each chat request body to <data>/requests.
+    ///   -TarnRenderTranscript <dir>  draws a stored chat's summary divider and the summarizing
+    ///     status line to PNGs (TranscriptRender), then quits. No model needed.
     private func debugAutomation() {
         let d = UserDefaults.standard
         if d.bool(forKey: "TarnTour") {
@@ -1430,6 +1532,19 @@ final class AppModel {
                 guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000, !(w is NSPanel) else { return }
                 w.setFrameOrigin(NSPoint(x: -12000, y: 200))
             }
+        }
+        if let dir = d.string(forKey: "TarnRenderTranscript") {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                if let chat = store.chats.values.first(where: { $0.compaction != nil }) {
+                    TranscriptRender.render(model: self, chat: chat, to: dir, log: tourLog)
+                } else {
+                    tourLog("ERROR no chat with a summary")
+                }
+                tourLog("DONE")
+                NSApp.terminate(nil)
+            }
+            return
         }
         if let mode = d.string(forKey: "TarnMeasure") {
             Task { await runMeasure(mode) }
@@ -1649,6 +1764,8 @@ final class AppModel {
         var intoFolder: String?
         /// Type the text into the message box at a human pace before sending, like the demo.
         var typed: Bool?
+        /// Continue this stored chat (by id) instead of starting a new one.
+        var openChat: String?
     }
 
     /// Plays chat steps from a JSON file, logging each answer, then quits (tests the quit path too).
@@ -1659,7 +1776,7 @@ final class AppModel {
         }
         if activeModelId != nil { _ = await waitUntil(180) { if case .ready = engineState { true } else { false } } }
         for (n, step) in steps.enumerated() {
-            if step.newChat ?? true { newChat() }
+            if let id = step.openChat { openChat(id) } else if step.newChat ?? true { newChat() }
             if let t = step.thinking { update { $0.thinking = t } }
             if let raw = step.setTier, let tier = Tier(rawValue: raw) {
                 let target = picks.pick(tier)?.model.id
@@ -1709,6 +1826,7 @@ final class AppModel {
             }
         }
         tourLog("MEMORIES \(memories.map(\.text))")
+        if let c = current { tourLog("CHAT messages=\(c.messages.count) summarizedThrough=\((c.compactedThrough ?? -1) + 1)") }
         tourLog("DONE")
         try? await Task.sleep(for: .seconds(1))
         NSApp.terminate(nil)

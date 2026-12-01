@@ -14,6 +14,13 @@ struct StreamChunk: Equatable {
     var finishReason: String?
     var predictedTokens: Int?
     var predictedMs: Double?
+    /// Prompt tokens the engine read for this request, how long that took, and how many it
+    /// reused from its cache (llama-server's timings).
+    var promptTokens: Int?
+    var promptMs: Double?
+    var cachedTokens: Int?
+    var promptPerSecond: Double?
+    var predictedPerSecond: Double?
     var error: String?
 }
 
@@ -45,6 +52,11 @@ enum SSE {
         if let timings = json["timings"] as? [String: Any] {
             c.predictedTokens = timings["predicted_n"] as? Int
             c.predictedMs = timings["predicted_ms"] as? Double
+            c.promptTokens = timings["prompt_n"] as? Int
+            c.promptMs = timings["prompt_ms"] as? Double
+            c.cachedTokens = timings["cache_n"] as? Int
+            c.promptPerSecond = timings["prompt_per_second"] as? Double
+            c.predictedPerSecond = timings["predicted_per_second"] as? Double
         }
         return .chunk(c)
     }
@@ -62,6 +74,14 @@ enum LLMError: LocalizedError {
 }
 
 enum LLM {
+    /// The request body with its keys in a fixed order. The chat template writes the tool
+    /// definitions into the prompt as JSON text in the order they arrive, and Swift dictionaries
+    /// don't keep an order from one request to the next: unsorted, the start of the prompt changed
+    /// on every request and llama-server read the whole chat again each time.
+    static func encode(_ body: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
     /// Prompts go only to the engine on this Mac. Anything else is refused before a byte is sent.
     struct NotLocal: LocalizedError {
         let host: String
@@ -87,7 +107,7 @@ enum LLM {
                     req.timeoutInterval = 600
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-                    req.httpBody = try JSONSerialization.data(withJSONObject: body)
+                    req.httpBody = try LLM.encode(body)
                     let (bytes, res) = try await URLSession.shared.bytes(for: req)
                     let status = (res as? HTTPURLResponse)?.statusCode ?? 0
                     if status != 200 {
@@ -121,7 +141,7 @@ enum LLM {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.httpBody = try encode(body)
         let (data, _) = try await URLSession.shared.data(for: req)
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let msg = ((json?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String
