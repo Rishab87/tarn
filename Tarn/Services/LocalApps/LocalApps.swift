@@ -71,9 +71,10 @@ struct LocalStoreSet: Sendable {
         return LocalStoreSet(calendar: EventKitCalendarStore(kit: kit), reminders: EventKitReminderStore(kit: kit), notes: ScriptNotesStore())
     }
 
-    static func fakes(now: Date = Date()) -> LocalStoreSet {
-        LocalStoreSet(calendar: FakeCalendarStore(now: now, state: .notAsked), reminders: FakeReminderStore(now: now, state: .notAsked),
-                      notes: FakeNotesStore(state: .notAsked))
+    /// `access`: what the fakes answer before anyone asks (scripted runs start them allowed).
+    static func fakes(now: Date = Date(), access: LocalAccess = .notAsked) -> LocalStoreSet {
+        LocalStoreSet(calendar: FakeCalendarStore(now: now, state: access), reminders: FakeReminderStore(now: now, state: access),
+                      notes: FakeNotesStore(state: access))
     }
 }
 
@@ -114,7 +115,7 @@ final class LocalApps {
     nonisolated static func defaultStores() -> LocalStoreSet {
         #if DEBUG
         // -TarnFakeLocalApps YES: made-up calendar, reminders and notes (tests, scripted runs).
-        if UserDefaults.standard.bool(forKey: "TarnFakeLocalApps") { return .fakes() }
+        if UserDefaults.standard.bool(forKey: "TarnFakeLocalApps") { return .fakes(access: .granted) }
         #endif
         return .real()
     }
