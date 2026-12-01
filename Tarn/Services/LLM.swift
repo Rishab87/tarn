@@ -82,11 +82,26 @@ enum LLM {
         try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
+    /// Prompts go only to the engine on this Mac. Anything else is refused before a byte is sent.
+    struct NotLocal: LocalizedError {
+        let host: String
+        var errorDescription: String? { "Tarn sends prompts only to the AI on this Mac, so it refused to send one to \(host)." }
+    }
+
+    static func requireLocal(_ url: URL) throws {
+        let host = (url.host() ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        let scheme = url.scheme?.lowercased()
+        guard scheme == "http" || scheme == "https", ["127.0.0.1", "::1", "localhost"].contains(host), url.user == nil else {
+            throw NotLocal(host: host.isEmpty ? url.absoluteString : host)
+        }
+    }
+
     /// Streams a chat completion from the local engine.
     static func stream(baseURL: URL, apiKey: String, body: [String: Any]) -> AsyncThrowingStream<StreamChunk, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    try requireLocal(baseURL)
                     var req = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"))
                     req.httpMethod = "POST"
                     req.timeoutInterval = 600
@@ -121,6 +136,7 @@ enum LLM {
 
     /// One short non-streaming completion (used for chat titles).
     static func complete(baseURL: URL, apiKey: String, body: [String: Any]) async throws -> String {
+        try requireLocal(baseURL)
         var req = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"), timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -2,6 +2,9 @@ import Foundation
 
 struct ToolContext {
     var chat: Chat
+    /// The person's names (account name, names in memory and "about you"), kept out of what
+    /// web tools send.
+    var names: [String] = []
 }
 
 struct ToolFailure: LocalizedError {
@@ -18,11 +21,15 @@ protocol Tool: Sendable {
     /// JSON schema of the arguments.
     var parameters: [String: Any] { get }
     func label(_ args: [String: Any]) -> String
+    /// The label when the chat is known. Web search uses it to show the query it really sent.
+    func label(_ args: [String: Any], _ ctx: ToolContext) -> String
     func approval(_ args: [String: Any], _ ctx: ToolContext) -> ApprovalRequest?
     func run(_ args: [String: Any], _ ctx: ToolContext) async throws -> String
 }
 
 extension Tool {
+    func label(_ args: [String: Any], _ ctx: ToolContext) -> String { label(args) }
+
     func approval(_ args: [String: Any], _ ctx: ToolContext) -> ApprovalRequest? { nil }
 
     var definition: [String: Any] {

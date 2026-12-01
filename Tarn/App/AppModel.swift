@@ -128,7 +128,7 @@ final class AppModel {
             self?.engineState = s
             self?.files?.engineChanged(s)
         }
-        memory.onPressure = { [weak self] critical in self?.handlePressure(critical: critical) }
+        memory.onPressure = { [weak self] _ in self?.guardMonitor.memoryChanged() }
         memory.start()
         booted = true
         let ask = ScreenAskController(model: self)
@@ -141,12 +141,16 @@ final class AppModel {
         files = filesController
         filesController.start(self)
 
+        startGuardrails()
+
         for c in connectors where c.enabled { connect(c) }
         if settings.onboarded {
             updater.start(autoUpdate: settings.autoUpdate)
             if !Self.offline { Task { await checkModelUpdates() } }
-            // Load the model in the background so the first answer doesn't wait for it.
-            if activeModelId != nil { Task { try? await ensureEngine() } }
+            // Load the model in the background so the first answer doesn't wait for it, unless
+            // the Mac is short of memory, hot or low on battery: then it loads on first use. With
+            // no window it leaves memory again 5 minutes after its last use (Guardrails).
+            if activeModelId != nil, Guardrails.mayPreload(guardMonitor.signals()), !Self.debugNoPreload { Task { try? await ensureEngine() } }
             ensureVisionAddOn()
         }
         #if DEBUG
@@ -164,7 +168,7 @@ final class AppModel {
         saveSettings()
         if before.theme != settings.theme { applyTheme() }
         if before.autoUpdate != settings.autoUpdate { updater.setAuto(settings.autoUpdate) }
-        if before.idleUnloadMinutes != settings.idleUnloadMinutes, case .ready = engineState { Task { try? await ensureEngine() } }
+        if before.idleUnloadMinutes != settings.idleUnloadMinutes { guardMonitor.evaluate() }
         if before.screenAsk != settings.screenAsk {
             // Turning the switch on again also ends a pause, so "on" always means listening.
             if settings.screenAsk { screenAskPaused = false }
@@ -195,6 +199,15 @@ final class AppModel {
     /// Whether Tarn keeps running after its last window closes: ⌥⌘ and the quick bar shortcut
     /// only work while it runs. Never during onboarding, so closing that window still quits.
     var worksWithoutWindow: Bool { settings.onboarded && (settings.screenAsk || settings.quickBar) }
+
+    /// Debug runs with -TarnNoPreload YES don't load the model at launch (cold-start measurements).
+    static var debugNoPreload: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "TarnNoPreload")
+        #else
+        false
+        #endif
+    }
 
     /// Debug runs with -TarnOffline YES skip the launch-time model update check (no network).
     static var offline: Bool {
@@ -282,8 +295,14 @@ final class AppModel {
         } else if let cur = engine.currentConfig, cur.modelId == id, cur.visionPath != nil {
             vision = cur.visionPath // already loaded: keep it rather than restarting
         }
+        // The idle setting is applied by stopping the process (Guardrails), not by llama-server's
+        // own sleep, which was measured to leave the model's wired memory in place.
+        var idle = 0
+        #if DEBUG
+        if UserDefaults.standard.object(forKey: "TarnIdleSeconds") != nil { idle = UserDefaults.standard.integer(forKey: "TarnIdleSeconds") }
+        #endif
         try await engine.ensure(Engine.Config(modelId: id, modelPath: Paths.models.appendingPathComponent(m.fileName),
-                                              contextTokens: contextFor(id), idleSeconds: settings.idleUnloadMinutes * 60, visionPath: vision,
+                                              contextTokens: contextFor(id), idleSeconds: idle, visionPath: vision,
                                               fitToDevice: needsFit(id)))
         return id
     }
@@ -484,28 +503,163 @@ final class AppModel {
 
     // MARK: Memory
 
-    private func handlePressure(critical: Bool) {
-        guard settings.memoryGuard, case .ready(let id, _) = engineState, !engine.likelyAsleep, Date() > memoryQuietUntil, memoryAlert == nil else { return }
-        // Speak up only for sustained pressure (~45 s) or a critical spike, not brief blips.
+    // MARK: Guardrails
+
+    /// Background machine work waits while this is set (the Files window and Settings say why).
+    var backgroundPause: PauseReason?
+    @ObservationIgnored let guardMonitor = GuardMonitor()
+    @ObservationIgnored private var unloadAfterAnswer = false
+    @ObservationIgnored private var unloading = false
+    @ObservationIgnored private var foregroundAnswers = 0
+    @ObservationIgnored private var memoryEpisodeTold = false
+    @ObservationIgnored private var hotEpisodeTold = false
+
+    /// An answer someone is waiting for is being written: a chat, the ⌥⌘ box, a rewrite.
+    var answeringForeground: Bool { !runs.isEmpty || foregroundAnswers > 0 }
+    func beginAnswer() { foregroundAnswers += 1 }
+    func endAnswer() {
+        foregroundAnswers = max(0, foregroundAnswers - 1)
+        guardMonitor.evaluate()
+    }
+
+    @ObservationIgnored private var prewarming = false
+
+    /// Loads the model ahead of a question, so giving memory back early isn't felt: on the first
+    /// keystroke in a chat and when the quick bar opens (⌥⌘ has its own, with the image add-on).
+    /// Cheap on every keystroke: nothing happens while the model is loaded, loading or being let go,
+    /// so it never starts a second load. Never on a window opening alone.
+    func prewarm() {
+        guard settings.onboarded, !prewarming, !unloading, activeModelId != nil else { return }
+        switch engineState {
+        case .ready, .starting: return
+        case .stopped, .failed: break
+        }
+        prewarming = true
+        #if DEBUG
+        if guardMonitor.simulation.active { guardLog("PREWARM") }
+        #endif
         Task {
-            if !critical {
-                for _ in 0..<3 {
-                    try? await Task.sleep(for: .seconds(15))
-                    guard MemoryWatcher.level() >= 2 else { return }
-                }
-            } else {
-                try? await Task.sleep(for: .seconds(3))
+            defer { prewarming = false }
+            try? await ensureEngine()
+        }
+    }
+
+    /// A Tarn window is on screen: not minimised, not hidden. The ⌥⌘ box and notices don't count.
+    var hasVisibleWindow: Bool {
+        !NSApp.isHidden && NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && !($0 is NSPanel) && $0.styleMask.contains(.titled) }
+    }
+
+    private func startGuardrails() {
+        guardMonitor.appSignals = { [weak self] in self?.guardSignals() ?? GuardSignals() }
+        guardMonitor.onDecision = { [weak self] d, s in self?.applyGuard(d, s) }
+        guardMonitor.start()
+        #if DEBUG
+        debugSimulateSignals()
+        #endif
+    }
+
+    private func guardSignals() -> GuardSignals {
+        var s = GuardSignals()
+        s.answering = answeringForeground
+        s.backgroundBusy = afterAnswerJobs > 0 || (files?.busyInBackground ?? false)
+        s.windowVisible = hasVisibleWindow
+        if case .ready = engineState { s.modelLoaded = !unloading }
+        s.idleSeconds = engine.idleSeconds
+        s.idleLimitSeconds = settings.idleUnloadMinutes > 0 ? Double(settings.idleUnloadMinutes * 60) : nil
+        s.memoryGuard = settings.memoryGuard
+        return s
+    }
+
+    private func applyGuard(_ d: GuardDecision, _ s: GuardSignals) {
+        #if DEBUG
+        logGuard(d, s)
+        #endif
+        if s.memory == .normal { memoryEpisodeTold = false }
+        if s.heat != .critical { hotEpisodeTold = false }
+        if backgroundPause != d.pause {
+            backgroundPause = d.pause
+            if d.pause == nil { files?.resumeBackground() }
+        }
+        if d.cancelBackground { files?.stopBackgroundForMemory() }
+        switch d.unload {
+        case .now(let why): unloadModel(why)
+        case .afterAnswer: unloadAfterAnswer = true
+        case .none: if unloadAfterAnswer, !s.answering { unloadModel(.memoryCritical) }
+        }
+        if d.memoryAlert { showMemoryAlert(critical: s.memory == .critical) }
+        if d.sayHot, !hotEpisodeTold {
+            hotEpisodeTold = true
+            files?.sayHot()
+        }
+    }
+
+    /// Lets go of the model; it loads again on next use.
+    private func unloadModel(_ why: GuardDecision.Why) {
+        unloadAfterAnswer = false
+        guard !unloading, case .ready = engineState else { return }
+        unloading = true
+        // The alert offers to free the AI's memory; that is done now.
+        memoryAlert = nil
+        #if DEBUG
+        guardLog("UNLOAD reason=\(why.rawValue)")
+        #endif
+        Task {
+            await engine.stop()
+            unloading = false
+            #if DEBUG
+            guardLog("UNLOADED engine=\(engineState)")
+            if guardMonitor.simulation.active, UserDefaults.standard.bool(forKey: "TarnSimPrewarm") {
+                // Load ahead of use, called as often as keystrokes would: one load only.
+                try? await Task.sleep(for: .seconds(2))
+                guardMonitor.simulation.memory = .normal
+                guardMonitor.memoryChanged()
+                let t0 = Date()
+                for _ in 0..<5 { prewarm() }
+                _ = await waitUntil(120) { if case .ready = engineState { true } else { false } }
+                guardLog(String(format: "PREWARMED in %.1fs engine=%@", Date().timeIntervalSince(t0), "\(engineState)"))
+                for _ in 0..<5 { prewarm() }
+                try? await Task.sleep(for: .seconds(2))
+                guardLog("PREWARM-AGAIN-WHILE-LOADED done")
+                NSApp.terminate(nil)
+            } else if guardMonitor.simulation.active, UserDefaults.standard.bool(forKey: "TarnSimQuit"), UserDefaults.standard.string(forKey: "TarnSimThenAsk") == nil {
+                try? await Task.sleep(for: .seconds(4))
+                NSApp.terminate(nil)
             }
-            // Not during a scripted demo recording (-TarnDemo): the take would be ruined.
-            guard MemoryWatcher.level() >= 2, memoryAlert == nil, UserDefaults.standard.string(forKey: "TarnDemo") == nil else { return }
-            let pick = [picks.recommended, picks.lighter].compactMap { $0 }.first { $0.model.id == id }
-            memoryAlert = MemoryAlert(critical: critical || MemoryWatcher.level() >= 4, onLighter: picks.lighter == nil || picks.lighter?.model.id == id,
-                                      engineGB: pick.map { (Double($0.footprintBytes) / 1e8).rounded() / 10 })
-            if !NSApp.isActive {
-                MemoryWatcher.notify(title: "Your Mac is running low on memory",
-                                     body: memoryAlert?.onLighter == true ? "Tarn’s AI is holding memory you may need. Open Tarn to free it."
-                                         : "Switch Tarn to the lighter model to give memory back to your other apps.")
-            }
+            #endif
+        }
+        if why == .memoryCritical, !memoryEpisodeTold {
+            memoryEpisodeTold = true
+            memoryAlert = nil
+            tell(title: "Tarn freed memory", body: "Your Mac was low on memory, so Tarn put its AI away. It comes back when you ask something.")
+        }
+    }
+
+    /// Once, quietly: in the app when it is in front, otherwise a notification. Then quiet for a while.
+    private func tell(title: String, body: String) {
+        guard Date() > memoryQuietUntil else { return }
+        memoryQuietUntil = Date().addingTimeInterval(30 * 60)
+        #if DEBUG
+        // Simulated runs never put anything in front of whoever is using the Mac.
+        if guardMonitor.simulation.active { guardLog("TELL \(body)"); return }
+        #endif
+        if NSApp.isActive, hasVisibleWindow { showToast(body) } else { MemoryWatcher.notify(title: title, body: body) }
+    }
+
+    /// The existing alert for memory that stays low: free the AI, or switch to the lighter model.
+    private func showMemoryAlert(critical: Bool) {
+        // Not during a scripted demo recording (-TarnDemo): the take would be ruined.
+        guard case .ready(let id, _) = engineState, !engine.likelyAsleep, Date() > memoryQuietUntil, memoryAlert == nil,
+              UserDefaults.standard.string(forKey: "TarnDemo") == nil else { return }
+        let pick = [picks.recommended, picks.lighter].compactMap { $0 }.first { $0.model.id == id }
+        memoryAlert = MemoryAlert(critical: critical, onLighter: picks.lighter == nil || picks.lighter?.model.id == id,
+                                  engineGB: pick.map { (Double($0.footprintBytes) / 1e8).rounded() / 10 })
+        #if DEBUG
+        if guardMonitor.simulation.active { guardLog("ALERT memory"); return }
+        #endif
+        if !NSApp.isActive {
+            MemoryWatcher.notify(title: "Your Mac is running low on memory",
+                                 body: memoryAlert?.onLighter == true ? "Tarn’s AI is holding memory you may need. Open Tarn to free it."
+                                     : "Switch Tarn to the lighter model to give memory back to your other apps.")
         }
     }
 
@@ -740,6 +894,11 @@ final class AppModel {
 
     // MARK: Agent loop
 
+    /// The person's names, kept out of web searches and addresses (WebPrivacy.knownNames).
+    private var knownNames: [String] {
+        WebPrivacy.knownNames(fullName: NSFullUserName(), shortName: NSUserName(), notes: [settings.aboutYou] + memories.map(\.text))
+    }
+
     private func availableTools(_ chat: Chat) -> [Tool] {
         var tools: [Tool] = []
         if settings.webSearch { tools += [WebSearchTool(), FetchPageTool()] }
@@ -904,6 +1063,10 @@ final class AppModel {
         mutate(chatId) { $0.updatedAt = Date() }
         afterAnswerJobs += 1
         runs[chatId] = nil
+        #if DEBUG
+        if guardMonitor.simulation.active { guardLog("ANSWER-END status=\(store.chats[chatId]?.messages.last?.status?.rawValue ?? "?") tokens=\(tokens) engine=\(engineState)") }
+        #endif
+        guardMonitor.evaluate()
         refreshSummaries()
         if store.chats[chatId]?.title == "New chat", store.chats[chatId]?.messages.last?.status == .done { await nameChat(chatId) }
         if store.chats[chatId]?.messages.last?.status == .done { await extractMemories(chatId, messageId) }
@@ -972,7 +1135,7 @@ final class AppModel {
     }
 
     /// Titles and memory checks still running after answers finished (scripts wait on these).
-    private var afterAnswerJobs = 0
+    private(set) var afterAnswerJobs = 0
 
     /// True when the user's message asks to save or create a file in the shared folder and this
     /// answer hasn't written one.
@@ -1090,7 +1253,8 @@ final class AppModel {
         if !raw.isEmpty {
             if let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] { args = obj } else { parseError = true }
         }
-        var block = ToolBlock(id: blockId, name: call.name, label: tool?.label(args) ?? "Tried to use \(call.name)", args: call.args, status: .running)
+        let ctx = store.chats[chatId].map { ToolContext(chat: $0, names: knownNames) }
+        var block = ToolBlock(id: blockId, name: call.name, label: tool.map { t in ctx.map { t.label(args, $0) } ?? t.label(args) } ?? "Tried to use \(call.name)", args: call.args, status: .running)
         func save(_ b: ToolBlock) {
             setMessage(chatId, messageId) { m in
                 if let i = m.blocks.lastIndex(where: { if case .tool(let t) = $0 { t.id == b.id } else { false } }) { m.blocks[i] = .tool(b) }
@@ -1108,9 +1272,9 @@ final class AppModel {
             block.result = "The arguments were not valid JSON. Call the tool again with a JSON object."
             return save(block)
         }
-        guard let chat = store.chats[chatId] else { return }
-        let ctx = ToolContext(chat: chat)
-        if let request = tool.approval(args, ctx), !(allowedInChat[chatId]?.contains(tool.name) ?? false) {
+        guard let ctx else { return }
+        // A card that asks every time can't be waved through for the whole chat.
+        if let request = tool.approval(args, ctx), request.mustAsk(allowedInChat: allowedInChat[chatId]?.contains(tool.name) ?? false) {
             block.status = .awaitingApproval
             block.approval = request
             save(block)
@@ -1130,7 +1294,7 @@ final class AppModel {
                 block.result = "The user declined this action."
                 return save(block)
             }
-            if decision == .chat { allowedInChat[chatId, default: []].insert(tool.name) }
+            if decision == .chat, request.remembersChat { allowedInChat[chatId, default: []].insert(tool.name) }
             block.status = .running
             save(block)
         }
@@ -1348,9 +1512,9 @@ final class AppModel {
     /// Test hooks for scripted runs (Debug builds only):
     ///   -TarnAutoSend "question" [-TarnAutoFolder /path]  sends one message once the model is ready.
     ///   -TarnTour YES  walks every screen and asks scripts/dev/tour.sh to screenshot each one.
-    ///   -TarnScript steps.json [-TarnOffScreen YES]  plays chat steps (see ScriptStep), logging
-    ///     each answer, the engine's prompt timings (READ) and summaries (COMPACT) to tour.log;
-    ///     -TarnOffScreen parks the windows off-screen.
+    ///   -TarnScript steps.json  plays chat steps (see ScriptStep), logging each answer, any
+    ///     approval card, the engine's prompt timings (READ) and summaries (COMPACT) to tour.log.
+    ///   -TarnOffScreen YES  parks every window off-screen (any Debug run).
     ///   -TarnContextTokens 4096  runs the model with a smaller memory (see contextFor).
     ///   -TarnDumpRequests YES  saves each chat request body to <data>/requests.
     ///   -TarnRenderTranscript <dir>  draws a stored chat's summary divider and the summarizing
@@ -1361,10 +1525,11 @@ final class AppModel {
             Task { await runTour() }
             return
         }
+        // -TarnOffScreen YES parks the windows off-screen so a test run doesn't get in the way
+        // of whoever is using the Mac (screenshots by window id still work).
         if d.bool(forKey: "TarnOffScreen") {
-            // Park every window off-screen as it appears, so a run doesn't get in anyone's way.
             NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { note in
-                guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000 else { return }
+                guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000, !(w is NSPanel) else { return }
                 w.setFrameOrigin(NSPoint(x: -12000, y: 200))
             }
         }
@@ -1379,6 +1544,10 @@ final class AppModel {
                 tourLog("DONE")
                 NSApp.terminate(nil)
             }
+            return
+        }
+        if let mode = d.string(forKey: "TarnMeasure") {
+            Task { await runMeasure(mode) }
             return
         }
         if let path = d.string(forKey: "TarnScript") {
@@ -1404,6 +1573,121 @@ final class AppModel {
             }
             _ = send(text, attachments: [])
         }
+    }
+
+    /// Simulated signals for checking the guardrails in the running app without stressing the Mac:
+    ///   -TarnSimMemory normal|warning|critical  -TarnSimHeat nominal|fair|serious|critical
+    ///   -TarnSimBattery 10 (on battery at 10%)  -TarnSimLowPower YES  -TarnSimNoWindow YES
+    ///   -TarnSimAt 3        apply them this many seconds after the model is first ready (else at launch)
+    ///   -TarnSimThenAsk "q" after the guardrails unload the model, ask this and log the time to the first word
+    ///   -TarnSimQuit YES    quit once the model is unloaded (or the -TarnSimThenAsk answer is done)
+    ///   -TarnSimPrewarm YES after the unload, call prewarm() repeatedly, log the reload, quit
+    /// Each decision is logged to tour.log as a GUARD line; nothing is shown or notified.
+    private func debugSimulateSignals() {
+        let d = UserDefaults.standard
+        var sim = GuardMonitor.Simulation()
+        if let m = d.string(forKey: "TarnSimMemory") { sim.memory = ["normal": .normal, "warning": .warning, "critical": .critical][m] }
+        if let h = d.string(forKey: "TarnSimHeat") {
+            sim.heat = ["nominal": .nominal, "fair": .fair, "serious": .serious, "critical": .critical][h] as ProcessInfo.ThermalState?
+        }
+        if d.object(forKey: "TarnSimBattery") != nil { sim.batteryPercent = d.integer(forKey: "TarnSimBattery") }
+        if d.object(forKey: "TarnSimLowPower") != nil { sim.lowPower = d.bool(forKey: "TarnSimLowPower") }
+        sim.noWindow = d.bool(forKey: "TarnSimNoWindow")
+        guard sim.active else { return }
+        let at = d.double(forKey: "TarnSimAt")
+        let apply = { [weak self] in
+            guard let self else { return }
+            self.guardLog("SIM memory=\(sim.memory.map { "\($0)" } ?? "real") heat=\(sim.heat.map(Guardrails.heatName) ?? "real") battery=\(sim.batteryPercent.map(String.init) ?? "real") lowPower=\(sim.lowPower.map(String.init) ?? "real") noWindow=\(sim.noWindow)")
+            self.guardMonitor.simulation = sim
+            self.guardMonitor.memoryChanged()
+        }
+        if at <= 0 { apply() } else {
+            Task {
+                _ = await waitUntil(300) { if case .ready = engineState { true } else { false } }
+                guardLog("READY")
+                try? await Task.sleep(for: .seconds(at))
+                apply()
+            }
+        }
+        if let question = d.string(forKey: "TarnSimThenAsk") {
+            Task {
+                _ = await waitUntil(300) { if case .ready = engineState { true } else { false } }
+                _ = await waitUntil(300) { engineState == .stopped }
+                try? await Task.sleep(for: .seconds(3))
+                // The memory is fine again: the person asks something.
+                guardMonitor.simulation.memory = .normal
+                guardMonitor.memoryChanged()
+                newChat()
+                let t0 = Date()
+                _ = send(question, attachments: [])
+                guardLog("ASK \(question)")
+                let ok = await waitUntil(300) { !(current?.messages.last?.visibleText.isEmpty ?? true) }
+                guardLog(String(format: "FIRST-WORD %.1fs ok=%@ engine=%@", Date().timeIntervalSince(t0), ok.description, "\(engineState)"))
+                _ = await waitUntil(300) { !isAnswering(currentId) }
+                guardLog("ASK-DONE")
+                if d.bool(forKey: "TarnSimQuit") {
+                    try? await Task.sleep(for: .seconds(2))
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+    }
+
+    /// -TarnMeasure warm|cold: memory given back and time to the first word (with scripts that
+    /// answer each "MEASURE <name>" line by writing the name to tour.ack).
+    ///   warm: load, answer, wait for llama-server's own idle sleep (-TarnIdleSeconds), measure,
+    ///         ask again (first word after the sleep), stop the process, measure, ask again.
+    ///   cold: with -TarnNoPreload, ask at once (first word from a stopped engine), measure.
+    private func runMeasure(_ mode: String) async {
+        func measure(_ name: String) async {
+            guardLog("MEASURE \(name)")
+            let ack = Paths.data.appendingPathComponent("tour.ack")
+            _ = await waitUntil(60) { (try? String(contentsOf: ack, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == name }
+        }
+        func ask(_ label: String) async {
+            newChat()
+            let t0 = Date()
+            _ = send("Say hello in five words.", attachments: [])
+            _ = await waitUntil(600) { !(current?.messages.last?.visibleText.isEmpty ?? true) }
+            guardLog(String(format: "FIRST-WORD %@ %.2fs", label, Date().timeIntervalSince(t0)))
+            _ = await waitUntil(300) { !isAnswering(currentId) }
+        }
+        if mode == "cold" {
+            try? await Task.sleep(for: .seconds(2))
+            await measure("before")
+            await ask("cold-start")
+            await measure("loaded")
+        } else {
+            _ = await waitUntil(300) { if case .ready = engineState { true } else { false } }
+            await ask("first")
+            await measure("loaded")
+            let idle = Double(UserDefaults.standard.integer(forKey: "TarnIdleSeconds"))
+            _ = await waitUntil(idle + 120) { engine.idleSeconds > idle + 10 }
+            await measure("asleep")
+            await ask("after-idle-sleep")
+            await measure("loaded2")
+            await engine.stop()
+            try? await Task.sleep(for: .seconds(2))
+            await measure("stopped")
+            await ask("after-stop")
+        }
+        guardLog("MEASURE-DONE")
+        try? await Task.sleep(for: .seconds(1))
+        NSApp.terminate(nil)
+    }
+
+    private func guardLog(_ s: String) {
+        tourLog(String(format: "%.2f ", Date().timeIntervalSince1970) + s)
+    }
+
+    @ObservationIgnored private var lastGuardLine = ""
+
+    /// Logs a GUARD line whenever the signals or the decision change (not on every poll).
+    private func logGuard(_ d: GuardDecision, _ s: GuardSignals) {
+        guard guardMonitor.simulation.active || UserDefaults.standard.bool(forKey: "TarnGuardLog") else { return }
+        let battery = s.onBattery ? "\(s.batteryPercent.map(String.init) ?? "?")%" : "plugged"
+        let line = "GUARD memory=\(s.memory)\(s.memory == .normal ? "" : s.memorySeconds >= Guardrails.criticalSeconds ? "(held)" : "(new)") heat=\(Guardrails.heatName(s.heat)) battery=\(battery) lowPower=\(s.lowPower) answering=\(s.answering) window=\(s.windowVisible) loaded=\(s.modelLoaded) -> pause=\(d.pause?.rawValue ?? "-") cancel=\(d.cancelBackground) unload=\(d.unload) alert=\(d.memoryAlert) hot=\(d.sayHot)"
+        if line != lastGuardLine { lastGuardLine = line; guardLog(line) }
     }
 
     private func tourLog(_ s: String) {
@@ -1438,11 +1722,27 @@ final class AppModel {
         return condition()
     }
 
+    /// Waits for the current answer. A card that appears meanwhile (a web address the model made
+    /// up) is logged, left on screen for a moment, then answered with `decision`.
+    private func waitForAnswer(_ timeout: Double, decision: ApprovalDecision = .once) async {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, isAnswering(currentId) {
+            if !approvals.isEmpty {
+                for m in current?.messages ?? [] {
+                    for case .tool(let t) in m.blocks where t.status == .awaitingApproval { tourLog("CARD \(t.approval?.title ?? t.name)") }
+                }
+                try? await Task.sleep(for: .seconds(1.5))
+                for k in approvals.keys { approve(k, decision) }
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
     private func tourSend(_ text: String) async {
         let ok = send(text, attachments: [])
         tourLog("INFO sent=\(ok) \(text.prefix(48))")
         try? await Task.sleep(for: .seconds(0.5))
-        _ = await waitUntil(600) { !isAnswering(currentId) }
+        await waitForAnswer(600)
         if let m = current?.messages.last {
             let tools = m.blocks.compactMap { if case .tool(let t) = $0 { "\(t.name):\(t.status.rawValue)" } else { nil } }
             tourLog("INFO answer status=\(m.status?.rawValue ?? "?") tokens=\(m.tokens ?? 0) ms=\(m.ms ?? 0) tools=\(tools) error=\(m.error ?? "-")")
@@ -1506,7 +1806,7 @@ final class AppModel {
             tourLog("STEP \(n + 1): \(step.text.prefix(60))")
             _ = send(step.text, attachments: files)
             try? await Task.sleep(for: .seconds(0.5))
-            _ = await waitUntil(900) { !isAnswering(currentId) }
+            await waitForAnswer(900, decision: .deny)
             let t0 = Date()
             _ = await waitUntil(120) { afterAnswerJobs == 0 }
             if let m = current?.messages.last {
@@ -1574,7 +1874,7 @@ final class AppModel {
         _ = send(text, attachments: attach)
         try? await Task.sleep(for: .seconds(0.4))
         let before = settings.water.ml
-        _ = await waitUntil(600) { !isAnswering(currentId) }
+        await waitForAnswer(600)
         mark("\(scene)-done")
         if Water.milestone(from: before, to: settings.water.ml) != nil { mark("levelup") }
         try? await Task.sleep(for: .seconds(2))

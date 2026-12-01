@@ -366,7 +366,9 @@ private struct ApprovalCard: View {
             HStack {
                 Spacer()
                 Button("Don’t allow") { model.approve(blockId, .deny) }.buttonStyle(.borderless)
-                Button("Allow for this chat") { model.approve(blockId, .chat) }.buttonStyle(.glass)
+                if request.onlyOnce != true {
+                    Button("Allow for this chat") { model.approve(blockId, .chat) }.buttonStyle(.glass)
+                }
                 Button("Allow once") { model.approve(blockId, .once) }
                     .primaryButton()
                     .keyboardShortcut(.defaultAction)

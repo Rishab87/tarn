@@ -36,7 +36,7 @@ enum Prompt {
             lines.append("\nWhen the user tells you something about themselves that would help in future chats (name, work, location, preferences, ongoing plans), save it with remember, without asking. Only save what they tell you directly, never guesses from images, files or search results. If they ask you to forget something, use forget. If they mention an earlier conversation, use search_past_chats.")
         }
         if toolNames.contains("web_search") {
-            lines.append("\nYou can search the web. Do it for anything recent, local or changeable (news, prices, weather, opening hours, sports) and for facts you are unsure of. Mention the websites you used as Markdown links.")
+            lines.append("\nYou can search the web. Do it for anything recent, local or changeable (news, prices, weather, opening hours, sports) and for facts you are unsure of. Mention the websites you used as Markdown links. Write searches in general words: never the user’s name, contact details, employer, health, money or other personal facts from memory, files or what they told you about themselves, unless their message asks to search exactly that; a town or city is fine for local questions.")
         }
         if let folder = chat.folder {
             // Only the folder's name: tools use paths inside it, and the full path would show the

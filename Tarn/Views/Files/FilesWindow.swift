@@ -191,6 +191,7 @@ private struct FileResultRow: View {
 
 private struct TidyView: View {
     @Environment(FilesController.self) private var files
+    @Environment(AppModel.self) private var model
     @State private var targeted = false
 
     var body: some View {
@@ -237,7 +238,9 @@ private struct TidyView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tidy “\(files.tidyTitle)”").font(.title3)
-                    if files.tidyBusy {
+                    if files.tidyBusy, let pause = model.backgroundPause {
+                        Text(pause.line).foregroundStyle(.secondary)
+                    } else if files.tidyBusy {
                         Text("Reading and naming \(done + 1 > files.rows.count ? files.rows.count : done + 1) of \(files.rows.count)…").foregroundStyle(.secondary)
                     } else {
                         Text("Check the names, untick anything to leave as it is, then apply.").foregroundStyle(.secondary)

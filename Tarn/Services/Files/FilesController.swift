@@ -43,7 +43,8 @@ final class FilesController {
     /// The file being read right now; nil when the index is idle.
     var indexing: String?
     var queuedCount = 0
-    var pausedForPower = false
+    /// Why reading files for the index is waiting (Low Power Mode, heat, battery, memory).
+    var pausedReason: PauseReason?
     @ObservationIgnored private(set) var index: FileIndex?
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var queue: [String] = []
@@ -54,6 +55,7 @@ final class FilesController {
     @ObservationIgnored private var renameQueue: [String] = []
     @ObservationIgnored private var scans = 0
     @ObservationIgnored private var renaming = false
+    @ObservationIgnored private var renameTask: Task<Void, Never>?
     @ObservationIgnored private var recentlyRenamed: Set<String> = []
     @ObservationIgnored var onIndexIdle: (() -> Void)?
     /// Debug runs log each automatic rename.
@@ -229,6 +231,8 @@ final class FilesController {
         }
         for i in 0..<min(3, urls.count) { startRead(i) }
         for i in urls.indices {
+            // Low memory, heat, a low battery or Low Power Mode: wait (the window says why).
+            while model?.backgroundPause != nil, !Task.isCancelled { try? await Task.sleep(for: .seconds(2)) }
             if Task.isCancelled { break }
             startRead(i + 3)
             guard i < rows.count, rows[i].source == urls[i] else { break }
@@ -505,17 +509,17 @@ final class FilesController {
     }
 
     /// One file at a time, at background priority (efficiency cores, behind anything the person
-    /// is doing), and not at all in Low Power Mode.
+    /// is doing), and not while the guardrails pause background work (AppModel.backgroundPause).
     private func startWorker() {
         guard let index else { return }
         worker = Task.detached(priority: .background) { [weak self] in
             var sinceRefresh = 0
             while let job = await self?.nextJob() {
-                while ProcessInfo.processInfo.isLowPowerModeEnabled {
-                    await self?.setPaused(true)
-                    try? await Task.sleep(for: .seconds(30))
+                while let reason = await self?.model?.backgroundPause {
+                    await self?.setPaused(reason)
+                    try? await Task.sleep(for: .seconds(10))
                 }
-                await self?.setPaused(false)
+                await self?.setPaused(nil)
                 await self?.setIndexing(URL(fileURLWithPath: job.path).lastPathComponent)
                 await Self.indexOne(job.path, root: job.root, index: index) { await self?.watched.contains(job.root) ?? false }
                 sinceRefresh += 1
@@ -540,7 +544,7 @@ final class FilesController {
         await index.upsert(facts, root: root)
     }
 
-    private func setPaused(_ v: Bool) { if pausedForPower != v { pausedForPower = v } }
+    private func setPaused(_ v: PauseReason?) { if pausedReason != v { pausedReason = v } }
     private func setIndexing(_ name: String?) { indexing = name }
 
     private func workerFinished() async {
@@ -552,6 +556,33 @@ final class FilesController {
     }
 
     var indexIdle: Bool { worker == nil && queue.isEmpty && scans == 0 }
+
+    // MARK: - Guardrails
+
+    /// Background machine work is running: naming files, or reading them for the index.
+    var busyInBackground: Bool { tidyBusy || renaming || worker != nil }
+
+    /// Memory is critically low: stop machine work at once. Screenshots waiting for a name stay
+    /// queued and are named once the model is loaded again for something else.
+    func stopBackgroundForMemory() {
+        renameTask?.cancel()
+        if tidyBusy {
+            cancelTidy()
+            tidyNote = "Tarn stopped naming because your Mac ran low on memory. Start over to name the rest."
+        }
+    }
+
+    /// The pause is over: carry on with what waited.
+    func resumeBackground() {
+        if engineIsUp { drainRenames() }
+    }
+
+    /// The Mac is very hot. Say so where the person would look: the Files window shows the pause
+    /// line, and screenshots waiting for a name get the notice that job already shows.
+    func sayHot() {
+        guard !renameQueue.isEmpty, model?.settings.autoRename == true else { return }
+        TidyNotice.show(title: "Your Mac is hot", detail: "Tarn will name new screenshots when it cools down.")
+    }
 
     // MARK: - Naming new screenshots
 
@@ -575,12 +606,13 @@ final class FilesController {
     /// Names the screenshots that are waiting, one at a time, while the engine is up and no
     /// chat is answering.
     func drainRenames() {
-        guard !renaming, !renameQueue.isEmpty else { return }
+        guard !renaming, !renameQueue.isEmpty, model?.backgroundPause == nil else { return }
         renaming = true
-        Task {
-            defer { renaming = false }
+        renameTask = Task {
+            defer { renaming = false; renameTask = nil }
             while let path = renameQueue.first {
-                guard engineIsUp, model?.anyAnswering == false, model?.settings.autoRename == true else { return }
+                guard !Task.isCancelled, engineIsUp, model?.anyAnswering == false, model?.backgroundPause == nil,
+                      model?.settings.autoRename == true else { return }
                 await renameScreenshot(path)
                 renameQueue.removeAll { $0 == path }
                 saveRenameQueue()
