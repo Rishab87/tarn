@@ -37,6 +37,9 @@ final class AppModel {
     var drafts: [String: String] = [:]
     /// Chats whose earlier messages are being summarized before the answer starts.
     var summarizing: Set<String> = []
+    /// The engine's measured reading and writing speeds per model, from chat requests with
+    /// enough tokens to be meaningful. Sizes how much one summarizing step may read.
+    @ObservationIgnored private var engineSpeed: [String: Compaction.Speed] = [:]
     var searchOpen = false
     var onboardingStep = 0
     var settingsTab = "general"
@@ -785,12 +788,11 @@ final class AppModel {
             let ctx: Int = if case .ready(_, let c) = engineState { c } else { contextFor(modelId) }
             let thinking = model?.thinking == .always || (model?.thinking == .optional && settings.thinking)
             let sampling = (thinking ? model?.thinkingSampling : nil) ?? model?.sampling
-            let maxOutput = min(8192, ctx / 3)
+            let (maxOutput, budget) = Prompt.budget(contextTokens: ctx)
 
             // Small models sometimes write the requested document into the chat and forget to save
             // it. When the user asked for a file and none was written, remind the model once.
             var remindedToSave = false, reminderPending = false
-            let budget = ctx - maxOutput - 256
             let attachmentChars = Int(Double(ctx) * Prompt.charsPerToken * 0.45)
             for round in 0...Self.maxToolRounds {
                 guard var chat = store.chats[chatId] else { return }
@@ -918,8 +920,10 @@ final class AppModel {
         let fixed = Prompt.estimateTokens([["role": "system", "content": system]]) + Int((Double(toolsLen) / Prompt.charsPerToken).rounded(.up))
         let t0 = Date()
         defer { summarizing.remove(chatId) }
+        let modelId = store.chats[chatId]?.messages.first(where: { $0.id == messageId })?.modelId ?? ""
         guard let new = try await Compaction.prepare(
             live: live, previous: chat.compaction, fixedTokens: fixed, budget: budget, contextTokens: ctx, attachmentChars: attachmentChars,
+            speed: engineSpeed[modelId] ?? Compaction.defaultSpeed,
             willSummarize: { summarizing.insert(chatId) },
             summarize: { [weak self] text in try await self?.summarizeForChat(text) }
         ) else { return false }
@@ -936,10 +940,21 @@ final class AppModel {
         return true
     }
 
+    /// Remembers how fast the engine read and wrote, from requests long enough to be a fair
+    /// measure (short ones are dominated by fixed overhead and look slower than they are).
+    private func noteSpeed(chatId: String, messageId: String, _ chunk: StreamChunk) {
+        guard let modelId = store.chats[chatId]?.messages.first(where: { $0.id == messageId })?.modelId else { return }
+        var s = engineSpeed[modelId] ?? Compaction.defaultSpeed
+        var changed = false
+        if let r = chunk.promptPerSecond, r > 0, (chunk.promptTokens ?? 0) >= 256 { s.readTokensPerSecond = r; changed = true }
+        if let w = chunk.predictedPerSecond, w > 0, (chunk.predictedTokens ?? 0) >= 32 { s.writeTokensPerSecond = w; changed = true }
+        if changed { engineSpeed[modelId] = s }
+    }
+
     /// One model call that writes the summary: thinking off, not counted by the water counter.
     private func summarizeForChat(_ text: String) async throws -> String? {
         var last = ""
-        for try await all in oneShot(instruction: Compaction.instruction, text: text, maxTokens: 600, counted: false) { last = all }
+        for try await all in oneShot(instruction: Compaction.instruction, text: text, maxTokens: Compaction.summaryTokens, counted: false) { last = all }
         try Task.checkCancellation()
         return last
     }
@@ -1034,6 +1049,7 @@ final class AppModel {
                 calls[d.index] = c
             }
             if let n = chunk.predictedTokens { tokens += n; genMs += chunk.predictedMs ?? 0 }
+            noteSpeed(chatId: chatId, messageId: messageId, chunk)
             #if DEBUG
             if let n = chunk.promptTokens {
                 tourLog(String(format: "READ prompt=%d cached=%d %.2fs", n, chunk.cachedTokens ?? -1, (chunk.promptMs ?? 0) / 1000))

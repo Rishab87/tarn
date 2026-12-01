@@ -28,6 +28,29 @@ private func chat(_ messages: [Message], compaction: ChatCompaction? = nil) -> C
 
 private func tokens(_ m: [Message]) -> Int { Compaction.tokens(m, attachmentChars: 60_000) }
 
+/// About the 9B on an M5 Air.
+private let fast = Compaction.Speed(readTokensPerSecond: 420, writeTokensPerSecond: 20)
+
+/// A realistic chat: varied sentences, about `words` words a side, with a fact in the first turn.
+private func realisticChat(turns: Int, words: Int, start: Date = t0) -> [Message] {
+    let pool = ["the venue", "our budget", "the caterer", "the guest list", "a backup plan", "the invitations", "the playlist",
+                "the photographer", "parking", "the weather", "the cake", "a deposit", "the timeline", "the seating plan"]
+    var out: [Message] = []
+    for i in 0..<turns {
+        var q = i == 0 ? "My name is Ishita and the budget is 48,250 rupees. " : ""
+        var a = ""
+        var n = 0
+        while n < words {
+            q += "What about \(pool[(i + n) % pool.count]) for step \(n)? "
+            a += "For \(pool[(i * 3 + n) % pool.count]) I would check \(pool[(n + 5) % pool.count]) first, then confirm by day \(n + i). "
+            n += 8
+        }
+        out.append(Message(id: "u\(i)", role: .user, createdAt: start.addingTimeInterval(Double(i) * 120), text: q))
+        out.append(Message(id: "a\(i)", role: .assistant, createdAt: start, blocks: [.text(a)], status: .done))
+    }
+    return out
+}
+
 @Suite("Summarizing long chats: where to cut")
 struct CompactionCutTests {
     @Test func cutsAtAUserMessageAndKeepsAtMostHalf() {
@@ -77,7 +100,7 @@ struct CompactionCutTests {
         let live = conversation(turns: 12)
         let budget = tokens(live) + 300 - 50 // just over
         let r = try await Compaction.prepare(live: live, previous: nil, fixedTokens: 300, budget: budget, contextTokens: 32768,
-                                             attachmentChars: 60_000, now: t0) { text in
+                                             attachmentChars: 60_000, speed: fast, now: t0) { text in
             #expect(text.contains("Person: question0"))
             return "Summary: The person asked twelve questions."
         }
@@ -87,6 +110,117 @@ struct CompactionCutTests {
         #expect(live[k].role == .user)
         #expect(tokens(Array(live[k...])) <= (budget - 300) / 2)
         #expect(c.createdAt == t0)
+    }
+}
+
+@Suite("Summarizing long chats: every memory size")
+struct CompactionContextStepTests {
+    /// The real system prompt of a chat with the usual tools, at each of Tarn's three memory
+    /// sizes: the summary must leave the chat fitting with room to spare, cut at a user message,
+    /// and hand the summarizer at most 40% of the memory.
+    @Test(arguments: [8192, 16384, 32768])
+    func fitsAfterSummarizing(ctx: Int) async throws {
+        let (_, budget) = Prompt.budget(contextTokens: ctx)
+        var c = chat(realisticChat(turns: 80, words: 120))
+        let tools: Set<String> = ["remember", "forget", "search_past_chats", "use_skill", "web_search", "fetch_page"]
+        let toolsLen = 6 * 450
+        func fixed(_ c: Chat) -> Int {
+            Prompt.estimateTokens([["role": "system", "content": Prompt.system(chat: c, settings: AppSettings(), toolNames: tools, skills: [], now: t0)]])
+                + Int((Double(toolsLen) / Prompt.charsPerToken).rounded(.up))
+        }
+        let attachmentChars = Int(Double(ctx) * Prompt.charsPerToken * 0.45)
+        #expect(fixed(c) + Compaction.tokens(c.liveMessages, attachmentChars: attachmentChars) > budget)
+        let seen = Flag()
+        let maxChars = Int(Double(ctx) * Prompt.charsPerToken * 0.4)
+        let summary = String(repeating: "word ", count: Compaction.maxWords) // the longest summary asked for
+        let r = try await Compaction.prepare(live: c.liveMessages, previous: nil, fixedTokens: fixed(c), budget: budget, contextTokens: ctx,
+                                             attachmentChars: attachmentChars, speed: fast) { text in
+            if text.count <= maxChars { seen.set() }
+            return summary
+        }
+        c.compaction = try #require(r)
+        #expect(seen.value)
+        let k = try #require(c.compactedThrough) + 1
+        #expect(c.messages[k].role == .user)
+        let live = Compaction.tokens(c.liveMessages, attachmentChars: attachmentChars)
+        #expect(live <= (budget - fixed(chat(c.messages))) / 2 + 1)
+        // With the summary in place everything fits, so Prompt.fit drops nothing.
+        #expect(fixed(c) + live <= budget)
+        let history = Prompt.history(c.liveMessages, attachmentChars: attachmentChars, timeNotes: true, imageDataURL: { _ in nil })
+        let system = Prompt.system(chat: c, settings: AppSettings(), toolNames: tools, skills: [], now: t0)
+        #expect(Prompt.fit(system: system, history: history, toolsJSONLength: toolsLen, budget: budget).count == history.count + 1)
+    }
+
+    @Test func budgetsAtEachStep() {
+        #expect(Prompt.budget(contextTokens: 8192).budget == 5206)
+        #expect(Prompt.budget(contextTokens: 16384).budget == 10667)
+        #expect(Prompt.budget(contextTokens: 32768).budget == 24320)
+    }
+
+    @Test(arguments: [8192, 16384, 32768])
+    func summarizerInputIsBoundedBySize(ctx: Int) {
+        let maxChars = Int(Double(ctx) * Prompt.charsPerToken * 0.4)
+        // What one summary retires in practice: up to a whole budget's worth of turns. Shortened
+        // to fit, every turn is still there.
+        let (_, budget) = Prompt.budget(contextTokens: ctx)
+        var retired: [Message] = []
+        for m in realisticChat(turns: 200, words: 120) where Compaction.tokens(retired + [m], attachmentChars: 60_000) <= budget { retired.append(m) }
+        let text = Compaction.input(previous: String(repeating: "earlier ", count: 300), retired: retired, maxChars: maxChars)
+        #expect(text.count <= maxChars)
+        #expect(text.contains("Ishita"))
+        #expect(!text.contains("left out"))
+        // Far more than that (huge pastes): still bounded; the newest turns stay readable.
+        let huge = Compaction.input(previous: String(repeating: "earlier ", count: 3000), retired: realisticChat(turns: 400, words: 300), maxChars: maxChars)
+        #expect(huge.count <= maxChars)
+        #expect(huge.contains("[Earlier messages left out]"))
+        #expect(huge.contains("Person: What about"))
+    }
+}
+
+@Suite("Summarizing long chats: time")
+struct CompactionTimeTests {
+    @Test func readableCharsFollowsTheMeasuredSpeed() {
+        // The 9B: about 42 s left for reading at 420 tokens a second.
+        #expect(Compaction.readableChars(fast) == Int((60 - 17.5) * 420 * Prompt.charsPerToken))
+        // The default before anything is measured: 25 s at 150 tokens a second.
+        #expect(Compaction.readableChars(Compaction.defaultSpeed) == Int(25 * 150 * Prompt.charsPerToken))
+        // A very slow writer still leaves 15 s for reading.
+        #expect(Compaction.readableChars(.init(readTokensPerSecond: 100, writeTokensPerSecond: 2)) == Int(15 * 100 * Prompt.charsPerToken))
+    }
+
+    @Test(arguments: [8192, 16384, 32768])
+    func slowModelGetsTheNewestTurnsOnly(ctx: Int) {
+        let maxChars = Int(Double(ctx) * Prompt.charsPerToken * 0.4)
+        let slow = Compaction.Speed(readTokensPerSecond: 40, writeTokensPerSecond: 4)
+        let timeChars = Compaction.readableChars(slow)
+        let retired = realisticChat(turns: 60, words: 120)
+        let text = Compaction.input(previous: "Budget 48,250.", retired: retired, maxChars: maxChars, timeChars: timeChars)
+        #expect(text.count <= min(maxChars, timeChars))
+        #expect(text.contains("Budget 48,250."))      // the previous summary is always there
+        #expect(text.contains("[Earlier messages left out]"))
+        #expect(!text.contains("My name is Ishita"))  // the oldest turn was left out…
+        #expect(text.hasSuffix(String(retired.last!.visibleText.suffix(40)).trimmingCharacters(in: .whitespaces))) // …the newest is whole
+    }
+
+    @Test func fastModelIsBoundBySizeNotTime() {
+        let maxChars = Int(8192 * Prompt.charsPerToken * 0.4)
+        var retired: [Message] = []
+        for m in realisticChat(turns: 60, words: 120) where Compaction.tokens(retired + [m], attachmentChars: 60_000) <= 5206 { retired.append(m) }
+        let text = Compaction.input(previous: nil, retired: retired, maxChars: maxChars, timeChars: Compaction.readableChars(fast))
+        #expect(!text.contains("left out"))
+        #expect(text.contains("My name is Ishita"))
+    }
+
+    @Test func prepareUsesTheSpeed() async throws {
+        let live = realisticChat(turns: 40, words: 120)
+        let slow = Compaction.Speed(readTokensPerSecond: 40, writeTokensPerSecond: 4)
+        let got = Flag()
+        _ = try await Compaction.prepare(live: live, previous: nil, fixedTokens: 0, budget: tokens(live) / 2, contextTokens: 32768,
+                                         attachmentChars: 60_000, speed: slow) { text in
+            if text.count <= Compaction.readableChars(slow), text.contains("left out") { got.set() }
+            return "s"
+        }
+        #expect(got.value)
     }
 }
 

@@ -4,6 +4,13 @@ import Foundation
 enum Prompt {
     static let charsPerToken = 3.2
 
+    /// How much of the model's memory a chat may use: what is left after room for the longest
+    /// answer and a small margin. 5,206 tokens at 8,192; 10,667 at 16,384; 24,320 at 32,768.
+    static func budget(contextTokens ctx: Int) -> (maxOutput: Int, budget: Int) {
+        let maxOutput = min(8192, ctx / 3)
+        return (maxOutput, ctx - maxOutput - 256)
+    }
+
     /// The system prompt. Its text only changes when something in it really changes (the day,
     /// settings, tools, memories, the summary), never from one minute to the next: llama-server
     /// reuses the part of the previous prompt that is identical from the start, so a clock here

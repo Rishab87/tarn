@@ -10,9 +10,36 @@ enum Compaction {
     /// The summarizer: the text to summarize in, the summary out (nil or empty when there is none).
     typealias Summarizer = @Sendable (String) async throws -> String?
 
-    /// Words a summary is asked to stay under, and how long the call may take.
+    /// Words a summary is asked to stay under, and the most tokens the call may write.
     static let maxWords = 250
-    static let timeoutSeconds = 120.0
+    static let summaryTokens = 600
+    /// What one summarizing step should take at most, reading and writing together, on any
+    /// model. The hard timeout sits above it, for when the speed estimate is wrong or the engine
+    /// stalls; then the summary is skipped and the chat carries on.
+    static let stepSeconds = 60.0
+    static let timeoutSeconds = 90.0
+
+    /// The engine's reading and writing speeds, measured from earlier requests (llama-server's
+    /// `prompt_per_second` and `predicted_per_second`).
+    struct Speed: Equatable {
+        var readTokensPerSecond: Double
+        var writeTokensPerSecond: Double
+    }
+
+    /// Used before anything has been measured with the loaded model: roughly a 27B on a fast Mac
+    /// (people report 140 to 200 tokens a second reading), so a first summary on an unmeasured
+    /// big model still stays near a minute. The 9B on an M5 Air reads about 420 and writes
+    /// about 20, so this default makes its first summary shorter than it needs to be, never slower.
+    static let defaultSpeed = Speed(readTokensPerSecond: 150, writeTokensPerSecond: 10)
+
+    /// How many characters the summarizer can be handed at this speed and still finish in about
+    /// `stepSeconds`: the time left after writing a summary of about `maxWords` words (some 350
+    /// tokens), with at least 15 seconds for reading.
+    static func readableChars(_ speed: Speed) -> Int {
+        let writing = min(45, 350 / max(1, speed.writeTokensPerSecond))
+        let reading = max(15, stepSeconds - writing)
+        return Int(reading * max(1, speed.readTokensPerSecond) * Prompt.charsPerToken)
+    }
 
     static let instruction = """
     The text below is the earlier part of a conversation between a person and you (Tarn, their assistant), possibly starting with a summary of even earlier messages. Those messages will be replaced by your summary, so keep everything needed to carry on: what the person asked for and decided; facts, names, numbers, dates, file names and paths; instructions and preferences they gave for this chat; what was done and what is still open. Write plain text, at most \(maxWords) words, with no preamble or closing remarks.
@@ -38,9 +65,16 @@ enum Compaction {
 
     /// The text the summarizer reads: the previous summary, then the retired messages in order
     /// (user and assistant text, one short line per tool call with the start of its result,
-    /// attached files by name with the start of their text, images by name). Never longer than
-    /// `maxChars`: when the messages don't fit, the longest items are shortened first.
-    static func input(previous: String?, retired: [Message], maxChars: Int) -> String {
+    /// attached files by name with the start of their text, images by name).
+    ///
+    /// Two bounds. Size: never longer than `maxChars` (about 40% of the model's memory), whatever
+    /// the messages hold; when they don't fit, the longest items are shortened first and the
+    /// order is kept. Time: `timeChars` is what this engine can read in about a minute. A slow
+    /// (big) model can't read even 40% of its memory that fast, so then only the newest retired
+    /// turns go in and the older ones are left out, apart from what the previous summary already
+    /// holds: the newest are the likeliest to matter next, and a summary that took minutes would
+    /// leave the person staring at "Summarizing…".
+    static func input(previous: String?, retired: [Message], maxChars: Int, timeChars: Int = .max) -> String {
         func oneLine(_ s: String, _ n: Int) -> String {
             let flat = s.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
             return flat.count > n ? String(flat.prefix(n)) + "…" : flat
@@ -69,24 +103,50 @@ enum Compaction {
                 }
             }
         }
+        let limit = min(maxChars, timeChars)
         var head = ""
         if let p = previous?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
-            head = "Summary of even earlier messages:\n\(p.prefix(maxChars / 4))\n\nMessages after that:\n"
+            head = "Summary of even earlier messages:\n\(p.prefix(limit / 4))\n\nMessages after that:\n"
         }
-        let room = max(0, maxChars - head.count)
+        let room = max(0, limit - head.count)
         let sep = 2 // "\n\n"
-        let total = items.reduce(0) { $0 + $1.count + sep }
-        if total > room, !items.isEmpty {
-            // The largest cap per item that fits: short items stay whole, long ones are cut.
-            var lo = 0, hi = items.map(\.count).max() ?? 0
+        let marker = "[Earlier messages left out]"
+        func total(_ list: [String]) -> Int { list.reduce(0) { $0 + $1.count + sep } }
+        // The largest length per item at which they all fit: short items stay whole, long ones are cut.
+        func cap(_ list: [String], _ room: Int) -> Int {
+            var lo = 0, hi = list.map(\.count).max() ?? 0
             while lo < hi {
                 let mid = (lo + hi + 1) / 2
-                let used = items.reduce(0) { $0 + min($1.count, mid) + 1 + sep }
-                if used <= room { lo = mid } else { hi = mid - 1 }
+                if list.reduce(0, { $0 + min($1.count, mid) + 1 + sep }) <= room { lo = mid } else { hi = mid - 1 }
             }
-            items = items.map { $0.count > lo ? String($0.prefix(lo)) + "…" : $0 }
+            return lo
         }
-        return String((head + items.joined(separator: "\n\n")).prefix(maxChars))
+        var older = 0 // items left out at the start
+        if timeChars < maxChars, total(items) > room {
+            // Too much to read in time: keep the newest items that fit whole (at least the newest).
+            var used = marker.count + sep
+            older = items.count
+            while older > 0, older == items.count || used + items[older - 1].count + sep <= room {
+                used += items[older - 1].count + sep
+                older -= 1
+            }
+        }
+        // Too much for the size bound: shorten the longest items, but not below a useful length;
+        // past that, leave out the oldest ones as well.
+        let minLength = 240
+        while items.count - older > 1, total(Array(items[older...])) > room - (older > 0 ? marker.count + sep : 0),
+              cap(Array(items[older...]), room - marker.count - sep) < minLength {
+            older += max(1, (items.count - older) / 8)
+            older = min(older, items.count - 1)
+        }
+        var list = Array(items[older...])
+        if older > 0 { list.insert(marker, at: 0) }
+        if total(list) > room, !list.isEmpty {
+            let c = cap(list, room)
+            list = list.map { $0.count > c ? String($0.prefix(c)) + "…" : $0 }
+        }
+        items = list
+        return String((head + items.joined(separator: "\n\n")).prefix(limit))
     }
 
     struct Timeout: Error {}
@@ -111,14 +171,14 @@ enum Compaction {
     /// person's message always goes through. Throws only when the caller was cancelled (Stop).
     @MainActor
     static func prepare(live: [Message], previous: ChatCompaction?, fixedTokens: Int, budget: Int, contextTokens: Int,
-                        attachmentChars: Int, now: Date = Date(), timeout: Double = timeoutSeconds,
+                        attachmentChars: Int, speed: Speed = defaultSpeed, now: Date = Date(), timeout: Double = timeoutSeconds,
                         willSummarize: () -> Void = {}, summarize: @escaping Summarizer) async throws -> ChatCompaction? {
         let measure = { (m: [Message]) in tokens(m, attachmentChars: attachmentChars) }
         guard fixedTokens + measure(live) > budget else { return nil }
         let target = max(0, budget - fixedTokens) / 2
         guard let k = cut(live, target: target, tokens: measure) else { return nil }
         let text = input(previous: previous?.summary, retired: Array(live[..<k]),
-                         maxChars: Int(Double(contextTokens) * Prompt.charsPerToken * 0.4))
+                         maxChars: Int(Double(contextTokens) * Prompt.charsPerToken * 0.4), timeChars: readableChars(speed))
         willSummarize()
         var summary: String?
         do {

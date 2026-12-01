@@ -19,6 +19,8 @@ struct StreamChunk: Equatable {
     var promptTokens: Int?
     var promptMs: Double?
     var cachedTokens: Int?
+    var promptPerSecond: Double?
+    var predictedPerSecond: Double?
     var error: String?
 }
 
@@ -53,6 +55,8 @@ enum SSE {
             c.promptTokens = timings["prompt_n"] as? Int
             c.promptMs = timings["prompt_ms"] as? Double
             c.cachedTokens = timings["cache_n"] as? Int
+            c.promptPerSecond = timings["prompt_per_second"] as? Double
+            c.predictedPerSecond = timings["predicted_per_second"] as? Double
         }
         return .chunk(c)
     }
