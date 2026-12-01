@@ -134,9 +134,9 @@ With one slot (`-np 1`), any request with a prompt of its own pushes the chat ou
 | | 2B | 4B | 9B |
 |---|---|---|---|
 | before | 373, 315, 199 | 1,876, 2,147, 2,385 | 1,776, 215 + 2,066, 2,241 |
-| after | 39, 319, 179 | 39, 242, 281 | 39, 240, 39 |
+| after | 330, 365, 216 | 39, 242, 281 | 39, 240, 39 |
 
-- The title is one more turn of the chat itself (same system text, tools and history; thinking off; `tool_choice: none`), so it reads the answer and its instruction (about 260–300 tokens) instead of evicting the chat.
+- The title is one more turn of the chat itself on the 4B and up (same system text, tools and history; thinking off; `tool_choice: none`), so it reads the answer and its instruction (about 100–750 tokens) instead of evicting the chat. Its titles were as good and came in the chat's language (Spanish, French, Hindi) where the old prompt gave English. The 2B keeps a prompt of its own: as a turn it ran on with its answer in 1 of 10 chats, and its chat after one turn (67 MiB saved) waits in the 256 MiB cache, so turn 2 re-reads only its answer (330 tokens, 0.36 s).
 - The memory check is one more turn of the chat on the 9B and up (reply started with `[`, no tool). On the 4B it keeps its own prompt: as a turn it called tools or missed facts (5 of 7 against 7 of 7 on fresh messages), so after a check the 4B reads the chat again. The 2B runs no check.
 - Facts saved from a chat stay out of that chat's own system prompt (the chat already holds them), so saving one doesn't change the start of the prompt.
 - The memory section of the system prompt depends only on the saved memories, in a fixed order, not on the message being answered.
