@@ -87,8 +87,8 @@ enum TidyNaming {
         return "\(stem) \(UUID().uuidString.prefix(6))" + (ext.isEmpty ? "" : ".\(ext)")
     }
 
-    /// The model is asked for `{"name": …, "folder": …}`. Small models sometimes wrap it in
-    /// prose or a code fence, or answer with the name alone; all of those still work.
+    /// The model is asked for one line, "name | folder". Small models sometimes answer in JSON,
+    /// wrap the answer in a code fence or quotes, or give the name alone; all of those work.
     static func parseReply(_ reply: String) -> (name: String, folder: String?)? {
         var text = reply.replacing(/(?s)<think>.*?<\/think>/, with: "")
         if let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end {
@@ -99,9 +99,11 @@ enum TidyNaming {
             }
         }
         text = text.replacing(/```[a-z]*/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let line = text.split(separator: "\n").first.map(String.init)?.trimmingCharacters(in: CharacterSet(charactersIn: " \"'*")),
-              !line.isEmpty, line.count <= 120, !line.contains("{") else { return nil }
-        return (line, nil)
+        guard let line = text.split(separator: "\n").first.map(String.init)?.trimmingCharacters(in: CharacterSet(charactersIn: " \"'*`")),
+              !line.isEmpty, line.count <= 140, !line.contains("{") else { return nil }
+        let parts = line.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"'*`")) }
+        guard let name = parts.first, !name.isEmpty else { return nil }
+        return (name, parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil)
     }
 
     /// A name without the model: the clearest short line of text in the file; nil when the

@@ -92,14 +92,14 @@ enum TidyPlanner {
         let words = f.text.split(whereSeparator: \.isWhitespace).count
         if let ask, words >= minWords || !(f.kind == .screenshot || f.kind == .image) {
             guard words > 0 else { return kept }
-            if let reply = try? await ask(instruction(f.kind), describe(f), 60), let parsed = TidyNaming.parseReply(reply) {
+            if let reply = try? await ask(instruction(f.kind), describe(f), 40), let parsed = TidyNaming.parseReply(reply) {
                 return TidyProposal(name: TidyNaming.compose(description: parsed.name, date: date, ext: ext),
                                     folder: TidyNaming.folder(for: f.kind, suggested: parsed.folder), how: .text)
             }
             // The model failed or answered nonsense: fall back to the text, below.
         }
         if let askImage, f.kind == .screenshot || f.kind == .image, let jpeg = FileReader.jpeg(f.url),
-           let reply = try? await askImage(instruction(f.kind, picture: true), jpeg, 60), let parsed = TidyNaming.parseReply(reply) {
+           let reply = try? await askImage(instruction(f.kind, picture: true), jpeg, 40), let parsed = TidyNaming.parseReply(reply) {
             return TidyProposal(name: TidyNaming.compose(description: parsed.name, date: date, ext: ext),
                                 folder: TidyNaming.folder(for: f.kind, suggested: parsed.folder), how: .picture)
         }
@@ -113,28 +113,21 @@ enum TidyPlanner {
         return kept
     }
 
+    /// What the model reads about a file. Kept short: every token of it is processed again for
+    /// each file, and that, not reading the file, is what a tidy spends its time on.
     static func describe(_ f: FileFacts) -> String {
-        "File name: \(f.url.lastPathComponent)\nKind: \(f.kind.label)\nText in it:\n\(f.text.prefix(900))"
+        "File: \(f.url.lastPathComponent)\nText:\n\(f.text.prefix(600))"
     }
 
+    /// One line back ("name | folder"), the shortest reply a model gets right reliably.
     static func instruction(_ kind: FileKind, picture: Bool = false) -> String {
-        let shape = "Reply with JSON only, like {\"name\": \"...\", \"folder\": \"...\"}. No file extension, no slashes or quotes in the name."
         switch kind {
         case .screenshot:
-            return """
-            \(picture ? "This picture is a screenshot." : "Below is the text in a screenshot.") Suggest a short name for what it shows: the app and the screen or topic, 2 to 6 words, like "Discord profile settings", "Xcode build error", "Flight search Delhi to Goa". No date.
-            \(shape) Use "Screenshots" as the folder.
-            """
+            return "Name this screenshot by what it shows: the app and the screen or topic, 2 to 6 words, no date, like \"Discord profile settings\" or \"Xcode build error\". Reply with the name only."
         case .image:
-            return """
-            \(picture ? "Look at this picture." : "Below is the text found in a picture.") Suggest a clear file name for it, 2 to 6 words saying what it is, like "Receipt Blue Tokai coffee", "Whiteboard sprint plan", "Passport photo page". No date.
-            \(shape) folder: Receipts (receipts, bills, invoices), Travel (tickets, boarding passes, bookings), Documents (a photo of a document or notes), or Photos (anything else).
-            """
+            return "Name this picture in 2 to 6 words. Reply with one line: name | folder, like \"Receipt Blue Tokai coffee | Receipts\" or \"Mountain sunset | Photos\". Folders: Receipts, Travel (tickets, bookings), Documents (a document or notes), Photos (anything else)."
         default:
-            return """
-            Suggest a clear file name for this file, 2 to 6 words saying what it is, the way a person would name it, like "Invoice Acme Nov 2026", "Flight ticket Delhi to Bengaluru", "Lease agreement 14 Park Road". Add the document's own month and year when its text shows one (an invoice, statement, ticket or booking date).
-            \(shape) folder: Receipts (invoices, receipts, bills, orders, payment confirmations), Travel (tickets, boarding passes, bookings, itineraries), or Documents (anything else).
-            """
+            return "Name this file in 2 to 6 words, the way a person would, adding the document's own month and year if the text shows one. Reply with one line: name | folder, like \"Invoice Acme Nov 2026 | Receipts\" or \"Flight ticket Delhi to Bengaluru | Travel\". Folders: Receipts (invoices, receipts, bills, orders), Travel (tickets, bookings), Documents (anything else)."
         }
     }
 

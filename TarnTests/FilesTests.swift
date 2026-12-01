@@ -57,6 +57,8 @@ struct TidyNamingTests {
         #expect(TidyNaming.parseReply("```json\n{\"name\":\"Boarding pass\",\"folder\":\"Travel\"}\n```")!.name == "Boarding pass")
         #expect(TidyNaming.parseReply("Sure! {\"name\": \"Lease\"} hope that helps")!.name == "Lease")
         #expect(TidyNaming.parseReply("Xcode build error")!.name == "Xcode build error")
+        #expect(TidyNaming.parseReply("Invoice Acme Nov 2026 | Receipts")! == ("Invoice Acme Nov 2026", "Receipts"))
+        #expect(TidyNaming.parseReply("\"Flight ticket Delhi to Goa | Travel\"\nThis is a ticket.")! == ("Flight ticket Delhi to Goa", "Travel"))
         #expect(TidyNaming.parseReply("") == nil)
     }
 
@@ -78,7 +80,7 @@ struct TidyNamingTests {
         var asked: [String] = []
         let ask: FileFinder.Ask = { instruction, _, _ in
             asked.append(instruction)
-            return "{\"name\": \"Discord profile settings\", \"folder\": \"Travel\"}"
+            return "Discord profile settings | Travel"
         }
         let p = await TidyPlanner.propose(f, ask: ask, askImage: nil)
         #expect(p == TidyProposal(name: "2026-11-30 Discord profile settings.png", folder: "Screenshots", how: .text))

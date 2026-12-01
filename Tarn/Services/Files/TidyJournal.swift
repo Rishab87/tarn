@@ -84,7 +84,15 @@ final class TidyJournal {
                 outcome.failed.append(move.from.lastPathComponent)
             }
         }
-        save(batch)
+        if batch.moves.isEmpty {
+            // Nothing happened: leave no empty entry behind (the folders made, if any, are empty).
+            for folder in batch.createdFolders.reversed() { rmdir(folder) }
+            batches.removeAll { $0.id == batch.id }
+            try? JSONFile.write(batches, to: url)
+            outcome.batchId = nil
+        } else {
+            save(batch)
+        }
         return outcome
     }
 

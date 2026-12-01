@@ -56,6 +56,9 @@ final class FilesController {
     @ObservationIgnored private var renaming = false
     @ObservationIgnored private var recentlyRenamed: Set<String> = []
     @ObservationIgnored var onIndexIdle: (() -> Void)?
+    /// Debug runs log each automatic rename.
+    @ObservationIgnored var onRenamed: ((_ from: String, _ to: String) -> Void)?
+    @ObservationIgnored var onQueued: ((_ path: String) -> Void)?
 
     /// Everything this feature keeps lives in Tarn's data folder, in "files".
     nonisolated static var dir: URL { Paths.data.appendingPathComponent("files", isDirectory: true) }
@@ -101,6 +104,7 @@ final class FilesController {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         findTask?.cancel()
         guard !q.isEmpty else { results = []; findDone = false; return }
+        guard !watched.isEmpty else { results = []; findDone = true; return }
         openIndex()
         findBusy = true
         findDone = false
@@ -513,7 +517,7 @@ final class FilesController {
                 }
                 await self?.setPaused(false)
                 await self?.setIndexing(URL(fileURLWithPath: job.path).lastPathComponent)
-                await Self.indexOne(job.path, root: job.root, index: index)
+                await Self.indexOne(job.path, root: job.root, index: index) { await self?.watched.contains(job.root) ?? false }
                 sinceRefresh += 1
                 if sinceRefresh >= 25 { sinceRefresh = 0; await self?.refreshCounts() }
             }
@@ -521,7 +525,9 @@ final class FilesController {
         }
     }
 
-    nonisolated static func indexOne(_ path: String, root: String, index: FileIndex) async {
+    /// `stillWanted` is asked again after the (slow) read: a folder forgotten meanwhile must not
+    /// get a row back.
+    nonisolated static func indexOne(_ path: String, root: String, index: FileIndex, stillWanted: () async -> Bool) async {
         let url = URL(fileURLWithPath: path)
         guard let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]), v.isRegularFile == true else {
             await index.remove(path: path)
@@ -530,6 +536,7 @@ final class FilesController {
         let stamp = FileStamp(size: Int64(v.fileSize ?? 0), modified: v.contentModificationDate?.timeIntervalSince1970 ?? 0)
         if await index.stamp(path: path) == stamp { return }
         let facts = await FileReader.facts(url, maxChars: FileIndex.maxText, pdfPages: 8, priority: .background)
+        guard await stillWanted() else { return }
         await index.upsert(facts, root: root)
     }
 
@@ -556,6 +563,7 @@ final class FilesController {
         if let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate, Date().timeIntervalSince(created) > 600 { return }
         if !renameQueue.contains(path) { renameQueue.append(path) }
         saveRenameQueue()
+        onQueued?(path)
         if engineIsUp { drainRenames() }
     }
 
@@ -599,6 +607,7 @@ final class FilesController {
         guard outcome.moved == 1, let id = outcome.batchId else { return }
         recentlyRenamed.insert(dir.appendingPathComponent(name).path)
         canUndo = true
+        onRenamed?(url.lastPathComponent, name)
         TidyNotice.show(title: "Screenshot renamed", detail: name) { [weak self] in
             guard let self, let o = self.journal.undo(id) else { return }
             self.canUndo = self.journal.lastUndoable != nil
