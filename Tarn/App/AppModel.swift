@@ -1352,20 +1352,36 @@ final class AppModel {
     ///     each answer, the engine's prompt timings (READ) and summaries (COMPACT) to tour.log;
     ///     -TarnOffScreen parks the windows off-screen.
     ///   -TarnContextTokens 4096  runs the model with a smaller memory (see contextFor).
+    ///   -TarnDumpRequests YES  saves each chat request body to <data>/requests.
+    ///   -TarnRenderTranscript <dir>  draws a stored chat's summary divider and the summarizing
+    ///     status line to PNGs (TranscriptRender), then quits. No model needed.
     private func debugAutomation() {
         let d = UserDefaults.standard
         if d.bool(forKey: "TarnTour") {
             Task { await runTour() }
             return
         }
-        if let path = d.string(forKey: "TarnScript") {
-            if d.bool(forKey: "TarnOffScreen") {
-                // Park every window off-screen as it appears, so a run doesn't get in anyone's way.
-                NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { note in
-                    guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000 else { return }
-                    w.setFrameOrigin(NSPoint(x: -12000, y: 200))
-                }
+        if d.bool(forKey: "TarnOffScreen") {
+            // Park every window off-screen as it appears, so a run doesn't get in anyone's way.
+            NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { note in
+                guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000 else { return }
+                w.setFrameOrigin(NSPoint(x: -12000, y: 200))
             }
+        }
+        if let dir = d.string(forKey: "TarnRenderTranscript") {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                if let chat = store.chats.values.first(where: { $0.compaction != nil }) {
+                    TranscriptRender.render(model: self, chat: chat, to: dir, log: tourLog)
+                } else {
+                    tourLog("ERROR no chat with a summary")
+                }
+                tourLog("DONE")
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        if let path = d.string(forKey: "TarnScript") {
             Task { await runScript(path) }
             return
         }

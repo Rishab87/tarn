@@ -500,3 +500,41 @@ private struct CodeBlockView: View {
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.quaternary))
     }
 }
+
+#if DEBUG
+/// `-TarnRenderTranscript <dir>`: draws the messages around a stored chat's summary divider, with
+/// an answer waiting on "Summarizing earlier messages…", to PNGs in light and dark. No model.
+@MainActor
+enum TranscriptRender {
+    static func render(model: AppModel, chat: Chat, to dir: String, log: (String) -> Void) {
+        guard let k = chat.compactedThrough else { return log("ERROR the chat has no summary") }
+        var c = chat
+        let waiting = Message(id: "render-waiting", role: .assistant, createdAt: Date(), status: .streaming)
+        c.messages = Array(chat.messages[max(0, k - 1)...min(chat.messages.count - 1, k + 2)]) + [waiting]
+        model.summarizing.insert(c.id)
+        defer { model.summarizing.remove(c.id) }
+        for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
+            let view = VStack(alignment: .leading, spacing: 0) {
+                ForEach(c.messages) { m in
+                    if m.role == .user {
+                        UserMessageView(chat: c, message: m)
+                    } else {
+                        AssistantMessageView(chat: c, message: m, isLast: m.id == waiting.id)
+                    }
+                    if m.id == c.compaction?.throughId { SummarizedDivider() }
+                }
+            }
+            .frame(width: 740)
+            .padding(28)
+            .background(scheme == .dark ? Color(white: 0.13) : Color.white)
+            .environment(model)
+            .environment(\.colorScheme, scheme)
+            let r = ImageRenderer(content: view)
+            r.scale = 2
+            guard let cg = r.cgImage, let png = try? ScreenCapture.png(cg) else { log("ERROR render \(name)"); continue }
+            try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("transcript-summary-\(name).png"))
+            log("INFO rendered transcript-summary-\(name).png")
+        }
+    }
+}
+#endif
