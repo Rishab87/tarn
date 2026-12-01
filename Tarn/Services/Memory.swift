@@ -93,14 +93,24 @@ enum MemoryStore {
     }
 }
 
-/// Background memory extraction: after each answer, one more turn of the chat (AppModel's
-/// memory check) pulls durable facts out of what the user just said. As a turn of the chat, the
-/// engine reads only that turn and the chat stays in its slot for the next message.
+/// Background memory extraction: after each answer, a short local prompt pulls durable facts
+/// out of what the user just said.
+///
+/// Models at least as good as `continuationQuality` (the 9B and up) ask as one more turn of the
+/// chat instead (`instruction`), so the engine reads only that turn and keeps the chat for the
+/// next message. Checked on 18 first messages: the 9B saved the same facts either way; the 4B
+/// as a turn missed some (a move to Lisbon, a name: 5 of 7 on the second set), so it keeps its
+/// own prompt and the next turn reads the chat again.
 enum MemoryExtraction {
-    static let instruction = """
-    (Note from the app, not the user. Don't answer it as part of the conversation. Look only at the user's last message above and pull out lasting facts about the user that would help in future, unrelated conversations. Users often mention these in passing while asking for something else, so look inside requests and questions too.
+    static let continuationQuality = 60
 
-    Worth saving: name, city or country, job, studies and exams, family members and pets (with names), health conditions, allergies and diet, hobbies and skills they are learning, things they own that they ask about (car, phone), language and style preferences, long-running goals and projects.
+    /// The memory check as a turn of the chat. The reply is started with "[" (`prefill`) and no
+    /// tool may be called: without that the 4B and 9B called `remember`, wrote the call as text or
+    /// answered the person instead.
+    static let instruction = """
+    (Note from the app, not the user: this is not part of the conversation, so don't answer the user and don't call any tool. The app saves facts to memory itself. Look only at the user's last message above and list lasting facts about the user that would help in future, unrelated conversations. Users often mention these in passing while asking for something else, so look inside requests and questions too.
+
+    Worth saving: name, city or country, job, studies and exams, family members, partners and pets (with their names), health conditions, allergies and diet, hobbies and skills they are learning, things they own that they ask about (car, phone), language and style preferences, long-running goals and projects.
     Not worth saving: the request itself, passing moods ("I'm tired today"), one-off tasks, anything you already remember about the user, anything from your own answers, files, images or search results, and secrets (passwords, card or account numbers, exact addresses, ID numbers).
 
     Examples:
@@ -115,9 +125,9 @@ enum MemoryExtraction {
     User: Please call me Sam, and I'm studying for my CA finals in May.
     ["Prefers to be called Sam.", "Is studying for CA finals in May."]
 
-    Reply with only a JSON array of short third-person sentences, or [] if there is nothing new.)
+    Reply with only a JSON array of short third-person sentences, one fact each, or [] if there is nothing new.)
     """
-
+    static let prefill = "["
 
     static func prompt(userText: String, known: [MemoryItem]) -> [[String: Any]] {
         let knownList = known.prefix(30).map { "- \($0.text)" }.joined(separator: "\n")
@@ -144,20 +154,38 @@ enum MemoryExtraction {
         return [["role": "system", "content": system], ["role": "user", "content": String(userText.prefix(4000))]]
     }
 
-    /// Pulls an array of strings out of a model reply, tolerating extra text around it and the
-    /// single-quoted lists small models sometimes write.
+    /// Pulls an array of strings out of a model reply, tolerating extra text around it, the
+    /// single-quoted lists small models sometimes write, a list inside a list, and the unquoted
+    /// list a reply started with "[" gets ("[Has a cat named Pixel.]", one fact per line or
+    /// sentence). "No new facts" written as an item counts as none.
     static func parse(_ reply: String) -> [String] {
         let cleaned = reply.replacing(/(?s)<think>.*?<\/think>/, with: "")
         guard let start = cleaned.firstIndex(of: "["), let end = cleaned.lastIndex(of: "]"), start < end else { return [] }
         let list = String(cleaned[start...end])
-        var items: [String]
+        var items: [String] = []
         if let data = list.data(using: .utf8), let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
-            items = arr.compactMap { $0 as? String }
+            func strings(_ v: Any) -> [String] { (v as? String).map { [$0] } ?? (v as? [Any])?.flatMap(strings) ?? [] }
+            items = arr.flatMap(strings)
         } else {
             // ['Owns a car.', 'Likes the user\'s… ']: an apostrophe followed by a letter is part of a word.
             items = list.matches(of: /'((?:[^'\\]|\\.|'(?=[a-zA-Z]))*)'/).map { String($0.output.1).replacingOccurrences(of: "\\'", with: "'") }
+            if items.isEmpty { items = list.matches(of: /"([^"]+)"/).map { String($0.output.1) } }
+            if items.isEmpty {
+                let inner = list.trimmingCharacters(in: CharacterSet(charactersIn: "[] \n"))
+                let lines = inner.replacing(/\]\s*\[/, with: "\n").replacing(/([.!?])\s+(?=\p{Lu})/) { "\($0.1)\n" }
+                items = lines.split(separator: "\n").map(String.init)
+            }
         }
-        return items.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(5).map { $0 }
+        return items.map { $0.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "[]\""))) }
+            .filter { !$0.isEmpty && !saysNothing($0) }
+            .prefix(5).map { $0 }
+    }
+
+    /// "None", "No new facts to save.", "No lasting facts about the user were mentioned.": an
+    /// empty list written as an item. "No longer eats meat." is a fact.
+    static func saysNothing(_ item: String) -> Bool {
+        item.firstMatch(of: /^(?i:none|nothing|n\/a|null|no)\W*$/) != nil
+            || item.firstMatch(of: /^(?i:no|nothing|none)\b.*\b(?i:facts?|information|details|save|saved)\b/) != nil
     }
 
     /// Messages too short or purely task-like are skipped without asking the model.

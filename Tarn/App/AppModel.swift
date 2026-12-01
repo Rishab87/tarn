@@ -1172,8 +1172,16 @@ final class AppModel {
         let usedTool = answer.blocks.contains { if case .tool(let t) = $0 { t.name == "remember" } else { false } }
         // The 2B model saves too much noise (measured: 5 wrong saves in 21 test messages), so it only
         // saves facts when it calls `remember` itself.
-        guard !usedTool, (Catalog.model(id)?.quality ?? 0) >= 40, MemoryExtraction.worthChecking(user.text) else { return }
-        guard let reply = await continueChat(chatId, instruction: MemoryExtraction.instruction, maxTokens: 160, temperature: 0.1, label: "memory") else { return }
+        let quality = Catalog.model(id)?.quality ?? 0
+        guard !usedTool, quality >= 40, MemoryExtraction.worthChecking(user.text) else { return }
+        let reply: String?
+        if quality >= MemoryExtraction.continuationQuality {
+            reply = await continueChat(chatId, instruction: MemoryExtraction.instruction, prefill: MemoryExtraction.prefill,
+                                       maxTokens: 160, temperature: 0.1, label: "memory").map { MemoryExtraction.prefill + $0 }
+        } else {
+            reply = await ownPromptMemoryCheck(id: id, userText: user.text)
+        }
+        guard let reply else { return }
         var saved: [String] = []
         for fact in MemoryExtraction.parse(reply) {
             guard let clean = MemoryStore.normalize(fact) else { continue }
@@ -1186,6 +1194,15 @@ final class AppModel {
         guard !saved.isEmpty else { return }
         MemoryStore.save(memories)
         setMessage(chatId, messageId, persist: true) { $0.memorySaved = saved }
+    }
+
+    /// The memory check with a prompt of its own (models under MemoryExtraction.continuationQuality).
+    /// It pushes the chat out of the engine's slot, so the next turn reads the chat again.
+    private func ownPromptMemoryCheck(id: String, userText: String) async -> String? {
+        var body: [String: Any] = ["model": "tarn", "max_tokens": 160, "temperature": 0.1, "stream": false,
+                                   "messages": MemoryExtraction.prompt(userText: userText, known: memories)]
+        if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }
+        return try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body)
     }
 
     /// Streams one model turn into the message, batching UI updates to ~16 per second.
@@ -1315,8 +1332,8 @@ final class AppModel {
     }
 
     /// The chat's request as its last turn sent it: the same system text, tools and history, so a
-    /// request that adds one turn after it (the title, the memory check) reads only that turn and
-    /// leaves the chat in the engine's single slot. A request with a prompt of its own would push
+    /// request that adds one turn after it (the title; the memory check on the 9B and up) reads
+    /// only that turn and leaves the chat in the engine's single slot. A request with a prompt of its own would push
     /// the chat out, and the engine's in-memory copy of old prompts (`--cache-ram`) is too small
     /// to keep a chat's saved state (265 MiB for the 9B after one turn), so the next turn would
     /// read the whole chat again. Nil when the engine isn't ready.
@@ -1333,14 +1350,19 @@ final class AppModel {
     }
 
     /// One short request that continues the chat with an instruction from the app: thinking off,
-    /// and the chat's tools listed (so its prompt stays the same) but never run.
-    private func continueChat(_ chatId: String, instruction: String, maxTokens: Int, temperature: Double, label: String) async -> String? {
+    /// and the chat's tools listed (so its prompt stays the same) but never called.
+    /// `prefill` starts the reply (llama-server continues an assistant message that comes last).
+    private func continueChat(_ chatId: String, instruction: String, prefill: String? = nil, maxTokens: Int, temperature: Double, label: String) async -> String? {
         guard case .ready(let id, _) = engineState, let (messages, defs) = continuation(chatId) else { return nil }
+        var turn: [[String: Any]] = [["role": "user", "content": instruction]]
+        if let prefill { turn.append(["role": "assistant", "content": prefill]) }
         var body: [String: Any] = ["model": "tarn", "max_tokens": maxTokens, "temperature": temperature, "stream": false, "cache_prompt": true,
-                                   "messages": messages + [["role": "user", "content": instruction]]]
+                                   "messages": messages + turn]
         if !defs.isEmpty {
+            // Listed so the prompt stays the chat's own; "none" so the reply can't be a tool call
+            // (llama-server keeps them in the prompt: measured, the read stays a few hundred tokens).
             body["tools"] = defs
-            body["tool_choice"] = "auto"
+            body["tool_choice"] = "none"
             body["parallel_tool_calls"] = false
         }
         if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }

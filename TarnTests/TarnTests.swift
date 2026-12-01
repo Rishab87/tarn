@@ -417,6 +417,24 @@ struct MemoryTests {
         #expect(!MemoryExtraction.worthChecking("What's 2+2?"))
     }
 
+    /// Replies seen from the 4B and 9B when the memory check is a turn of the chat started with "[".
+    @Test func extractionReadsUnquotedLists() {
+        #expect(MemoryExtraction.parse("[Has a cat named Pixel.]") == ["Has a cat named Pixel."])
+        #expect(MemoryExtraction.parse("[Is vegan.\nIs training for a half marathon in March.]") == ["Is vegan.", "Is training for a half marathon in March."])
+        #expect(MemoryExtraction.parse("[Has a partner named Sam. Has a nut allergy.]") == ["Has a partner named Sam.", "Has a nut allergy."])
+        #expect(MemoryExtraction.parse("[Has a partner named Sam.]\n[Has a nut allergy.]") == ["Has a partner named Sam.", "Has a nut allergy."])
+        #expect(MemoryExtraction.parse(#"[["Has a daughter named Meera."]]"#) == ["Has a daughter named Meera."])
+        #expect(MemoryExtraction.parse("[Is learning the guitar that's acoustic.]") == ["Is learning the guitar that's acoustic."])
+        for empty in ["[ ]", "[[]]", "[None]", "[No facts to save.]", "[No lasting facts about the user were mentioned in this message.]", "[No new facts to save.]"] {
+            #expect(MemoryExtraction.parse(empty).isEmpty, "\(empty)")
+        }
+        #expect(MemoryExtraction.parse("[No longer eats meat.]") == ["No longer eats meat."])
+        // Which models ask as a turn of the chat: the 9B and up; the 4B keeps its own prompt.
+        #expect(Catalog.model("qwen3.5-9b").map { $0.quality >= MemoryExtraction.continuationQuality } == true)
+        #expect(Catalog.model("qwen3.5-4b").map { $0.quality >= MemoryExtraction.continuationQuality } == false)
+        #expect(MemoryExtraction.instruction.contains("don't call any tool") && MemoryExtraction.prefill == "[")
+    }
+
     @Test func memoriesComeInAFixedOrder() {
         // Saved one after another: the dog first, the guitar last.
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
