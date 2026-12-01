@@ -22,9 +22,9 @@ enum RealLocalTest {
     @MainActor
     static func setUp(_ apps: LocalApps, log: @escaping (String) -> Void) async -> Bool {
         log("ACCESS start calendar=\(EventKitStores.access(.event)) reminders=\(EventKitStores.access(.reminder))")
-        // Asks macOS (its dialog appears only if it never answered before).
-        await apps.turnOn(.calendar)
-        await apps.turnOn(.reminders)
+        // Asks macOS (its dialog appears only if it never answered before). Not awaited: the
+        // request waits for as long as the dialog is open, and the 15-minute limit below must hold.
+        Task { await apps.turnOn(.calendar); await apps.turnOn(.reminders) }
         let end = Date().addingTimeInterval(15 * 60)
         var last = ""
         while Date() < end {

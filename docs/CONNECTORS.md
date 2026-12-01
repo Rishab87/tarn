@@ -58,7 +58,16 @@ end, and logs counts, never event text.
    keeps its plain line, no warning.
 2. In a chat: "What's on tomorrow?" The answer lists tomorrow's events as Calendar shows them.
 3. "Add dentist next Thursday at 3". The card shows "Dentist", next week's Thursday at 3 pm
-   and your default calendar, and has only "Don't allow" and "Allow once". Click Don't allow;
-   nothing appears in Calendar.
+   and your default calendar, and has only "Don't allow" and "Allow once". Click Allow once;
+   the event appears in Calendar (delete it there afterwards). This is the one write path no
+   test has run on a real calendar yet.
 4. Switch Notes on, click OK in macOS's dialog, then ask "find my notes about <a word you used>".
    The answer names the right note.
+
+## Small models
+
+Measured with the made-up stores on the 2B, 4B and 9B (thirteen requests each). After the
+changes above all three read the calendar, reminders and notes correctly, added the dentist
+event, ticked off "pay rent" and asked when a time was vague. The 2B still sometimes claims
+it saved something after a refusal, and it saves unrelated facts to memory. All three
+connectors on add about 720 tokens to every request (definitions 633, prompt lines 85).
