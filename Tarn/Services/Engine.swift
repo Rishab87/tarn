@@ -34,6 +34,9 @@ final class Engine {
 
     func markActive() { lastActive = Date() }
 
+    /// Seconds since the model last did anything.
+    var idleSeconds: Double { Date().timeIntervalSince(lastActive) }
+
     /// llama-server unloads the model after `--sleep-idle-seconds`; this tells whether it probably did.
     var likelyAsleep: Bool {
         guard let idle = config?.idleSeconds, idle > 0 else { return false }

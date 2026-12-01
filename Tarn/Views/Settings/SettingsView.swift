@@ -801,7 +801,7 @@ private struct FilesPaneContent: View {
         if files.watched.isEmpty { return "Files are read on this Mac, without the AI, and the index stays in Tarn’s data folder." }
         var parts = ["\(files.indexedCount.formatted()) files indexed"]
         if let d = files.lastUpdate { parts.append("updated \(d.formatted(.relative(presentation: .named)))") }
-        if files.pausedForPower { parts.append("paused in Low Power Mode") }
+        if let r = files.pausedReason { parts.append(r.short) }
         else if let name = files.indexing { parts.append("reading \(name)") }
         return parts.joined(separator: " · ") + ". Files are read on this Mac, without the AI."
     }

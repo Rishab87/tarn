@@ -670,6 +670,10 @@ final class ScreenAskController {
         var readMs: Int?
         var readChars: Int?
         let deliver = toDeliver.contains(id)
+        // Someone is waiting for this answer: memory guardrails let it finish before unloading.
+        let owner = model
+        owner?.beginAnswer()
+        defer { owner?.endAnswer() }
         do {
             guard let model else { return }
             if !reads.isEmpty {
