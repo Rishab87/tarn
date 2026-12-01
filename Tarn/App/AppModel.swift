@@ -58,6 +58,8 @@ final class AppModel {
     @ObservationIgnored private var saveTimers: [String: Date] = [:]
     /// Hold ⌥⌘ to ask about the screen (Settings → General). Created at boot.
     @ObservationIgnored private(set) var screenAsk: ScreenAskController?
+    /// Tidy, Find and the watched folders (Tarn/Services/Files).
+    @ObservationIgnored private(set) var files: FilesController?
 
     static let maxToolRounds = 24
 
@@ -92,13 +94,19 @@ final class AppModel {
         skills = Skills.list()
         memories = MemoryStore.load()
         connectors = JSONFile.read([ConnectorConfig].self, from: Paths.connectors) ?? []
-        engine.onChange = { [weak self] s in self?.engineState = s }
+        engine.onChange = { [weak self] s in
+            self?.engineState = s
+            self?.files?.engineChanged(s)
+        }
         memory.onPressure = { [weak self] critical in self?.handlePressure(critical: critical) }
         memory.start()
         booted = true
         let ask = ScreenAskController(model: self)
         screenAsk = ask
         if settings.onboarded { ask.apply(enabled: settings.screenAsk) }
+        let filesController = FilesController()
+        files = filesController
+        filesController.start(self)
 
         for c in connectors where c.enabled { connect(c) }
         if settings.onboarded {
@@ -145,9 +153,8 @@ final class AppModel {
         }
     }
 
-    /// Opens the Files window: tidy a folder, or find a file in plain words. (Placeholder until
-    /// the files work lands.)
-    func showFilesWindow() {}
+    /// Opens the Files window: tidy a folder, or find a file in plain words.
+    func showFilesWindow() { files?.show() }
 
     func finishOnboarding() {
         update { $0.onboarded = true }
@@ -672,6 +679,7 @@ final class AppModel {
         if settings.webSearch { tools += [WebSearchTool(), FetchPageTool()] }
         if chat.folder != nil { tools += [ListFilesTool(), ReadFileTool(), SearchFilesTool(), WriteFileTool(), EditFileTool(), RunCommandTool()] }
         if !Skills.enabled().isEmpty { tools.append(UseSkillTool()) }
+        if let files, files.hasIndex { tools.append(FindFilesTool(search: { [weak files] q, limit in await files?.search(q, limit: limit) ?? [] })) }
         if settings.memoryEnabled {
             tools.append(RememberTool(save: { [weak self] fact in await self?.rememberFact(fact) ?? "Memory is unavailable." }))
             tools.append(ForgetTool(forget: { [weak self] what in await self?.forgetFacts(what) ?? "Memory is unavailable." }))
@@ -1203,6 +1211,7 @@ final class AppModel {
             return
         }
         if let ask = screenAsk, ask.debugAutomation(log: tourLog) { return }
+        if let files, files.debugAutomation(log: tourLog) { return }
         guard let text = d.string(forKey: "TarnAutoSend"), settings.onboarded else { return }
         Task {
             try? await Task.sleep(for: .seconds(1))

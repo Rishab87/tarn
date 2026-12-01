@@ -1,0 +1,153 @@
+import Foundation
+
+/// One line of a tidy plan: a file, the name and folder Tarn proposes, and whether to apply it.
+struct TidyRow: Identifiable, Equatable, Sendable {
+    enum State: Equatable, Sendable { case waiting, naming, ready }
+    /// Where the proposed name came from, shown so the person knows how much to trust it.
+    enum Source: String, Sendable {
+        case text = "Read its text"
+        case picture = "Looked at it"
+        case guess = "Text, no AI"
+        case kept = "Name kept"
+    }
+
+    var id: String { source.path }
+    var source: URL
+    /// The folder being tidied; destination folders are made inside it.
+    var root: URL
+    var kind: FileKind = .other
+    var include = false
+    /// The proposed name without its extension (the extension can't be edited, so a file can't
+    /// be made unopenable by a typo).
+    var stem: String
+    var ext: String
+    /// One of `TidyNaming.folders`, or "" to stay where it is.
+    var folder = ""
+    var state: State = .waiting
+    var how: Source = .kept
+    var readSeconds: Double = 0
+    var nameSeconds: Double = 0
+
+    init(source: URL, root: URL) {
+        self.source = source
+        self.root = root
+        ext = source.pathExtension
+        stem = source.deletingPathExtension().lastPathComponent
+    }
+
+    var proposedName: String { TidyNaming.sanitize(stem, ext: ext) }
+}
+
+/// A proposed name for one file.
+struct TidyProposal: Equatable, Sendable {
+    var name: String
+    var folder: String
+    var how: TidyRow.Source
+}
+
+enum TidyPlanner {
+    static let maxFiles = 500
+    /// Fewer words than this in a picture and the vision model looks at it instead.
+    static let minWords = 4
+
+    typealias AskImage = (_ instruction: String, _ jpeg: Data, _ maxTokens: Int) async throws -> String
+
+    /// The files a drop means: a dropped folder stands for the files directly inside it (not
+    /// its subfolders, which are already someone's organisation); a dropped file stands for
+    /// itself, tidied within its own folder. Hidden files, links and app bundles are left alone.
+    static func files(in urls: [URL]) -> [(file: URL, root: URL)] {
+        var out: [(URL, URL)] = []
+        var seen = Set<String>()
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isHiddenKey]
+        func usable(_ u: URL) -> Bool {
+            guard let v = try? u.resourceValues(forKeys: Set(keys)) else { return false }
+            return v.isRegularFile == true && v.isSymbolicLink != true && v.isHidden != true && v.isPackage != true && !u.lastPathComponent.hasPrefix(".")
+        }
+        for url in urls {
+            let v = try? url.resourceValues(forKeys: Set(keys))
+            if v?.isDirectory == true, v?.isPackage != true, v?.isSymbolicLink != true {
+                let children = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+                for c in children.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) where usable(c) {
+                    if seen.insert(c.path).inserted { out.append((c, url)) }
+                }
+            } else if usable(url), seen.insert(url.path).inserted {
+                out.append((url, url.deletingLastPathComponent()))
+            }
+            if out.count >= maxFiles { break }
+        }
+        return Array(out.prefix(maxFiles))
+    }
+
+    /// Names one file: from its text with a short text-only prompt (the fast path), from the
+    /// picture with the vision model when a picture has too little text, or by a plain guess
+    /// from the text when there is no model.
+    static func propose(_ f: FileFacts, ask: FileFinder.Ask?, askImage: AskImage?) async -> TidyProposal {
+        let ext = f.url.pathExtension
+        let original = f.url.lastPathComponent
+        // Only a screenshot or photo has a date that means something on its own; a document's
+        // date is whatever its text says, which the model puts in the name itself.
+        let date: Date? = f.kind == .screenshot || (f.kind == .image && f.contentDate != nil) ? f.contentDate : nil
+        let kept = TidyProposal(name: original, folder: TidyNaming.defaultFolder(f.kind), how: .kept)
+        guard f.kind.hasText else { return kept }
+        let words = f.text.split(whereSeparator: \.isWhitespace).count
+        if let ask, words >= minWords || !(f.kind == .screenshot || f.kind == .image) {
+            guard words > 0 else { return kept }
+            if let reply = try? await ask(instruction(f.kind), describe(f), 40), let parsed = TidyNaming.parseReply(reply) {
+                return TidyProposal(name: TidyNaming.compose(description: parsed.name, date: date, ext: ext),
+                                    folder: TidyNaming.folder(for: f.kind, suggested: parsed.folder), how: .text)
+            }
+            // The model failed or answered nonsense: fall back to the text, below.
+        }
+        if let askImage, f.kind == .screenshot || f.kind == .image, let jpeg = FileReader.jpeg(f.url),
+           let reply = try? await askImage(instruction(f.kind, picture: true), jpeg, 40), let parsed = TidyNaming.parseReply(reply) {
+            return TidyProposal(name: TidyNaming.compose(description: parsed.name, date: date, ext: ext),
+                                folder: TidyNaming.folder(for: f.kind, suggested: parsed.folder), how: .picture)
+        }
+        if let line = TidyNaming.guess(text: f.text) {
+            return TidyProposal(name: TidyNaming.compose(description: line, date: date, ext: ext), folder: TidyNaming.defaultFolder(f.kind), how: .guess)
+        }
+        // A screenshot with nothing readable still gets the clearer dated name and its folder.
+        if f.kind == .screenshot, let date {
+            return TidyProposal(name: TidyNaming.compose(description: "Screenshot", date: date, ext: ext), folder: "Screenshots", how: .guess)
+        }
+        return kept
+    }
+
+    /// What the model reads about a file. Kept short: every token of it is processed again for
+    /// each file, and that, not reading the file, is what a tidy spends its time on.
+    static func describe(_ f: FileFacts) -> String {
+        "File: \(f.url.lastPathComponent)\nText:\n\(f.text.prefix(600))"
+    }
+
+    /// One line back ("name | folder"), the shortest reply a model gets right reliably.
+    static func instruction(_ kind: FileKind, picture: Bool = false) -> String {
+        switch kind {
+        case .screenshot:
+            return "Name this screenshot by what it shows: the app and the screen or topic, 2 to 6 words, no date, like \"Discord profile settings\" or \"Xcode build error\". Reply with the name only."
+        case .image:
+            return "Name this picture in 2 to 6 words. Reply with one line: name | folder, like \"Receipt Blue Tokai coffee | Receipts\" or \"Mountain sunset | Photos\". Folders: Receipts, Travel (tickets, bookings), Documents (a document or notes), Photos (anything else)."
+        default:
+            return "Name this file in 2 to 6 words, the way a person would, adding the document's own month and year if the text shows one. Reply with one line: name | folder, like \"Invoice Acme Nov 2026 | Receipts\" or \"Flight ticket Delhi to Bengaluru | Travel\". Folders: Receipts (invoices, receipts, bills, orders), Travel (tickets, bookings), Documents (anything else)."
+        }
+    }
+
+    /// Where each included row ends up. Names are made unique within each destination folder,
+    /// against what is already on disk and against the other rows, so nothing is ever replaced.
+    static func destinations(_ rows: [TidyRow]) -> [String: URL] {
+        var claimed: [String: Set<String>] = [:]
+        var out: [String: URL] = [:]
+        let fm = FileManager.default
+        for row in rows where row.include {
+            let dir = row.folder.isEmpty ? row.root : row.root.appendingPathComponent(row.folder, isDirectory: true)
+            let key = dir.standardizedFileURL.path
+            let name = TidyNaming.unique(row.proposedName) { candidate in
+                if claimed[key, default: []].contains(candidate.lowercased()) { return true }
+                let u = dir.appendingPathComponent(candidate)
+                return fm.fileExists(atPath: u.path) && TidyJournal.occupied(u, by: row.source)
+            }
+            claimed[key, default: []].insert(name.lowercased())
+            out[row.id] = dir.appendingPathComponent(name)
+        }
+        return out
+    }
+}

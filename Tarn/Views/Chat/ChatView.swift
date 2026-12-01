@@ -38,10 +38,31 @@ struct ChatView: View {
         }
         .overlay(alignment: .topTrailing) { MemoryAlertView().padding(16) }
         .dropDestination(for: URL.self) { urls, _ in
+            // A folder or a pile of files is more likely a tidy job: ask rather than attach.
+            if FilesController.looksLikeTidy(urls), let files = model.files {
+                files.tidyOffer = urls
+                return true
+            }
             let files = model.readAttachments(urls)
             guard !files.isEmpty else { return false }
             NotificationCenter.default.post(name: .tarnAttach, object: files)
             return true
+        }
+        .alert("Tidy these files?", isPresented: Binding(get: { model.files?.tidyOffer != nil }, set: { if !$0 { model.files?.tidyOffer = nil } })) {
+            Button("Tidy…") {
+                if let urls = model.files?.tidyOffer { model.files?.planTidy(urls) }
+                model.files?.tidyOffer = nil
+            }
+            if let urls = model.files?.tidyOffer, !urls.contains(where: { $0.hasDirectoryPath }) {
+                Button("Attach to Chat") {
+                    let files = model.readAttachments(urls)
+                    if !files.isEmpty { NotificationCenter.default.post(name: .tarnAttach, object: files) }
+                    model.files?.tidyOffer = nil
+                }
+            }
+            Button("Cancel", role: .cancel) { model.files?.tidyOffer = nil }
+        } message: {
+            Text("Tarn can suggest clear names and folders for them. You see the plan before anything changes.")
         }
     }
 }

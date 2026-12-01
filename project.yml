@@ -61,6 +61,13 @@ targets:
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSHumanReadableCopyright: Copyright © 2026 The Tarn contributors. MIT License.
         LSArchitecturePriority: [arm64]
+        # Files and folders dropped on the Dock icon open Tidy (docs/FILES.md). Rank "None": Tarn
+        # never becomes the app that opens anything.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Files and folders to tidy
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: None
+            LSItemContentTypes: [public.item, public.folder]
         # Sparkle updates (Release builds only; empty in Debug, so test builds never check).
         SUFeedURL: $(TARN_FEED_URL)
         SUPublicEDKey: $(TARN_ED_PUBLIC_KEY)
