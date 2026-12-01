@@ -28,3 +28,8 @@ video/timeline-screen.json
 video/.demo-profile/
 video/.dryrun-profile/
 video/timeline-*.json
+video/Demo Note
+video/make_feature_props
+video/.feature-profile*/
+video/card-*/
+video/timeline-features.json

@@ -1844,3 +1844,241 @@ extension ScreenAskController {
     }
 }
 #endif
+
+#if DEBUG
+// MARK: - The feature video (-TarnDemo features), one scene per launch
+
+extension ScreenAskController {
+    /// One take of video/make_feature_demo.sh. Everything Tarn does is real: the ScreenCaptureKit
+    /// capture, the overlay, the box, the model's streamed answers, the Files window's plan, apply,
+    /// undo and search, the menu bar menu. Only the hand is scripted: the ⌥⌘ hold goes through
+    /// ChordMonitor's state machine, the loop and the click are mouse events sent to the overlay
+    /// window, the one-click options are called as their buttons would call them, the quick bar is
+    /// opened as ⌥Space would open it, and the "copied" text is put on the clipboard by the script
+    /// (the clipboard is put back afterwards).
+    ///
+    ///   -TarnFeatureScene sky|circle|write|quick|files|menubar
+    ///   -TarnFeatureFolder /path     files: the messy folder
+    ///   -TarnFeatureFind "words"     files: the search
+    ///   -TarnFeatureClip "text"      quick: the copied text
+    func runFeatureDemo(model: AppModel, log: @escaping (String) -> Void, mark: @escaping (String) -> Void) async {
+        let d = UserDefaults.standard
+        let scene = d.string(forKey: "TarnFeatureScene") ?? "sky"
+        mayPrompt = false
+        takeFocus = true
+        func fail(_ code: String, _ message: String) {
+            log("ERROR \(code) \(message)")
+            NSApp.terminate(nil)
+        }
+        guard let main = NSScreen.screens.first else { return fail("SCREEN", "no display") }
+        func box(_ name: String, _ r: CGRect?) {
+            guard let r else { return }
+            log(String(format: "BOX %@ %.1f %.1f %.1f %.1f", name, r.minX - main.frame.minX, main.frame.maxY - r.maxY, r.width, r.height))
+        }
+        box("screen", main.frame)
+        box("visible", main.visibleFrame)
+        log("INFO scene=\(scene) theme=\(model.settings.theme.rawValue) screenRecording=\(CGPreflightScreenCaptureAccess())")
+        // Tarn keeps running if its window closes (as with ⌥⌘ on); the listener itself stays off
+        // (mayPrompt is false), so the real keyboard can't start anything.
+        model.update { $0.screenAsk = true }
+
+        // Tarn's own window, in the Pixel sky look, fills the screen behind everything: the
+        // backdrop for every scene (and it keeps the desktop out of the picture).
+        let isMain = { (w: NSWindow) in w.identifier?.rawValue.hasPrefix("main") == true && w.isVisible }
+        _ = await until(8) { NSApp.windows.contains(where: isMain) }
+        try? await Task.sleep(for: .seconds(0.6))
+        let backdrop = NSApp.windows.first(where: isMain)
+        if let backdrop {
+            backdrop.setFrame(main.visibleFrame, display: true)
+            box("backdrop", backdrop.frame)
+        }
+
+        let needsModel = ["circle", "write", "quick", "files"].contains(scene)
+        if needsModel {
+            guard await waitReady(log) else { return fail("ENGINE", "the AI didn't start") }
+        }
+        let board = PasteboardBackup()
+
+        // A window from video/propwin.swift (a plain text window, started by the script) to act on.
+        var target: CGRect?
+        if ["circle", "write", "quick"].contains(scene) {
+            backdrop?.orderBack(nil)
+            log("WANT-PROP")
+            let propAck = Paths.data.appendingPathComponent("prop.ack")
+            _ = await until(30) { FileManager.default.fileExists(atPath: propAck.path) }
+            try? await Task.sleep(for: .seconds(1.0))
+            backdrop?.orderBack(nil)
+            guard let win = Self.frontWindow(ofApp: "Demo Note") else { board.restore(); return fail("PROP", "no Demo Note window") }
+            log(String(format: "BOX propwin %.1f %.1f %.1f %.1f", win.minX - main.frame.minX, win.minY, win.width, win.height))
+            guard let shot = try? await ScreenCapture.capture(main, excludingWindowNumbers: []) else { board.restore(); return fail("CAPTURE", "no capture") }
+            // The text lines inside the window, below its title bar. Top-left global points.
+            let lines = Self.readText(shot).filter { win.insetBy(dx: 4, dy: 0).contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) && $0.box.minY > win.minY + 34 }
+            log("INFO read \(lines.map(\.text))")
+            guard !lines.isEmpty else { board.restore(); return fail("TARGET", "no text in the Demo Note window") }
+            let u = lines.map(\.box).reduce(lines[0].box) { $0.union($1) }
+            let pick: CGRect
+            if scene == "write" {
+                // The last line of text: the click goes just after its last word.
+                pick = lines.max { $0.box.maxY < $1.box.maxY }!.box
+            } else {
+                pick = u.insetBy(dx: -10, dy: -10)
+            }
+            target = CGRect(x: pick.minX, y: main.frame.maxY - pick.maxY, width: pick.width, height: pick.height)
+            box("target", target)
+        }
+
+        var folder: URL?
+        if scene == "files" {
+            guard let files = model.files, let raw = d.string(forKey: "TarnFeatureFolder") else { return fail("FILES", "no folder") }
+            let url = URL(fileURLWithPath: raw)
+            folder = url
+            if let problem = files.addFolder(url) { log("INFO add folder: \(problem)") }
+            try? await Task.sleep(for: .seconds(1))
+            _ = await until(240) { files.indexIdle }
+            log("INFO indexed=\(files.indexedCount)")
+            files.show("tidy")
+            _ = await until(5) { NSApp.windows.contains { $0.identifier?.rawValue == "files" && $0.isVisible } }
+            if let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "files" }) {
+                let v = main.visibleFrame
+                let size = CGSize(width: min(980, v.width - 120), height: min(660, v.height - 80))
+                w.setFrame(CGRect(x: v.midX - size.width / 2, y: v.midY - size.height / 2, width: size.width, height: size.height), display: true)
+                w.orderFront(nil)
+                box("files", w.frame)
+            }
+        }
+
+        // The recorder starts, then writes "go".
+        log("WAIT-RECORDER")
+        let ack = Paths.data.appendingPathComponent("tour.ack")
+        _ = await until(60) { (try? String(contentsOf: ack, encoding: .utf8))?.contains("go") == true }
+        mark("start")
+        try? await Task.sleep(for: .seconds(1.8))
+
+        switch scene {
+        case "circle":
+            guard let target else { break }
+            let loop = Self.loopPath(around: target)
+            pointerOverride = loop.first
+            mark("chord")
+            chord.feed([.option, .command])
+            guard await until(4, { self.overlay != nil }) else { board.restore(); return fail("OVERLAY", "the overlay didn't open") }
+            mark("overlay")
+            try? await Task.sleep(for: .seconds(0.9))
+            mark("draw")
+            await drawLoop(loop, seconds: 1.3) { self.chord.feed([]) }
+            guard await until(3, { self.overlay == nil && self.panel?.isVisible == true }) else { board.restore(); return fail("PANEL", "no box after the loop") }
+            mark("panel")
+            box("sel", lastSelection)
+            box("panel", panel?.frame)
+            try? await Task.sleep(for: .seconds(1.8))
+            await pickAndWait(.reply, board: board, log: log, mark: mark, box: box)
+        case "write":
+            guard let target else { break }
+            let spot = CGPoint(x: target.maxX + 4, y: target.midY)
+            pointerOverride = spot
+            mark("chord")
+            chord.feed([.option, .command])
+            guard await until(4, { self.overlay != nil }) else { board.restore(); return fail("OVERLAY", "the overlay didn't open") }
+            mark("overlay")
+            try? await Task.sleep(for: .seconds(1.1))
+            mark("click")
+            await clickOverlay(at: CGPoint(x: spot.x - main.frame.minX, y: main.frame.maxY - spot.y))
+            chord.feed([])
+            guard await until(3, { self.session.kind == .write && self.panel?.isVisible == true }) else {
+                board.restore(); return fail("PANEL", "the click didn't open the write box (exit=\(lastOverlayExit ?? "-"))")
+            }
+            mark("panel")
+            box("spot", CGRect(x: spot.x - 2, y: spot.y - 2, width: 4, height: 4))
+            box("panel", panel?.frame)
+            log("INFO write region=\(lastWriteRegion.map { NSStringFromRect($0) } ?? "-") foundWindow=\(lastWriteFoundWindow)")
+            try? await Task.sleep(for: .seconds(1.8))
+            await pickAndWait(.fix, board: board, log: log, mark: mark, box: box)
+        case "quick":
+            let clip = d.string(forKey: "TarnFeatureClip") ?? ""
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(clip, forType: .string)
+            board.noteOurs()
+            mark("copied")
+            try? await Task.sleep(for: .seconds(1.0))
+            pointerOverride = CGPoint(x: main.frame.midX, y: main.frame.midY)
+            mark("open")
+            openQuickBar()
+            guard await until(3, { self.panel?.isVisible == true }) else { board.restore(); return fail("PANEL", "the quick bar didn't open") }
+            mark("panel")
+            box("panel", panel?.frame)
+            try? await Task.sleep(for: .seconds(2.0))
+            await pickAndWait(.summarize, board: board, log: log, mark: mark, box: box)
+        case "files":
+            guard let files = model.files, let folder else { break }
+            mark("plan")
+            files.planTidy([folder])
+            try? await Task.sleep(for: .milliseconds(300))
+            _ = await until(240) { !files.tidyBusy }
+            mark("planned")
+            for r in files.rows {
+                log("ROW \(r.source.lastPathComponent) -> \(r.folder.isEmpty ? "." : r.folder)/\(r.proposedName) \(r.include ? "" : "(unticked)")")
+            }
+            try? await Task.sleep(for: .seconds(4.5))
+            mark("apply")
+            let o = files.applyTidy()
+            log("APPLY moved=\(o.moved) failed=\(o.failed) message=\(files.tidyMessage ?? "-")")
+            try? await Task.sleep(for: .seconds(3.0))
+            mark("undo")
+            if let u = files.undoLastTidy() { log("UNDO restored=\(u.restored) missing=\(u.missing) message=\(files.tidyMessage ?? "-")") }
+            try? await Task.sleep(for: .seconds(3.0))
+            // The index notices the moves (FSEvents, then 3 s of quiet) before the search.
+            mark("reindex")
+            try? await Task.sleep(for: .seconds(4.5))
+            _ = await until(60) { files.indexIdle }
+            files.show("find")
+            try? await Task.sleep(for: .seconds(1.0))
+            mark("type")
+            let q = d.string(forKey: "TarnFeatureFind") ?? "find my flight ticket"
+            files.findText = ""
+            for ch in q {
+                files.findText.append(ch)
+                try? await Task.sleep(for: .milliseconds(Int.random(in: 45...75)))
+            }
+            try? await Task.sleep(for: .seconds(0.4))
+            mark("search")
+            files.find(q)
+            try? await Task.sleep(for: .milliseconds(200))
+            _ = await until(60) { !files.findBusy }
+            mark("found")
+            for h in files.results.prefix(4) { log("HIT \(h.name) | \(h.why ?? "-")") }
+            try? await Task.sleep(for: .seconds(5.0))
+        case "menubar":
+            guard let bar = MenuBarController.current else { return fail("MENUBAR", "no menu bar icon") }
+            box("menuicon", bar.demoIconFrame)
+            try? await Task.sleep(for: .seconds(0.6))
+            mark("menu")
+            bar.demoOpenMenu(seconds: 4.5)
+            mark("menu-closed")
+            try? await Task.sleep(for: .seconds(1.0))
+        default:
+            // sky: the window as it is, for a few seconds.
+            try? await Task.sleep(for: .seconds(4.0))
+        }
+        mark("end")
+        board.restore()
+        log("DONE")
+        try? await Task.sleep(for: .seconds(1))
+        NSApp.terminate(nil)
+    }
+
+    /// One of the box's options, as its button would choose it, then the streamed answer.
+    private func pickAndWait(_ action: TextAction, board: PasteboardBackup, log: @escaping (String) -> Void,
+                             mark: (String) -> Void, box: (String, CGRect?) -> Void) async {
+        mark("pick")
+        send(.action(action))
+        _ = await until(90, { self.session.messages.last.map { $0.role == .assistant && !$0.visibleText.isEmpty } ?? false })
+        mark("first")
+        await waitForAnswer()
+        try? await Task.sleep(for: .seconds(0.3))
+        mark("done")
+        logResult(action.rawValue, board: board, log: log)
+        box("panel-done", panel?.frame)
+        try? await Task.sleep(for: .seconds(5.0))
+    }
+}
+#endif

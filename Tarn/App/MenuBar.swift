@@ -272,8 +272,26 @@ extension AppModel {
 ///   -TarnMenuBarQuitAfter 8       quits after that many seconds.
 ///   -TarnMenuBarIconPNG path      writes the menu bar icon, drawn at 4x, to a PNG.
 extension MenuBarController {
+    /// The icon's controller, for the feature video's menu bar scene.
+    static weak var current: MenuBarController?
+
+    /// Where the icon is on screen (AppKit points).
+    var demoIconFrame: CGRect? { item?.button?.window?.frame }
+
+    /// Opens the real menu as a click on the icon would, and closes it after `seconds`.
+    func demoOpenMenu(seconds: Double) {
+        guard let button = item?.button else { return }
+        let menu = self.menu
+        let t = Timer(timeInterval: seconds, repeats: false) { _ in
+            MainActor.assumeIsolated { menu.cancelTracking() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        button.performClick(nil)
+    }
+
     func debugAutomation() {
         let d = UserDefaults.standard
+        Self.current = self
         guard let model else { return }
         if d.bool(forKey: "TarnMenuBarList") {
             for e in MenuBarMenu.entries(settings: model.settings, paused: model.screenAskPaused) {
