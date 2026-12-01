@@ -84,6 +84,10 @@ struct TidyNamingTests {
         #expect(p == TidyProposal(name: "2026-11-30 Discord profile settings.png", folder: "Screenshots", how: .text))
         #expect(asked.count == 1)
 
+        // A model that fails: the same fallback as no model.
+        let failed = await TidyPlanner.propose(f, ask: { _, _, _ in throw ToolFailure("engine stopped") }, askImage: nil)
+        #expect(failed.how == .guess)
+
         // No model: the clearest line of text, and still the date.
         let g = await TidyPlanner.propose(f, ask: nil, askImage: nil)
         #expect(g.how == .guess)
@@ -356,7 +360,9 @@ struct FileIndexTests {
 
         // A model that fails or talks nonsense still leaves the keyword answer.
         let broken = FileFinder(search: search, ask: { _, _, _ in throw ToolFailure("engine stopped") })
-        #expect(await broken.find("flight ticket").hits.map(\.name) == ["ticket-concert.pdf"])
+        let r3 = await broken.find("flight ticket")
+        #expect(r3.hits.map(\.name) == ["ticket-concert.pdf"])
+        #expect(!r3.usedModel)
         let chatty = FileFinder(search: search, ask: { _, _, _ in "I think you should look in Downloads." })
         #expect(await chatty.find("flight ticket").hits.map(\.name) == ["ticket-concert.pdf"])
     }

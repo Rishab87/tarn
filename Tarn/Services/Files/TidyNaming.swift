@@ -108,7 +108,13 @@ enum TidyNaming {
     /// text gives nothing better than the name the file already has.
     static func guess(text: String) -> String? {
         for raw in text.split(separator: "\n").prefix(25) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
+            // Markdown headings and bullets are decoration, not part of a name.
+            var line = raw.trimmingCharacters(in: .whitespaces).replacing(/^[#•*\-–>\s]+/, with: "")
+            // A cut-off word at either edge of a cropped screenshot starts lower-case; skip such lines.
+            guard let first = line.first, first.isUppercase || first.isNumber else { continue }
+            if line.contains("...") || line.contains("…") { continue }
+            // A long heading in capitals reads better in title case; short acronyms stay.
+            if line == line.uppercased(), line.count > 12 { line = line.capitalized }
             let words = line.split(separator: " ")
             let letters = line.filter(\.isLetter).count
             guard (2...8).contains(words.count), letters >= 6, Double(letters) / Double(max(1, line.count)) > 0.6,

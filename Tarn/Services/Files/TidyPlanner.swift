@@ -2,12 +2,12 @@ import Foundation
 
 /// One line of a tidy plan: a file, the name and folder Tarn proposes, and whether to apply it.
 struct TidyRow: Identifiable, Equatable, Sendable {
-    enum State: Equatable, Sendable { case waiting, reading, naming, ready }
+    enum State: Equatable, Sendable { case waiting, naming, ready }
     /// Where the proposed name came from, shown so the person knows how much to trust it.
     enum Source: String, Sendable {
-        case text = "From its text"
-        case picture = "From the picture"
-        case guess = "From its text, without the AI"
+        case text = "Read its text"
+        case picture = "Looked at it"
+        case guess = "Text, no AI"
         case kept = "Name kept"
     }
 
@@ -91,17 +91,19 @@ enum TidyPlanner {
         guard f.kind.hasText else { return kept }
         let words = f.text.split(whereSeparator: \.isWhitespace).count
         if let ask, words >= minWords || !(f.kind == .screenshot || f.kind == .image) {
-            guard words > 0, let reply = try? await ask(instruction(f.kind), describe(f), 60),
-                  let parsed = TidyNaming.parseReply(reply) else { return kept }
-            return TidyProposal(name: TidyNaming.compose(description: parsed.name, date: date, ext: ext),
-                                folder: TidyNaming.folder(for: f.kind, suggested: parsed.folder), how: .text)
+            guard words > 0 else { return kept }
+            if let reply = try? await ask(instruction(f.kind), describe(f), 60), let parsed = TidyNaming.parseReply(reply) {
+                return TidyProposal(name: TidyNaming.compose(description: parsed.name, date: date, ext: ext),
+                                    folder: TidyNaming.folder(for: f.kind, suggested: parsed.folder), how: .text)
+            }
+            // The model failed or answered nonsense: fall back to the text, below.
         }
         if let askImage, f.kind == .screenshot || f.kind == .image, let jpeg = FileReader.jpeg(f.url),
            let reply = try? await askImage(instruction(f.kind, picture: true), jpeg, 60), let parsed = TidyNaming.parseReply(reply) {
             return TidyProposal(name: TidyNaming.compose(description: parsed.name, date: date, ext: ext),
                                 folder: TidyNaming.folder(for: f.kind, suggested: parsed.folder), how: .picture)
         }
-        if ask == nil, let line = TidyNaming.guess(text: f.text) {
+        if let line = TidyNaming.guess(text: f.text) {
             return TidyProposal(name: TidyNaming.compose(description: line, date: date, ext: ext), folder: TidyNaming.defaultFolder(f.kind), how: .guess)
         }
         // A screenshot with nothing readable still gets the clearer dated name and its folder.

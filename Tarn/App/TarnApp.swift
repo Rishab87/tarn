@@ -13,6 +13,7 @@ struct TarnApp: App {
                 .task {
                     delegate.model = model
                     await model.boot()
+                    delegate.openPending()
                 }
         }
         .defaultSize(width: 1180, height: 800)
@@ -25,6 +26,8 @@ struct TarnApp: App {
             CommandGroup(after: .newItem) {
                 Button("Ask About Your Screen…") { Task { await model.screenAsk?.begin(.fresh) } }
                     .disabled(!model.booted || !model.settings.onboarded)
+                Button("Find a File…") { model.files?.show("find") }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(!model.booted)
+                Button("Tidy Files…") { model.files?.chooseAndTidy() }.disabled(!model.booted)
                 Divider()
                 Button("Back Up Chats…") { model.exportBackup() }.disabled(!model.booted)
             }
@@ -41,6 +44,13 @@ struct TarnApp: App {
                 Button("Show Tarn’s Data Folder") { NSWorkspace.shared.open(Paths.data) }
             }
         }
+
+        Window("Files", id: "files") {
+            FilesWindow()
+                .environment(model)
+        }
+        .defaultSize(width: 980, height: 640)
+        .windowToolbarStyle(.unified)
 
         Settings {
             SettingsView()
@@ -65,7 +75,10 @@ struct RootView: View {
             }
         }
         .onChange(of: model.openSettingsRequest) { openSettings() }
-        .onChange(of: model.booted) { model.screenAsk?.openWindow = openWindow }
+        .onChange(of: model.booted) {
+            model.screenAsk?.openWindow = openWindow
+            model.files?.openWindow = openWindow
+        }
     }
 }
 
@@ -75,6 +88,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// With "Ask about your screen" on, Tarn keeps running after its window closes so ⌥⌘ still works.
     @MainActor
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !(model?.settings.screenAsk ?? false) }
+
+    /// Files and folders dropped on the Dock icon (or opened with Tarn): offer to tidy them.
+    @MainActor
+    func application(_ application: NSApplication, open urls: [URL]) {
+        pendingOpen += urls.filter(\.isFileURL)
+        if model?.booted == true { openPending() }
+    }
+
+    /// A drop can launch Tarn; then the files wait until it has started.
+    private var pendingOpen: [URL] = []
+
+    @MainActor
+    func openPending() {
+        guard !pendingOpen.isEmpty, let files = model?.files else { return }
+        files.planTidy(pendingOpen)
+        pendingOpen = []
+    }
 
     @MainActor
     func applicationWillTerminate(_ notification: Notification) {

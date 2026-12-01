@@ -120,6 +120,10 @@ actor FileIndex {
         exec("VACUUM")
     }
 
+    /// Folds the write-ahead log back into the database file, so the index's size on disk is
+    /// what it holds rather than every write since launch.
+    func checkpoint() { exec("PRAGMA wal_checkpoint(TRUNCATE)") }
+
     /// Gives the disk space of deleted rows back.
     func compact() { exec("INSERT INTO search(search) VALUES('optimize')"); exec("VACUUM") }
 

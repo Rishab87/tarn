@@ -35,7 +35,9 @@ struct FileFinder {
         guard let ask else { return await keyword(question) }
         let plain = Self.plainQuery(question, now: now)
         var q = plain
+        var answered = false
         if let reply = try? await ask(Self.queryInstruction(now: now), question, 160), let parsed = Self.parseQuery(reply) {
+            answered = true
             // The model adds synonyms; the person's own words stay in, in case it drops one.
             q = parsed
             q.words = Self.merge(parsed.words, plain.words)
@@ -43,11 +45,12 @@ struct FileFinder {
             if q.after == nil && q.before == nil { q.after = plain.after; q.before = plain.before }
         }
         var hits = await searchRelaxing(q)
-        guard hits.count > 1 else { return Result(hits: hits, usedModel: true, query: q) }
+        guard hits.count > 1 else { return Result(hits: hits, usedModel: answered, query: q) }
         let shortlist = Array(hits.prefix(12))
         if let reply = try? await ask(Self.pickInstruction(question), Self.describe(shortlist), 220) {
             let picks = Self.parsePicks(reply, count: shortlist.count)
             if !picks.isEmpty {
+                answered = true
                 var chosen: [FileHit] = []
                 for p in picks {
                     var h = shortlist[p.index]
@@ -58,7 +61,7 @@ struct FileFinder {
                 hits = chosen + hits.filter { !picked.contains($0.path) }
             }
         }
-        return Result(hits: hits, usedModel: true, query: q)
+        return Result(hits: hits, usedModel: answered, query: q)
     }
 
     /// Filters are a guess; when they rule everything out, drop the date and then the kind

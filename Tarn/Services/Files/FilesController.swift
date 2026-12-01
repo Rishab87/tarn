@@ -52,6 +52,7 @@ final class FilesController {
     @ObservationIgnored private var pending: [String: Bool] = [:]
     @ObservationIgnored private var quiet: Task<Void, Never>?
     @ObservationIgnored private var renameQueue: [String] = []
+    @ObservationIgnored private var scans = 0
     @ObservationIgnored private var renaming = false
     @ObservationIgnored private var recentlyRenamed: Set<String> = []
     @ObservationIgnored var onIndexIdle: (() -> Void)?
@@ -79,11 +80,16 @@ final class FilesController {
 
     // MARK: - Windows
 
+    /// Scripted test runs open the window without bringing Tarn in front of the person.
+    @ObservationIgnored var quietWindows = false
+    /// FSEvents batches received, for checking that idle really is idle (Debug runs log it).
+    @ObservationIgnored private(set) var eventBatches = 0
+
     func show(_ tab: String? = nil) {
         if let tab { self.tab = tab }
-        NSApp.activate()
+        if !quietWindows { NSApp.activate() }
         if let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "files" }) {
-            w.makeKeyAndOrderFront(nil)
+            if quietWindows { w.orderFront(nil) } else { w.makeKeyAndOrderFront(nil) }
         } else {
             openWindow?(id: "files")
         }
@@ -222,27 +228,33 @@ final class FilesController {
             if Task.isCancelled { break }
             startRead(i + 3)
             guard i < rows.count, rows[i].source == urls[i] else { break }
-            rows[i].state = .reading
+            // Each change to `rows` redraws the table, so a row is updated twice: when its
+            // turn comes, and once with everything when it's named.
+            rows[i].state = .naming
             guard let (facts, readTime) = await reads[i]?.value else { continue }
             if Task.isCancelled { break }
-            rows[i].kind = facts.kind
-            rows[i].readSeconds = readTime
-            rows[i].state = .naming
             let t1 = Date()
             let p = await TidyPlanner.propose(facts, ask: ask, askImage: askImage)
             guard i < rows.count, rows[i].source == urls[i] else { break }
+            var r = rows[i]
             let url = URL(fileURLWithPath: p.name)
-            rows[i].stem = url.deletingPathExtension().lastPathComponent
-            rows[i].ext = url.pathExtension
-            rows[i].folder = p.folder
-            rows[i].how = p.how
-            rows[i].nameSeconds = Date().timeIntervalSince(t1)
-            rows[i].state = .ready
+            r.kind = facts.kind
+            r.readSeconds = readTime
+            r.stem = url.deletingPathExtension().lastPathComponent
+            r.ext = url.pathExtension
+            r.folder = p.folder
+            r.how = p.how
+            r.nameSeconds = Date().timeIntervalSince(t1)
+            r.state = .ready
             // A row starts ticked only if it changes something.
-            rows[i].include = p.name != facts.url.lastPathComponent || !p.folder.isEmpty
+            r.include = p.name != facts.url.lastPathComponent || !p.folder.isEmpty
+            rows[i] = r
         }
         for t in reads.values { t.cancel() }
         for i in rows.indices where rows[i].state != .ready { rows[i].state = .ready; rows[i].include = false }
+        if ask != nil, rows.contains(where: { $0.how == .guess && $0.kind != .screenshot }) {
+            tidyNote = "Tarn’s AI didn’t answer for some files, so their names come straight from their text."
+        }
         tidySeconds = tidyStarted.map { Date().timeIntervalSince($0) } ?? 0
         tidyBusy = false
     }
@@ -312,7 +324,8 @@ final class FilesController {
     /// Adds a folder to keep searchable. Returns why not, when it can't be.
     @discardableResult
     func addFolder(_ url: URL) -> String? {
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        // The real path (as FSEvents reports it: /private/tmp, not /tmp).
+        let path = realpath(url.path, nil).map { p in defer { free(p) }; return String(cString: p) } ?? url.standardizedFileURL.path
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         if path == "/" || path == home || path.hasPrefix(home + "/Library") || path.hasPrefix("/System") || path.hasPrefix("/Library") {
             return "Choose a folder of your own files, like Documents or Downloads, rather than \(path == home ? "your whole home folder" : "a system folder")."
@@ -398,6 +411,7 @@ final class FilesController {
     /// Changes arrive in bursts (a download writes many times, a screenshot is written and then
     /// renamed into place). Collect them and act once the folder has been quiet for a moment.
     private func received(_ changes: [FolderWatcher.Change]) {
+        eventBatches += 1
         for c in changes {
             guard let root = root(for: c.path) else { continue }
             if c.rescan { scan(root); continue }
@@ -435,14 +449,14 @@ final class FilesController {
     func scan(_ root: String) {
         openIndex()
         guard let index else { return }
+        scans += 1
         Task.detached(priority: .background) { [weak self] in
             let known = await index.stamps(root: root)
             let found = Self.walk(root)
             var changed: [String] = []
             for (path, stamp) in found where known[path] != stamp { changed.append(path) }
             for path in known.keys where found[path] == nil { await index.remove(path: path) }
-            await self?.enqueue(changed.sorted())
-            await self?.refreshCounts()
+            await self?.scanned(changed.sorted())
         }
     }
 
@@ -458,6 +472,13 @@ final class FilesController {
             if out.count >= maxFilesPerFolder { break }
         }
         return out
+    }
+
+    private func scanned(_ changed: [String]) async {
+        scans -= 1
+        enqueue(changed)
+        await refreshCounts()
+        if indexIdle { onIndexIdle?() }
     }
 
     func enqueue(_ paths: [String]) {
@@ -518,11 +539,12 @@ final class FilesController {
     private func workerFinished() async {
         worker = nil
         indexing = nil
+        await index?.checkpoint()
         await refreshCounts()
         if !queue.isEmpty { startWorker() } else { onIndexIdle?() }
     }
 
-    var indexIdle: Bool { worker == nil && queue.isEmpty }
+    var indexIdle: Bool { worker == nil && queue.isEmpty && scans == 0 }
 
     // MARK: - Naming new screenshots
 
