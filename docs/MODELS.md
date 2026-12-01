@@ -93,13 +93,42 @@ What is not done: detecting PC hardware, the reserve a PC should keep for its sy
   - LFM3: its license limits commercial use.
 - **Qwen3.8 27B:** the best quality (Artificial Analysis index 34), but it's a dense model, so it only reaches 12 tokens/s on chips with roughly 320 GB/s or more. It also needs `reasoning_effort` handling and hasn't been tested on a 32 GB+ Mac. It's the next candidate.
 
+## Faster answers (multi-token prediction), added 2026-12-01
+
+The 4B and 9B entries point at unsloth's `-MTP-GGUF` builds of the same models (same file names and ids; 2.83 GB against 2.74, 5.87 GB against 5.68). Those files carry extra heads that guess the next few words; llama-server checks the guesses in one pass and keeps only what the model would have written, so the text is the model's own. The 2B, both 35B-A3B entries and every bigger model are unchanged: the 2B got slower with it here, and the others have no MTP build.
+
+**Per model, never one switch.** A catalog entry may carry `"mtp": {"draftTokens": 3, "extraBytes": {...}}`. The engine then starts with `--spec-type draft-mtp --spec-draft-n-max 3`, but only when all of these hold (`SpeedCheck.useMTP`, `Tarn/Model/SpeedUp.swift`):
+
+1. **The file has the heads.** Recorded at install (`InstalledModel.mtpHeads`); a file from before is the older build.
+2. **This Mac timed it faster.** The gain depends on the chip and the model: on this M5 Air the 9B and 4B got faster and the 2B slower; others report an M1 Max and an M3 Ultra slower at every setting. So each Mac times the model itself, once per model file and engine build, and MTP stays off until it has:
+   - When: nobody waiting for an answer, no other background work, the guardrails allow background work, memory normal, the Mac cool (thermal state nominal), not in Low Power Mode, no download running, the model unused for 2 minutes and no keyboard or mouse input for 1 minute. Someone asking something stops it at once and nothing is stored.
+   - What: one fixed ordinary-answer prompt (220 tokens, the model's everyday sampling, a fixed seed), MTP off, on, off, on, each on a freshly started engine with a short warm-up. Tokens a second come from llama-server's own timings.
+   - Rule: on only if the middle "on" speed is at least 8% above the middle "off" speed. Two runs of one setting more than 15% apart, or the Mac warming up during the timing, mean something else was using it: nothing is decided and it is timed again 30 minutes later, at most 3 times, after which MTP stays off. An engine that fails to start with MTP counts the same way.
+   - Stored in `speed-checks.json` in Tarn's data folder. A new model file or a new llama-server build times again.
+3. **It fits.** MTP's extra memory is part of the fit (`ModelFit.speedUpFits`): it must fit at the context step the model already got. MTP never makes the context smaller; when it doesn't fit, it stays off. On an 8 GB Mac the 4B (16K) has no room for it; 16 GB and up have room for the 4B and the 9B at 32K.
+
+Settings → AI Model shows one line under the model when it is on: "Faster answers: on". Nothing otherwise.
+
+Extra memory with MTP on (llama.cpp's buffer report: the draft's KV at 4,096 bytes a token, its recurrent state and bigger compute buffers; macOS's process footprint grows by less, 0.28 to 0.39 GB, so the catalog keeps the larger figure):
+
+| Model | 8K | 16K | 32K |
+|---|---|---|---|
+| Qwen3.5 4B MTP | 0.45 GB | 0.58 GB | 0.85 GB |
+| Qwen3.5 9B MTP | 0.46 GB | 0.60 GB | 0.87 GB |
+
+With MTP off, the MTP files use the same KV and buffers as the old ones (measured at 16K: 256,093,716 and 272,870,932 bytes, unchanged).
+
+**People who have the older file** see one banner: "A version of your AI that can answer faster is available", with the size, "Not now" and "Download". "Not now" is saved and the banner never comes back; Settings keeps "A version that can answer faster is available · Download" under the model. Yes downloads the new file next to the old one (the free-space check counts the old file as staying, with the usual full-disk message), checks its hash, waits for an answer being written to finish, stops the engine, renames the new file over the old one in one step, and loads it. The old file is never deleted before the new one is checked and in place. It isn't offered when the extra memory wouldn't fit on that Mac, since it would never be used there. The image add-on stays the file people already have (the MTP repos' projectors differ only in metadata), via `"visionRepo"` in `scripts/catalog.source.json`.
+
+Measure the extra memory with `python3 scripts/measure_model.py <file> <ctx> --mtp 3` and without `--mtp` at each step.
+
 ## Measured on an Apple M5 (16 GB, 153 GB/s) with llama.cpp b11960
 
 | Model | File | KV bytes/token (q8_0) | Fixed buffers | Speed |
 |---|---|---|---|---|
 | Qwen3.5 2B Q4_K_M | 1.28 GB | 6,528 | 148 MB | 65–73 tok/s |
-| Qwen3.5 4B Q4_K_M | 2.74 GB | 17,408 | 256 MB | 35 tok/s |
-| Qwen3.5 9B Q4_K_M | 5.68 GB | 17,408 | 273 MB | 21 tok/s |
+| Qwen3.5 4B Q4_K_M | 2.74 GB (MTP build 2.83 GB) | 17,408 | 256 MB | 35 tok/s |
+| Qwen3.5 9B Q4_K_M | 5.68 GB (MTP build 5.87 GB) | 17,408 | 273 MB | 21 tok/s |
 
 **KV cache:** Qwen3.5/3.6 are hybrids. Only every 4th layer uses full attention, so KV = attention layers × KV heads × 512 × 1.0625 bytes. This formula matches all three measurements exactly. For Qwen3.6 35B-A3B (10 attention layers, 2 KV heads) it gives 10,880 bytes/token. That model's fixed buffers are estimated at 500 MB, which is deliberately on the high side.
 
@@ -126,6 +155,7 @@ What is not done: detecting PC hardware, the reserve a PC should keep for its sy
 - `-c <fit>` and `-np 1`.
 - `-ctk q8_0 -ctv q8_0`: halves the KV cache.
 - `--cache-ram 256`: the default is 8 GiB of RAM for old prompts.
+- `--spec-type draft-mtp --spec-draft-n-max 3`: only for a model whose file has MTP heads, after this Mac timed it faster, and when it fits (see "Faster answers").
 - `--sleep-idle-seconds -1`: llama-server's own idle sleep is off. Measured on a 16 GB M-series Mac, the sleep left the 9B's and the 2B's wired memory in place (free memory 30% → 31%), while stopping the process gave it back (29% → 64%). Tarn applies the idle setting by stopping the process instead (`Tarn/Services/Guardrails.swift`), and loads the model again on the first keystroke, the quick bar or ⌥⌘.
 - The two by-itself unloads scale with how long the model took to load, since that is what a wrong guess costs: under a memory warning an unused model is let go after 60 seconds or 10 times its load time (at most 15 minutes), and with no window after 5 minutes or 30 times its load time (at most an hour). A 9B (about 2 s to load) keeps 60 seconds and 5 minutes; a model near 100 GB (about a minute) gets 10 and 30 minutes. Memory critical never waits. The scaling is unit-tested only: no model that slow fits the Mac it was written on.
 - `--reasoning-format deepseek`.
