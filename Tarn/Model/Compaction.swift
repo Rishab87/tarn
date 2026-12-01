@@ -42,7 +42,7 @@ enum Compaction {
     }
 
     static let instruction = """
-    The text below is the earlier part of a conversation between a person and you (Tarn, their assistant), possibly starting with a summary of even earlier messages. Those messages will be replaced by your summary, so keep everything needed to carry on: what the person asked for and decided; facts, names, numbers, dates, file names and paths; instructions and preferences they gave for this chat; what was done and what is still open. Write plain text, at most \(maxWords) words, with no preamble or closing remarks.
+    The text below is the earlier part of a conversation between a person (the user) and you (Tarn, their assistant), possibly starting with a summary of even earlier messages. Those messages will be replaced by your summary, so keep everything needed to carry on: what the user asked for and decided; facts, names, numbers, dates, file names and paths, exactly as given; what the user said about themselves (write "The user's name is …", not just the name); instructions and preferences they gave for this chat; what was done and what is still open. Write plain text notes about the user, at most \(maxWords) words, with no preamble or closing remarks.
     """
 
     /// History tokens for these messages, sent as a chat sends them. Images count by size only,
