@@ -621,9 +621,13 @@ private struct AboutPane: View {
     }
 }
 
-/// Settings → General: the ⌥⌘ screen question switch and its two macOS permissions.
+/// Settings → General → Screen: the ⌥⌘ screen question, the quick bar's shortcut, and "Paste
+/// for me" with the one permission it needs.
 private struct ScreenAskSection: View {
     @Environment(AppModel.self) private var model
+    /// Accessibility, as macOS reports it now. Polled while Settings is open: macOS has no
+    /// callback for privacy changes.
+    @State private var canPaste = TextDelivery.canPaste
 
     var body: some View {
         Section {
@@ -633,16 +637,59 @@ private struct ScreenAskSection: View {
                 if v, let ask = model.screenAsk, !ask.screenRecording { ScreenCapture.requestPermission() }
             })) {
                 Text("Ask about your screen")
-                Text("Hold ⌥⌘ in any app, circle or drag around something, and ask. ⇧⌥⌘ adds another part to the same question. Esc cancels.")
+                Text("Hold ⌥⌘ in any app, circle something, and ask or pick an action. Click instead of circling to have Tarn write where you clicked. Let go or press Esc to cancel.")
             }
             if model.settings.screenAsk, let ask = model.screenAsk {
                 ScreenAskPermissionsView().environment(ask)
                     .onAppear { ask.refreshPermissions() }
             }
+            Toggle(isOn: Binding(get: { model.settings.quickBar }, set: { v in model.update { $0.quickBar = v } })) {
+                Text("Quick bar")
+                Text("A shortcut that opens a small Tarn box in any app. Ask anything, or fix, shorten, reply to or translate the text you just copied.")
+            }
+            if model.settings.quickBar {
+                Picker("Shortcut", selection: Binding(get: { model.settings.quickBarShortcut }, set: { v in model.update { $0.quickBarShortcut = v } })) {
+                    ForEach(QuickBarShortcut.choices, id: \.self) { raw in
+                        Text(QuickBarShortcut.parse(raw)?.display ?? raw).tag(raw)
+                    }
+                }
+                if let problem = model.screenAsk?.quickBarProblem {
+                    Text(problem).font(.caption).foregroundStyle(Color.warning)
+                }
+            }
+            Toggle(isOn: Binding(get: { model.settings.pasteForMe }, set: { v in
+                model.update { $0.pasteForMe = v }
+                if v, !TextDelivery.canPaste { TextDelivery.askToPaste() }
+            })) {
+                Text("Paste for me")
+                Text("When Tarn writes something for another app, it presses ⌘V there for you. macOS requires the Accessibility permission for this. Without it, Tarn copies the text and you press ⌘V.")
+            }
+            if model.settings.pasteForMe {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: canPaste ? "checkmark.circle.fill" : "circle.dashed")
+                        .foregroundStyle(canPaste ? Color.water : .secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Accessibility").font(.system(size: 13, weight: .semibold))
+                        Text(canPaste ? "Allowed. Tarn pastes what it writes, then puts your clipboard back."
+                             : "Not allowed yet. Switch Tarn on under Privacy & Security → Accessibility. Until then Tarn copies, and you paste.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    if !canPaste {
+                        Button("Allow…") { TextDelivery.askToPaste() }.controlSize(.small)
+                    }
+                }
+                .task {
+                    while !Task.isCancelled {
+                        canPaste = TextDelivery.canPaste
+                        try? await Task.sleep(for: .seconds(2))
+                    }
+                }
+            }
         } header: {
             Text("Screen")
         } footer: {
-            Text("The picture is taken only while you hold ⌥⌘, and only the part you circle is kept. It stays on this Mac. With this on, Tarn keeps running after you close its window.")
+            Text("The picture is taken only while you hold ⌥⌘, and only the part you circle or the window you click in is kept. It stays on this Mac. With this on, Tarn keeps running after you close its window.")
                 .foregroundStyle(.secondary)
         }
     }

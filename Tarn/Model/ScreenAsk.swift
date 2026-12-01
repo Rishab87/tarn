@@ -232,36 +232,58 @@ enum ScreenGeometry {
 /// - Return on an empty box asks "What is this?".
 /// - Follow-up questions without a new capture still see the earlier images (the prompt keeps
 ///   pixels for the two most recent messages with images, like normal chats).
+/// - A one-click action sends its full instruction to the model but shows only its label
+///   ("Reply") in the box; `labels` keeps the short words.
 struct ScreenAskSession: Equatable {
     static let defaultQuestion = "What is this?"
     static let maxPendingCaptures = 4
 
+    /// What the box is doing; the quick bar has no picture, so it may ask without a capture.
+    private(set) var kind: PanelKind = .ask
     private(set) var messages: [Message] = []
     /// Captures waiting for the next question.
     private(set) var pending: [Attachment] = []
+    /// Short words shown in the box for a message whose text is a long instruction, by message id.
+    private(set) var labels: [String: String] = [:]
+
+    init(kind: PanelKind = .ask) {
+        self.kind = kind
+    }
 
     var isEmpty: Bool { messages.isEmpty && pending.isEmpty }
-    /// Thumbnails shown in the panel: every capture in the conversation, oldest first.
-    var captures: [Attachment] { messages.flatMap { $0.attachments ?? [] } + pending }
+    /// Thumbnails shown in the panel: every picture in the conversation, oldest first. Text read
+    /// from a picture rides along as a text attachment and is not a thumbnail.
+    var captures: [Attachment] { (messages.flatMap { $0.attachments ?? [] } + pending).filter { $0.kind == .image } }
 
-    mutating func add(_ capture: Attachment, mode: CaptureMode) {
-        if mode == .fresh {
+    /// What the box shows for a user message.
+    func label(_ m: Message) -> String { labels[m.id] ?? m.text }
+
+    /// A new picture. A fresh one (or one of another kind) starts a new conversation of `kind`.
+    mutating func add(_ capture: Attachment, mode: CaptureMode, kind newKind: PanelKind = .ask) {
+        if mode == .fresh || kind != newKind {
             messages = []
             pending = []
+            labels = [:]
+            kind = newKind
         }
         pending.append(capture)
         if pending.count > Self.maxPendingCaptures { pending.removeFirst(pending.count - Self.maxPendingCaptures) }
     }
 
     /// Turns the typed text and any pending captures into a user message. nil when there is
-    /// nothing to ask about (no capture yet and no earlier exchange).
-    mutating func submit(_ typed: String, now: Date = Date()) -> Message? {
+    /// nothing to ask about (no capture yet and no earlier exchange, outside the quick bar).
+    /// `instruction` replaces the text the model reads (a one-click action), and the box then
+    /// shows `label`. `context` adds text attachments (the copied text, the text around a click).
+    mutating func submit(_ typed: String, instruction: String? = nil, label: String? = nil, context: [Attachment] = [], now: Date = Date()) -> Message? {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !pending.isEmpty || !messages.isEmpty else { return nil }
+        let canStart = !pending.isEmpty || !messages.isEmpty || kind == .quick
+        guard canStart else { return nil }
         // With no new capture, an empty box has nothing new to ask.
-        if text.isEmpty && pending.isEmpty { return nil }
-        let m = Message(id: newId(), role: .user, createdAt: now, text: text.isEmpty ? Self.defaultQuestion : String(text.prefix(4000)),
-                        attachments: pending.isEmpty ? nil : pending)
+        if instruction == nil && text.isEmpty && pending.isEmpty { return nil }
+        let body = instruction ?? (text.isEmpty ? Self.defaultQuestion : String(text.prefix(4000)))
+        let attachments = pending + context
+        let m = Message(id: newId(), role: .user, createdAt: now, text: body, attachments: attachments.isEmpty ? nil : attachments)
+        if let label, instruction != nil { labels[m.id] = label }
         pending = []
         messages.append(m)
         return m
@@ -273,26 +295,82 @@ struct ScreenAskSession: Equatable {
         if let i = messages.lastIndex(where: { $0.id == id }) { change(&messages[i]) }
     }
 
+    /// Adds a text attachment (what was read from a picture) to a message already sent, before
+    /// its answer's prompt is built.
+    mutating func attach(_ a: Attachment, to id: String) {
+        guard let i = messages.lastIndex(where: { $0.id == id }) else { return }
+        messages[i].attachments = (messages[i].attachments ?? []) + [a]
+    }
+
     /// The exchange as a normal chat, titled after the first question.
     func chat(now: Date = Date()) -> Chat? {
         let done = messages.filter { $0.role == .user || $0.status != .streaming }
         guard let first = done.first(where: { $0.role == .user }) else { return nil }
-        let words = first.text.split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ")
-        return Chat(id: newId(), title: "Screen: \(words)", createdAt: first.createdAt, updatedAt: now, messages: done)
+        let words = label(first).split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ")
+        let prefix = switch kind {
+        case .ask: "Screen"
+        case .write: "Writing"
+        case .quick: "Quick"
+        }
+        return Chat(id: newId(), title: "\(prefix): \(words)", createdAt: first.createdAt, updatedAt: now, messages: done)
     }
 
-    /// What the model reads before a screen question.
-    static func systemPrompt(now: Date = Date()) -> String {
+    /// What the model reads before a request from the box. One prompt per kind, so follow-ups
+    /// in the same box keep the engine's prompt cache (the picture isn't encoded again).
+    static func systemPrompt(_ kind: PanelKind = .ask, now: Date = Date()) -> String {
         // No date: with one, the model remarked that dates on screen were "outdated" (measured).
-        """
-        You are Tarn, an assistant that runs entirely on the user’s Mac.
-        The user circled part of their Mac screen; each image is that part, cropped from a screenshot. \
-        Answer exactly what they asked, using what is visible in the images and earlier in this conversation.
-        Be brief: one to three sentences, or a few short numbered steps for "how do I" questions. \
-        Refer to buttons, menus and labels by the names shown on screen.
-        Don’t add anything they didn’t ask for: no extra percentages, calculations, tips or guesses about the app.
-        If the image doesn’t show enough to answer, say what is missing. Never invent menu items, settings or \
-        numbers that you can’t read in the image.
-        """
+        switch kind {
+        case .ask:
+            """
+            You are Tarn, an assistant that runs entirely on the user’s Mac.
+            The user circled part of their Mac screen; each image is that part, cropped from a screenshot. \
+            Answer exactly what they asked, using what is visible in the images and earlier in this conversation.
+            Be brief: one to three sentences, or a few short numbered steps for "how do I" questions. \
+            Refer to buttons, menus and labels by the names shown on screen.
+            Don’t add anything they didn’t ask for: no extra percentages, calculations, tips or guesses about the app.
+            If the image doesn’t show enough to answer, say what is missing. Never invent menu items, settings or \
+            numbers that you can’t read in the image.
+            When they ask you to write, rewrite, translate or extract text, reply with only that text, ready to \
+            paste: no lead-in, no quotation marks, no comments after it.
+            """
+        case .write:
+            """
+            You are Tarn, an assistant that runs entirely on the user’s Mac.
+            The user clicked in another app where they want to write. The image is that window, from a screenshot; \
+            a teal ring marks where they clicked. Text read from the window by the Mac’s text recognition is \
+            attached; it may contain recognition mistakes.
+            Write only the text they asked for, ready to paste at the ring, in the language of the conversation \
+            on screen: no lead-in, no quotation marks, no comments after it, no notes to the user.
+            Never invent facts, names, dates or numbers that aren’t on screen; leave a short [placeholder] instead.
+            """
+        case .quick:
+            """
+            You are Tarn, an assistant that runs entirely on the user’s Mac.
+            Answer briefly and plainly. When they ask you to write, rewrite, translate or fix text, reply with \
+            only that text, ready to paste: no lead-in, no quotation marks, no comments after it.
+            """
+        }
+    }
+}
+
+/// Cleaning an answer before it goes to another app: models sometimes wrap text in a code block or
+/// quotation marks even when told not to, and neither belongs in an email.
+enum DeliveredText {
+    static func clean(_ answer: String) -> String {
+        var t = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("```"), t.hasSuffix("```"), t.count >= 6 {
+            var lines = t.components(separatedBy: "\n")
+            lines.removeFirst()
+            if lines.last?.trimmingCharacters(in: .whitespaces) == "```" { lines.removeLast() } else if let last = lines.last {
+                lines[lines.count - 1] = String(last.dropLast(3))
+            }
+            t = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        for (open, close) in [("\"", "\""), ("“", "”")] where t.hasPrefix(open) && t.hasSuffix(close) && t.count > 2 {
+            let inner = t.dropFirst().dropLast()
+            // Only a single quoted passage: "a" and "b" stays as it is.
+            if !inner.contains(open) && !inner.contains(close) { t = String(inner) }
+        }
+        return t
     }
 }
