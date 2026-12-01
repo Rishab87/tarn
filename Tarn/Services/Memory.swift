@@ -46,36 +46,6 @@ enum MemoryStore {
         return (keep, items.count - keep.count)
     }
 
-    static let stopwords: Set<String> = ["the", "and", "for", "with", "that", "this", "you", "your", "are", "was", "what", "how",
-                                          "can", "could", "would", "should", "about", "have", "has", "from", "into", "they", "them", "she", "his", "her",
-                                          "him", "who", "why", "when", "where", "which", "will", "just", "like", "want", "need", "tell", "give", "make", "please"]
-
-    static func keywords(_ text: String) -> Set<String> {
-        Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 3 && !stopwords.contains($0) })
-    }
-
-    /// Same word, allowing simple endings: practice/practices/practising, dog/dogs, learn/learning.
-    static func sameWord(_ a: String, _ b: String) -> Bool {
-        if a == b { return true }
-        let (s, l) = a.count <= b.count ? (a, b) : (b, a)
-        if s.count >= 7 { return l.hasPrefix(s.prefix(s.count - 2)) }
-        if s.count >= 5 { return l.hasPrefix(s.prefix(s.count - 1)) }
-        return s.count >= 3 && l.hasPrefix(s) && l.count - s.count <= 3
-    }
-
-    static func overlap(_ memory: String, _ query: Set<String>) -> Int {
-        keywords(memory).filter { m in query.contains { sameWord(m, $0) } }.count
-    }
-
-    /// Memories ordered for the prompt: the ones that share words with the current message
-    /// first (so the right facts are in view when they matter), then the most recent.
-    static func ranked(_ items: [MemoryItem], for query: String) -> [MemoryItem] {
-        let q = keywords(query)
-        guard !q.isEmpty else { return items }
-        let scored = items.enumerated().map { (i, m) in (m, overlap(m.text, q), i) }
-        return scored.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.2 < $1.2 }.map(\.0)
-    }
-
     /// Diet and health facts are standing constraints: they matter for any food, travel or
     /// activity request even when the message shares no words with them ("dinner" vs "vegetarian").
     static let constraintCues = ["vegetarian", "vegan", "allerg", "diabet", "gluten", "lactose", "halal", "kosher", "jain", "keto",
@@ -87,26 +57,39 @@ enum MemoryStore {
         return constraintCues.contains { t.contains($0) }
     }
 
-    /// The part of the system prompt that carries memories. Diet and health constraints come
-    /// first, then facts that share words with the current message, then everything else, so the
-    /// model uses the right ones and leaves the rest alone.
-    static func promptSection(_ items: [MemoryItem], query: String = "") -> String? {
+    /// The most memories, and characters of them, the prompt carries.
+    static let promptItems = 40
+    static let promptChars = 2400
+
+    /// The part of the system prompt that carries memories: diet and health constraints first,
+    /// then the rest, each group in the order they were saved. It depends only on the saved
+    /// memories, never on the message being answered: llama-server reuses the part of the prompt
+    /// that is identical from the start, so a section regrouped around each new message (as it
+    /// was) made the model read the whole chat again on those turns. A newly saved memory changes
+    /// it once. When there are more than fit, constraints and then the newest are kept.
+    static func promptSection(_ items: [MemoryItem]) -> String? {
         guard !items.isEmpty else { return nil }
-        let q = keywords(query)
-        var constraints: [String] = [], relevant: [String] = [], other: [String] = []
+        var kept: [MemoryItem] = []
         var used = 0
-        for m in ranked(items, for: query) {
+        // Constraints are kept before anything else, then the newest of the rest.
+        for m in items.filter({ isConstraint($0.text) }).sorted(by: newestFirst) + items.filter({ !isConstraint($0.text) }).sorted(by: newestFirst) {
             used += m.text.count
-            if used > 2400 || constraints.count + relevant.count + other.count >= 40 { break }
-            if isConstraint(m.text) { constraints.append("- \(m.text)") }
-            else if !q.isEmpty && overlap(m.text, q) > 0 { relevant.append("- \(m.text)") }
-            else { other.append("- \(m.text)") }
+            if used > promptChars || kept.count >= promptItems { break }
+            kept.append(m)
         }
+        let saved = kept.sorted { !newestFirst($0, $1) }
+        let constraints = saved.filter { isConstraint($0.text) }.map { "- \($0.text)" }
+        let other = saved.filter { !isConstraint($0.text) }.map { "- \($0.text)" }
         var text = "What you remember about the user from earlier chats. Use it whenever it applies to what they are asking now: a meal idea must fit their diet, and a weekend plan can start from their city. Don’t bring up memories that have nothing to do with the request (like a pet or their job) just to sound personal, and don’t list what you remember unless asked."
         if !constraints.isEmpty { text += "\nAlways respect these whenever they apply:\n" + constraints.joined(separator: "\n") }
-        if !relevant.isEmpty { text += "\nProbably relevant to this message:\n" + relevant.joined(separator: "\n") }
-        if !other.isEmpty { text += "\n" + (constraints.isEmpty && relevant.isEmpty ? "" : "Other things you know:\n") + other.joined(separator: "\n") }
+        if !other.isEmpty { text += "\n" + (constraints.isEmpty ? "" : "Other things you know:\n") + other.joined(separator: "\n") }
         return text
+    }
+
+    /// Newest saved first; the id settles memories saved in the same instant, so the order never
+    /// depends on how the list happened to be stored.
+    private static func newestFirst(_ a: MemoryItem, _ b: MemoryItem) -> Bool {
+        a.createdAt != b.createdAt ? a.createdAt > b.createdAt : a.id > b.id
     }
 }
 
