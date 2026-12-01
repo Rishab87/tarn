@@ -8,9 +8,45 @@ Tarn's own vision model on this Mac.
 - **⌥⌘ again**: new capture, fresh conversation.
 - **⇧⌥⌘**: add another capture to the open conversation (it goes with the next question).
 - **Esc**: cancels the overlay, or closes the floating box.
+- **Let go of ⌥⌘** before moving the pointer or clicking: the overlay closes at once. Any other key
+  closes it too while nothing is drawn. Once you start to circle or click, letting go is fine.
 - **Continue in chat**: moves the exchange, images included, into a normal Tarn chat.
 - If nothing is circled within **30 seconds**, the overlay closes by itself. It waits up to 45
   seconds if a loop is still being drawn.
+
+## Acting on it
+
+The box beside a circle has the field (Return on an empty field still asks "What is this?") and at
+most three one-click options, with the rest behind a small "…" menu:
+
+| Box | Beside the field | Behind "…" |
+|---|---|---|
+| After a circle | Copy text, Summarize, Reply | Explain, Table, Translate |
+| Write here (a click) | Draft a reply, Fix, Continue | Shorter, More formal |
+| Quick bar, with copied text | Fix, Reply, Summarize | Shorter, Translate |
+| After Tarn wrote something | Shorter, More formal, Copy again | Longer, Friendlier |
+
+- **Copy text** reads the circled picture with Apple's text recognition and puts the words on the
+  clipboard. No AI, so it is instant. The box shows how many words and the first lines.
+- **Explain / Summarize** answer in the box, like a question.
+- **Reply, Table, Translate**, everything in write here, and any typed request that asks for text
+  ("write a polite no", "turn this into a table") write text for another app. When the answer is
+  complete it goes to the clipboard and the keyboard goes back to the app you were in
+  (`TextDelivery`): the box says "Copied. Press ⌘V where you want it.", or "Pasted" with Paste for
+  me. Questions ("what does this mean?") answer in the box. `ActIntent` decides, and says
+  "question" when unsure, because answering in the box never touches the clipboard.
+- **Write here**: click without dragging (the pointer moves less than 4 points) where you are
+  writing. Tarn reads the window under the click (CGWindowList, cropped from the frozen frame; a
+  900×640 region around the click if no window is found), draws a teal ring where you clicked, and
+  gives the model the picture plus the text near the click and the rest of the window.
+- **Quick bar**: a global shortcut (Settings → Screen, default ⌥Space; also ⌃Space, ⌥⌘Space,
+  ⇧⌘Space) opens the same box with no picture, in the upper third of the screen the pointer is on.
+  With text on the clipboard, the options work on that text ("Copied text · N words", a checkbox
+  to stop using it). The shortcut again closes it. Registered with Carbon `RegisterEventHotKey`,
+  which needs no permission; only while the quick bar is on.
+- **Paste for me** (Settings → Screen, off): Tarn presses ⌘V itself, then puts your clipboard back.
+  macOS requires Accessibility for that; Settings shows whether it is granted, checking every two
+  seconds. Everything works without it.
 
 It's off by default: Settings → General → Screen → "Ask about your screen". There is also File →
 Ask About Your Screen… for when Tarn is in front.
@@ -29,7 +65,10 @@ it is the minimum macOS allows for reading another app's pixels.
 | Display capture (ScreenCaptureKit) and cropping | `Tarn/Services/ScreenAsk/ScreenCapture.swift` |
 | Full-screen overlay (frozen frame, ripple, glow, loop) | `Tarn/Views/ScreenAsk/OverlayView.swift` |
 | Floating panel and the permission card | `Tarn/Views/ScreenAsk/AskPanelView.swift` |
-| Orchestration, streaming, Continue in chat, failsafe timer, Debug hooks | `Tarn/App/ScreenAskController.swift` |
+| Click versus drag, let go to cancel, write-here geometry, the options per box, typed-request intent, quick bar shortcuts (pure, unit-tested) | `Tarn/Model/ScreenAct.swift` |
+| Write here: the window under a click, the ring, text near the click | `Tarn/Services/ScreenAsk/WriteReader.swift` |
+| The quick bar's global shortcut (Carbon) | `Tarn/Services/ScreenAsk/GlobalHotKey.swift` |
+| Orchestration, streaming, actions and delivery, quick bar, let-go watch, Continue in chat, failsafe timer, Debug hooks | `Tarn/App/ScreenAskController.swift` |
 | Tests | `TarnTests/ScreenAskTests.swift` |
 
 ## Decisions
@@ -86,9 +125,11 @@ Measured on this Mac (macOS 27), from a process with no keyboard or accessibilit
 | Permission | Why | Asked when |
 |---|---|---|
 | **Screen Recording** | ScreenCaptureKit, to take the one frozen frame. The minimum macOS allows for another app's pixels. | Turning the setting on, or the first ⌥⌘ if it isn't granted yet |
+| **Accessibility** (optional) | Only for Paste for me: pressing ⌘V in another app. | Turning Paste for me on |
 
-Nothing else: watching for ⌥⌘ needs no permission (see above), and Tarn never posts or changes
-events or reads other apps' UI.
+Nothing else: watching for ⌥⌘ and letting go of it needs no permission (polling, see above); the
+quick bar's shortcut is a Carbon hot key, which needs none; finding the window under a click reads
+only window bounds from CGWindowList. Without Paste for me, Tarn never posts events.
 
 macOS has no callback for privacy changes, so while Screen Recording is missing Tarn checks every
 two seconds and updates the card by itself. The card (in Settings, and in the floating box if
@@ -135,6 +176,32 @@ most recent image messages, the same as normal chats.
 With the setting on, Tarn keeps running after its window closes, so ⌥⌘ still works. Continue
 in chat reopens the window.
 
+### Letting go to cancel
+
+`OverlayExit` (pure). The overlay opened by ⌥⌘ watches the keys and the pointer 60 times a second
+(the same polling as the chord, so no permission):
+
+- ⌥ or ⌘ comes up while the pointer has moved 6 points or less and nothing was pressed: close at
+  once. If that happens while the screen is still being captured, the overlay never shows.
+- Pointer moved further, or the mouse went down (a click or the start of a circle): letting go
+  doesn't cancel any more, so a deliberate circle or click survives a relaxed hand.
+- Any key except Esc while nothing is drawn (Esc always closes). A key during a stroke is ignored.
+- Opened from the menu (no keys held), letting go doesn't apply.
+- The 30-second failsafe still applies.
+
+Measured with `-TarnScreenAskLetGo`: closes 31–36 ms after the keys come up. While the overlay is
+up, Tarn holds an activity assertion so App Nap can't slow the watch (napped, it ran about twice a
+second in a background Debug run).
+
+### The overlay was drawing on the CPU
+
+`sample` during the let-go tests showed the main thread spending nearly all its time in
+CoreGraphics conic shading: the spinning edge glow and the ripple rings were angular gradients,
+redrawn by the CPU every frame at Retina size. The let-go check ran 1–2 times a second for the
+first 1.5 seconds, exactly when people let go, and circles would have started with lag. The edge
+glow now renders on the GPU (`drawingGroup`), the ripple rings are solid colours without shadows
+and are removed once faded. After: 60 checks a second from the first frame.
+
 ## Testing
 
 You can't grant privacy permissions from a script, so everything after the capture has Debug
@@ -156,11 +223,54 @@ scripts/dev/screen_ask.sh <profile> <models-dir> -TarnScreenAskRender <dir> -Tar
 scripts/dev/screen_ask.sh <profile> <models-dir> -TarnScreenAskTrigger fresh -TarnScreenAskFeedChord YES
 ```
 
-A batch item is `{"id", "image", "question", "select": [x, y, w, h], "scale", "followUp"}`.
+Acting on the screen (see the comment above `debugAutomation` in ScreenAskController for all of
+them). Each saves the clipboard and puts it back afterwards, unless you copied something meanwhile:
+
+```sh
+# Circle, then an option, then a follow-up chip.
+scripts/dev/screen_ask.sh <profile> <models> -TarnScreenAskOverlayFixture desk.png \
+  -TarnScreenAskSelect "112,184,816,180" -TarnScreenAskAction reply -TarnScreenAskFollowUp shorter
+# Write here: a click without a drag through the real overlay, then an option.
+scripts/dev/screen_ask.sh <profile> <models> -TarnScreenAskOverlayFixture desk.png \
+  -TarnScreenAskClick "600,478" -TarnScreenAskWindow "90,70,860,780" -TarnScreenAskWrite fix
+# Quick bar with text on the clipboard, then an option (or any words as a typed request).
+scripts/dev/screen_ask.sh <profile> <models> -TarnQuickBar fix -TarnQuickBarClipboard "teh text"
+# Let go to cancel, click versus drag: PASS/FAIL lines, no model needed.
+scripts/dev/screen_ask.sh <profile> <models> -TarnScreenAskLetGo desk.png
+# The three boxes over busy, plain and Pixel sky backgrounds, light and dark.
+scripts/dev/screen_ask.sh <profile> <models> -TarnScreenAskLook YES -TarnScreenAskFixture desk.png
+```
+
+Hook windows sit behind your own windows, and Tarn's chat window stays hidden;
+`screencapture -x -l <id>` still captures them (the log prints `WINDOW <name> <id>`, and
+`-TarnScreenAskHold N` keeps the result up N seconds). `-TarnScreenAskFront YES` brings them
+forward, for a recording.
+
+**Unit tests and the real profile:** `xcodebuild test` launches Tarn.app as the test host, which
+boots against `~/Library/Application Support/Tarn` unless told otherwise. Pass a scratch profile:
+`TEST_RUNNER_TARN_DATA_DIR=<dir> TEST_RUNNER_TARN_MODELS_DIR=<dir> xcodebuild test …`.
+
+A batch item is `{"id", "image", "question", "select": [x, y, w, h], "scale", "followUp", "action"}`.
 `select` is in points (pixels ÷ `scale`, default 2). The script holds the heavy-model lock if
 `LOCK=<dir>` is set, and only ever signals the processes it started.
 
 ### Manual checklist (needs a person and real permissions)
+
+Acting on the screen (not verifiable from a script: real keys, the real mouse, a real paste):
+
+A. Hold ⌥⌘ and let go without moving: the overlay closes at once. Hold ⌥⌘, press a letter: it
+   closes. Hold ⌥⌘, start a circle, let go of the keys mid-circle, finish: the box opens.
+B. Circle an email in Mail, click Reply: "Copied. Press ⌘V where you want it." Click into Mail's
+   reply field, press ⌘V: the reply is there. Check that ⌘V did **not** land in Tarn's box.
+C. Click Shorter: the box doesn't take the keyboard; ⌘V in Mail pastes the shorter version.
+D. Hold ⌥⌘ and click (don't drag) at the end of a half-written reply: the box opens at the click
+   with Draft a reply, Fix, Continue. Fix, then ⌘V.
+E. Copy a sentence in any app, press ⌥Space: the quick bar opens in the upper third of that
+   screen with "Copied text · N words". Fix, then ⌘V. ⌥Space again closes it.
+F. Settings → Screen → Quick bar shortcut: pick ⌃Space. If macOS uses it for input sources, Tarn
+   says the shortcut is taken.
+G. Turn on Paste for me: macOS asks for Accessibility. Allow it (Settings shows "Allowed" within
+   two seconds). Reply again: it is pasted by itself, and your previous clipboard comes back.
 
 1. Settings → General → Screen: turn on "Ask about your screen". Expect exactly one macOS
    prompt, for Screen Recording, and no other. Allow it, and quit and reopen Tarn if macOS asks.

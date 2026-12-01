@@ -383,6 +383,322 @@ struct ScreenAskSessionTests {
     }
 }
 
+@Suite("Acting on the screen: click versus drag")
+struct PointerGestureTests {
+    @Test func aPressWithoutMovingIsAClick() {
+        #expect(PointerGesture.classify([CGPoint(x: 100, y: 100)]) == .click(CGPoint(x: 100, y: 100)))
+        // A trackpad tap wobbles a point or two.
+        let jitter = [CGPoint(x: 100, y: 100), CGPoint(x: 101.5, y: 99), CGPoint(x: 102, y: 101), CGPoint(x: 103.9, y: 100)]
+        #expect(PointerGesture.classify(jitter) == .click(CGPoint(x: 100, y: 100)))
+    }
+
+    @Test func movingFourPointsOrMoreIsAStroke() {
+        #expect(PointerGesture.classify([CGPoint(x: 100, y: 100), CGPoint(x: 104, y: 100)]) == .stroke)
+        #expect(PointerGesture.classify([CGPoint(x: 100, y: 100), CGPoint(x: 103, y: 103)]) == .stroke) // 4.2 pt diagonally
+        // Coming back to the start doesn't turn a drag into a click.
+        #expect(PointerGesture.classify([CGPoint(x: 0, y: 0), CGPoint(x: 40, y: 0), CGPoint(x: 0, y: 1)]) == .stroke)
+        #expect(PointerGesture.classify([]) == .stroke)
+    }
+}
+
+@Suite("Acting on the screen: let go to cancel")
+struct OverlayExitTests {
+    let start = CGPoint(x: 500, y: 400)
+
+    @Test func lettingGoBeforeMovingCancels() {
+        let e = OverlayExit(start: start, shownAt: 10)
+        #expect(!e.cancels(mods: [.option, .command]))
+        #expect(e.cancels(mods: []))
+        // Either key coming up counts: people rarely lift both at once.
+        #expect(e.cancels(mods: [.option]))
+        #expect(e.cancels(mods: [.command]))
+        // Adding ⇧ while holding isn't letting go.
+        #expect(!e.cancels(mods: [.shift, .option, .command]))
+    }
+
+    @Test func aSmallDriftStillCancelsButARealMoveDoesNot() {
+        var e = OverlayExit(start: start, shownAt: 10)
+        e.pointer(CGPoint(x: 504, y: 402)) // 4.5 pt: a hand resting on the trackpad
+        #expect(e.cancels(mods: []))
+        e.pointer(CGPoint(x: 510, y: 400))
+        #expect(!e.cancels(mods: []))
+        #expect(e.engaged)
+    }
+
+    @Test func pressingKeepsTheOverlayWhenTheKeysComeUp() {
+        var e = OverlayExit(start: start, shownAt: 10)
+        e.pressed() // a click or the start of a circle, still holding ⌥⌘
+        #expect(!e.cancels(mods: []))
+    }
+
+    @Test func aKeyPressCancelsOnlyWhileNothingIsDrawn() {
+        var e = OverlayExit(start: start, shownAt: 10)
+        #expect(e.cancels(keyAt: 10.5))
+        #expect(!e.cancels(keyAt: 9.9)) // typed before the overlay opened
+        e.pressed()
+        #expect(!e.cancels(keyAt: 11))
+        // A stroke too small to select was thrown away: the screen is clean again.
+        e.strokeDiscarded()
+        #expect(e.cancels(keyAt: 12))
+        // Moving alone doesn't protect against a key press.
+        var moved = OverlayExit(start: start, shownAt: 10)
+        moved.pointer(CGPoint(x: 600, y: 400))
+        #expect(moved.cancels(keyAt: 11))
+    }
+
+    @Test func theFailsafeIsStillThirtySeconds() {
+        #expect(OverlayFailsafe.timeout == 30)
+        #expect(OverlayFailsafe(shownAt: 0).shouldDismiss(at: 30, drawing: false))
+    }
+}
+
+@Suite("Acting on the screen: the quick bar's shortcut")
+struct QuickBarShortcutTests {
+    @Test func everyChoiceParses() {
+        let displays = QuickBarShortcut.choices.compactMap { QuickBarShortcut.parse($0)?.display }
+        #expect(displays == ["⌥Space", "⌃Space", "⌥⌘Space", "⇧⌘Space"])
+        #expect(QuickBarShortcut.choices.allSatisfy { QuickBarShortcut.parse($0)?.keyCode == 49 })
+    }
+
+    @Test func carbonModifiersMatchTheKeys() {
+        // Carbon's cmdKey 0x100, shiftKey 0x200, optionKey 0x800, controlKey 0x1000.
+        #expect(QuickBarShortcut.parse("option+space")?.carbonModifiers == 0x0800)
+        #expect(QuickBarShortcut.parse("control+space")?.carbonModifiers == 0x1000)
+        #expect(QuickBarShortcut.parse("option+command+space")?.carbonModifiers == 0x0900)
+        #expect(QuickBarShortcut.parse("shift+command+space")?.carbonModifiers == 0x0300)
+    }
+
+    @Test func spellingAndOrderDontMatter() {
+        #expect(QuickBarShortcut.parse("Space + Alt") == QuickBarShortcut.parse("option+space"))
+        #expect(QuickBarShortcut.parse("cmd+opt+space") == QuickBarShortcut.parse("option+command+space"))
+        #expect(QuickBarShortcut.parse("ctrl+space")?.display == "⌃Space")
+    }
+
+    @Test func nonsenseIsRefused() {
+        for raw in ["", "space", "option", "option+", "option+f13", "option+space+k", "hyper+space"] {
+            #expect(QuickBarShortcut.parse(raw) == nil, "\(raw)")
+        }
+    }
+
+    @Test func theDefaultIsAChoice() throws {
+        let s = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(QuickBarShortcut.choices.contains(s.quickBarShortcut))
+    }
+}
+
+@Suite("Acting on the screen: what each request does")
+struct ActRequestTests {
+    @Test func atMostThreeOptionsBesideTheField() {
+        // Copy text is the circle's first option, so two more fit beside it.
+        #expect(ActMenu.circlePrimary.count == 2)
+        #expect(ActMenu.writePrimary.count == 3 && ActMenu.quickPrimary.count == 3)
+        // Copy again is the follow-ups' third.
+        #expect(ActMenu.followPrimary == [.shorter, .formal])
+        #expect(ActMenu.quickPrimary == [.fix, .reply, .summarize])
+        #expect(ActMenu.writePrimary == [.reply, .fix, .continueWriting])
+        // Nothing is lost: each action is either beside the field or in "more", once.
+        for all in [ActMenu.circle, ActMenu.write, ActMenu.quick, ActMenu.followUps] { #expect(Set(all).count == all.count) }
+    }
+
+    @Test func typedRequestsForTextAreToldApartFromQuestions() {
+        let text = ["write a polite no", "Draft a reply saying I'm in", "reply yes", "Translate this to Spanish",
+                    "make it shorter", "turn this into a table", "Can you write a reply?", "please fix the typos",
+                    "rewrite this more casually", "tell him I'll be late", "summarize this as an email", "extract the dates"]
+        for t in text { #expect(ActIntent.asksForText(t), "\(t)") }
+        let questions = ["What is this?", "what does this error mean", "Why is this button grey?", "how do I turn this off",
+                         "is this a scam", "tell me what this does", "Can you see the total?", "summarize this", "", "   ",
+                         "explain the second paragraph", "which one is cheaper"]
+        for q in questions { #expect(!ActIntent.asksForText(q), "\(q)") }
+    }
+
+    @Test func eachActionDeliversOrAnswers() {
+        // Circle: Explain and Summarize answer in the box; Reply, Table and Translate hand text over.
+        #expect(ActMenu.circle.filter { ActRequest.action($0).producesText(in: .ask) } == [.reply, .table, .translate])
+        #expect(ActMenu.circle.filter { !ActRequest.action($0).producesText(in: .ask) } == [.summarize, .explain])
+        // Write here: everything is text for the spot that was clicked, typed requests included.
+        #expect(ActMenu.write.allSatisfy { ActRequest.action($0).producesText(in: .write) })
+        #expect(ActRequest.typed("something about the weather").producesText(in: .write))
+        // Quick bar: Summarize answers in the box; the rest is text to paste.
+        #expect(ActMenu.quick.filter { !ActRequest.action($0).producesText(in: .quick) } == [.summarize])
+        // Follow-ups rewrite text that was handed over, so they hand it over again.
+        #expect(ActMenu.followUps.allSatisfy { $0.producesText })
+        #expect(!ActRequest.typed("what is this").producesText(in: .ask))
+        #expect(ActRequest.typed("write a reply").producesText(in: .quick))
+    }
+
+    @Test func writeHereLabelsAndWords() {
+        #expect(ActMenu.write.map(ActMenu.writeLabel) == ["Draft a reply", "Fix", "Continue", "Shorter", "More formal"])
+        // Every write instruction points the model at the ring and ends with the shared wording.
+        for a in ActMenu.write {
+            let i = WriteHere.instruction(.action(a))
+            #expect(i.contains("ring") && i.hasSuffix(a.instruction()), "\(a)")
+        }
+        #expect(WriteHere.instruction(.typed("say thanks")).contains("say thanks"))
+        #expect(WriteHere.instruction(.typed("say thanks")).contains("Reply with only"))
+    }
+
+    @Test func writeHereContextPutsTheClickFirst() {
+        let c = WriteHere.context(near: "Thanks for the update", all: "From: Sam\nCan we move Friday?\nThanks for the update")
+        #expect(c.hasPrefix("Near the ring"))
+        #expect(c.contains("The whole window:\nFrom: Sam"))
+        #expect(WriteHere.context(near: "", all: "Only this").hasPrefix("The whole window"))
+    }
+}
+
+@Suite("Acting on the screen: reading text first")
+struct ReadTextTests {
+    @Test func onlyAMeaningfulAmountOfTextGoesAlong() {
+        #expect(!ReadText.meaningful("OK"))
+        #expect(!ReadText.meaningful("Save  Cancel  · —"))
+        #expect(ReadText.meaningful("Total due 250 dollars by Friday"))
+        #expect(ReadText.words("a — b 12 ·") == 3)
+    }
+
+    @Test func longTextIsCutAndPreviewsAreShort() {
+        let long = String(repeating: "word ", count: 5000)
+        #expect(ReadText.forModel(long).count <= ReadText.maxChars + 4)
+        let p = ReadText.preview("one\ntwo\nthree\nfour", lines: 3)
+        #expect(p == "one\ntwo\nthree\n…")
+        #expect(ReadText.preview(String(repeating: "x", count: 100), width: 10).count == 10)
+    }
+
+    @Test func answersAreCleanedBeforeTheyArePasted() {
+        #expect(DeliveredText.clean("```\nName\tAge\nAda\t36\n```") == "Name\tAge\nAda\t36")
+        #expect(DeliveredText.clean("```tsv\nA\tB\n```") == "A\tB")
+        #expect(DeliveredText.clean("\"Sounds good, see you then!\"") == "Sounds good, see you then!")
+        #expect(DeliveredText.clean("“Thanks!”") == "Thanks!")
+        // Two quoted passages are content, not wrapping.
+        #expect(DeliveredText.clean("\"Yes\" and \"no\"") == "\"Yes\" and \"no\"")
+        #expect(DeliveredText.clean("  Hi Sam,\n\nSure.  ") == "Hi Sam,\n\nSure.")
+    }
+}
+
+@Suite("Acting on the screen: write here geometry")
+struct WriteGeometryTests {
+    typealias W = WriteGeometry.WindowInfo
+
+    @Test func picksTheFrontWindowUnderTheClickButNeverTarns() {
+        let windows = [
+            W(bounds: CGRect(x: 0, y: 0, width: 3000, height: 2000), pid: 99, layer: 0),   // Tarn's own overlay
+            W(bounds: CGRect(x: 100, y: 0, width: 600, height: 30), pid: 5, layer: 25),     // a menu bar item
+            W(bounds: CGRect(x: 380, y: 380, width: 40, height: 40), pid: 6, layer: 0),     // too small to be a window
+            W(bounds: CGRect(x: 200, y: 200, width: 800, height: 600), pid: 7, layer: 0),   // Mail, in front
+            W(bounds: CGRect(x: 0, y: 0, width: 1400, height: 900), pid: 8, layer: 0),      // Safari, behind
+        ]
+        #expect(WriteGeometry.window(at: CGPoint(x: 400, y: 400), in: windows, ownPid: 99) == CGRect(x: 200, y: 200, width: 800, height: 600))
+        #expect(WriteGeometry.window(at: CGPoint(x: 1200, y: 850), in: windows, ownPid: 99) == CGRect(x: 0, y: 0, width: 1400, height: 900))
+        #expect(WriteGeometry.window(at: CGPoint(x: 2000, y: 1500), in: windows, ownPid: 99) == nil)
+    }
+
+    @Test func quartzAndOverlayCoordinatesAgree() {
+        // Main display 1512×982; a second display above and to the left of it.
+        let mainH: CGFloat = 982
+        let main = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let upper = CGRect(x: -400, y: 982, width: 1920, height: 1080)
+        for screen in [main, upper] {
+            let p = CGPoint(x: 300, y: 250) // overlay points on that display
+            let q = WriteGeometry.localToQuartz(p, screenFrame: screen, mainHeight: mainH)
+            let window = CGRect(x: q.x - 100, y: q.y - 50, width: 400, height: 300)
+            let local = WriteGeometry.quartzToLocal(window, screenFrame: screen, mainHeight: mainH)
+            #expect(local == CGRect(x: 200, y: 200, width: 400, height: 300))
+        }
+        // The upper display's top-left corner is above the main display in Quartz (negative y).
+        #expect(WriteGeometry.localToQuartz(.zero, screenFrame: upper, mainHeight: mainH) == CGPoint(x: -400, y: -1080))
+    }
+
+    @Test func regionIsTheWindowOrAGenerousAreaAroundTheClick() {
+        let display = CGSize(width: 1512, height: 982)
+        let click = CGPoint(x: 700, y: 600)
+        let window = CGRect(x: 300, y: 200, width: 900, height: 700)
+        #expect(WriteGeometry.region(click: click, window: window, bounds: display) == window)
+        // A window running off the display is clipped to it.
+        #expect(WriteGeometry.region(click: click, window: CGRect(x: -100, y: 100, width: 1000, height: 1200), bounds: display)
+                == CGRect(x: 0, y: 100, width: 900, height: 882))
+        // No window: wider than tall, and more above the click than below.
+        let r = WriteGeometry.region(click: click, window: nil, bounds: display)
+        #expect(r == CGRect(x: 250, y: 120, width: 900, height: 640))
+        #expect(click.y - r.minY > r.maxY - click.y)
+        // Near an edge it stays on the display.
+        let edge = WriteGeometry.region(click: CGPoint(x: 20, y: 30), window: nil, bounds: display)
+        #expect(edge.minX == 0 && edge.minY == 0 && edge.width == 470)
+    }
+}
+
+@Suite("Acting on the screen: the box's conversation")
+struct ActSessionTests {
+    func capture(_ n: Int) -> Tarn.Attachment {
+        Tarn.Attachment(id: "cap\(n)", name: "Screen capture \(n)", kind: .image, size: 1000, text: "", file: "cap\(n).jpg")
+    }
+
+    @Test func anActionShowsItsLabelAndSendsItsInstruction() {
+        var s = ScreenAskSession()
+        s.add(capture(1), mode: .fresh)
+        let m = s.submit("", instruction: TextAction.reply.instruction(), label: "Reply")
+        #expect(m?.text == TextAction.reply.instruction())
+        #expect(m.map(s.label) == "Reply")
+        #expect(m?.attachments == [capture(1)])
+        // A typed question shows as typed.
+        s.appendAnswer(Message(id: "a1", role: .assistant, createdAt: Date(), blocks: [.text("Sure, Friday works.")], status: .done))
+        let q = s.submit("make it warmer")
+        #expect(q.map(s.label) == "make it warmer")
+    }
+
+    @Test func textReadFromThePictureIsNotAThumbnail() {
+        var s = ScreenAskSession()
+        s.add(capture(1), mode: .fresh)
+        let m = s.submit("what is the total?")!
+        s.attach(Tarn.Attachment(id: "t1", name: "Text read from the picture", kind: .text, size: 10, text: "Total 250"), to: m.id)
+        #expect(s.captures == [capture(1)])
+        // The model reads it with the question; the picture still goes as pixels.
+        let h = Prompt.history(s.messages, imageDataURL: { "data:\($0.id)" })
+        let parts = h[0]["content"] as? [[String: Any]]
+        #expect((parts?[0]["text"] as? String)?.contains("Total 250") == true)
+        #expect(parts?.count == 2)
+    }
+
+    @Test func theQuickBarAsksWithoutAPicture() {
+        var s = ScreenAskSession(kind: .quick)
+        let m = s.submit("", instruction: TextAction.fix.instruction(), label: "Fix",
+                         context: [Tarn.Attachment(id: "c", name: "Copied text", kind: .text, size: 5, text: "teh cat")])
+        #expect(m != nil)
+        #expect(!Prompt.needsVision(s.messages))
+        #expect(Prompt.userContent(s.messages[0], attachmentChars: 1000).contains("teh cat"))
+        // An empty quick bar asks nothing.
+        var empty = ScreenAskSession(kind: .quick)
+        #expect(empty.submit("  ") == nil)
+    }
+
+    @Test func aCircleAfterWriteHereStartsOver() {
+        var s = ScreenAskSession()
+        s.add(capture(1), mode: .fresh, kind: .write)
+        #expect(s.kind == .write)
+        _ = s.submit("", instruction: "w", label: "Fix what I wrote")
+        // ⇧⌥⌘ "add another part" into a write-here box is a fresh question about the circle.
+        s.add(capture(2), mode: .append)
+        #expect(s.kind == .ask && s.messages.isEmpty && s.captures == [capture(2)])
+    }
+
+    @Test func chatTitlesSayWhereTheyCameFrom() {
+        for (kind, prefix) in [(PanelKind.ask, "Screen"), (.write, "Writing"), (.quick, "Quick")] {
+            var s = ScreenAskSession(kind: kind)
+            if kind != .quick { s.add(capture(1), mode: .fresh, kind: kind) }
+            _ = s.submit("", instruction: "long instruction", label: "Draft a reply")
+            s.appendAnswer(Message(id: "a", role: .assistant, createdAt: Date(), blocks: [.text("Hi")], status: .done))
+            #expect(s.chat()?.title == "\(prefix): Draft a reply")
+        }
+    }
+
+    @Test func eachBoxHasItsOwnPromptWithNoDate() {
+        let prompts = [PanelKind.ask, .write, .quick].map { ScreenAskSession.systemPrompt($0) }
+        #expect(Set(prompts).count == 3)
+        #expect(prompts[1].contains("ring"))
+        for p in prompts {
+            #expect(p.contains("only that text") || p.contains("only the text"))
+            #expect(!p.contains("2026"))
+        }
+    }
+}
+
 #if DEBUG
 @Suite("Screen ask: Debug hooks")
 struct ScreenAskDebugHookTests {

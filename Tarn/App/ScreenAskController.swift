@@ -2,17 +2,17 @@ import AppKit
 import SwiftUI
 import Vision
 
-/// "Ask about your screen": hold ⌥⌘ anywhere, circle something, ask the local vision model.
+/// "Ask about your screen", and acting on it: hold ⌥⌘ anywhere, circle something, then ask the
+/// local vision model or pick a one-click action; or click where you're writing and let Tarn
+/// write there; or open the quick bar with a shortcut, no picture needed.
 ///
 /// Flow: ChordMonitor fires → the display under the pointer is captured once (ScreenCaptureKit)
-/// → OverlayView shows that frozen frame and takes the loop → the crop becomes an image
-/// attachment in a ScreenAskSession → AskPanelView floats beside it and streams the answer from
-/// Tarn's own engine. The vision add-on is loaded only once a capture starts.
+/// → OverlayView shows that frozen frame and takes the loop or the click → the crop becomes an
+/// image attachment in a ScreenAskSession → AskPanelView floats beside it and streams the answer
+/// from Tarn's own engine. Text meant for another app goes back through TextDelivery. The vision
+/// add-on is loaded only once a capture starts.
 @MainActor @Observable
 final class ScreenAskController {
-    static let panelWidth: CGFloat = 400
-    static let panelTall: CGFloat = 470
-    static let panelShort: CGFloat = 200
     static let screenRecordingSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
 
     var session = ScreenAskSession()
@@ -24,9 +24,32 @@ final class ScreenAskController {
     /// The ⌥⌘ listener is running.
     var listening = false
     private(set) var answeringId: String?
+    /// Answers handed to another app (by answer id), and whether they were pasted or only copied.
+    private(set) var deliveries: [String: TextDelivery.Outcome] = [:]
+    /// "Copy text" finished: what went to the clipboard, for the confirmation in the box.
+    private(set) var copied: CopyNote?
+    /// The quick bar: text on the clipboard when it opened, and whether the actions use it.
+    private(set) var clipText: String?
+    var useClip = false
+    /// Why the quick bar's shortcut isn't working (taken by another app), for Settings.
+    private(set) var quickBarProblem: String?
+
+    struct CopyNote: Equatable {
+        var words: Int
+        var preview: String
+        var outcome: TextDelivery.Outcome
+    }
 
     var answering: Bool { answeringId != nil }
     var canContinue: Bool { !answering && session.messages.contains { $0.role == .assistant && $0.status == .done } }
+    /// The newest answer that went to another app, while it is the last thing in the box.
+    var lastDelivered: Message? {
+        guard let last = session.messages.last, last.role == .assistant, deliveries[last.id] != nil else { return nil }
+        return last
+    }
+
+    /// True for an answer that is text for another app (shown plain, as it will be pasted).
+    func writes(_ answerId: String) -> Bool { toDeliver.contains(answerId) || deliveries[answerId] != nil }
 
     struct Timing: Codable {
         var engineMs: Int
@@ -34,12 +57,16 @@ final class ScreenAskController {
         var totalMs: Int
         var tokens: Int
         var genMs: Int
+        /// Waiting for text recognition on the circled picture, and how much text went along.
+        var readMs: Int?
+        var readChars: Int?
     }
     /// How long the last answer took (Debug measurements read this).
     @ObservationIgnored private(set) var lastTiming: Timing?
 
     @ObservationIgnored private weak var model: AppModel?
     @ObservationIgnored private let chord = ChordMonitor()
+    @ObservationIgnored private let hotKey = GlobalHotKey()
     @ObservationIgnored private var overlay: OverlayPanel?
     @ObservationIgnored private var panel: AskPanel?
     @ObservationIgnored private var runTask: Task<Void, Never>?
@@ -49,6 +76,26 @@ final class ScreenAskController {
     @ObservationIgnored private var failsafe: OverlayFailsafe?
     @ObservationIgnored private var failsafeTimer: Timer?
     @ObservationIgnored private var overlayDrawing = false
+    /// Let go of ⌥⌘ or press a key before drawing: the overlay closes (see OverlayExit).
+    @ObservationIgnored private var exit: OverlayExit?
+    @ObservationIgnored private var exitTimer: Timer?
+    /// The overlay was opened by holding ⌥⌘ (not the menu), so letting go of the keys counts.
+    @ObservationIgnored private var overlayViaChord = false
+    /// Keeps App Nap away while the overlay is up: the let-go check must run at its full rate even
+    /// when Tarn has no window in front (measured: napped, it ran twice a second, not 60 times).
+    @ObservationIgnored private var overlayActivity: NSObjectProtocol?
+    /// How many times the let-go check ran (Debug runs measure its rate).
+    @ObservationIgnored var exitTicks = 0
+    /// Why the overlay last closed (Debug runs log it).
+    @ObservationIgnored private(set) var lastOverlayExit: String?
+    /// Text recognition on each picture, by attachment id: the text that goes along with it, its
+    /// attachment name, and whether it goes along whatever its length (write here) or only when
+    /// it is a meaningful amount (a circled region).
+    @ObservationIgnored private var reads: [String: (name: String, always: Bool, task: Task<String, Never>)] = [:]
+    /// Answers whose text goes to another app when they finish.
+    @ObservationIgnored private var toDeliver: Set<String> = []
+    /// The copied text has gone into the quick bar's conversation once; later requests see it there.
+    @ObservationIgnored private var clipSent = false
     /// Top edge of the panel, kept while it grows from short to tall.
     @ObservationIgnored private var panelVisible: CGRect = .zero
     /// Reopens the main window after "Continue in chat" if the user had closed it.
@@ -57,25 +104,76 @@ final class ScreenAskController {
     @ObservationIgnored var takeFocus = true
     /// Debug runs never raise macOS permission prompts.
     @ObservationIgnored var mayPrompt = true
+    /// Debug runs keep their windows behind the person's own (screencapture -l still sees them),
+    /// so a scripted run never covers what they are doing.
+    @ObservationIgnored var quietWindows = false
     /// Scripted demo: where the "hand" is (global AppKit points), used instead of the mouse
     /// pointer to pick the display and start the ripple. nil in normal use.
     @ObservationIgnored var pointerOverride: CGPoint?
+    /// Debug runs: modifier keys the scripted "hand" holds, instead of the real keyboard.
+    @ObservationIgnored var simulatedMods: ChordDetector.Mods?
+    /// Debug fixture runs: the window under a click, in overlay points, instead of asking
+    /// CGWindowList about the real screen.
+    @ObservationIgnored var windowOverride: CGRect?
     /// Debug dry runs only: a fixture image used instead of a real capture. Never set in the
     /// final demo path; see runScreenDemo.
     @ObservationIgnored var fixtureFrame: ScreenFrame?
+    /// Read the text in a circled picture and give it to the model with the picture. Measured
+    /// in docs/SCREEN_ASK.md; Debug runs can switch it off with -TarnScreenAskReadText NO.
+    @ObservationIgnored var readTextFirst = true
     /// The last circled region, global AppKit points (the demo logs it for the camera).
     @ObservationIgnored private(set) var lastSelection: CGRect?
 
     init(model: AppModel) {
         self.model = model
-        chord.onChord = { [weak self] mode in Task { await self?.begin(mode) } }
+        chord.onChord = { [weak self] mode in
+            // Before Tarn's overlay or box takes the keyboard: results go back to this app.
+            TextDelivery.shared.rememberFrontApp()
+            Task { await self?.begin(mode, viaChord: true) }
+        }
+        hotKey.onPress = { [weak self] in self?.openQuickBar() }
     }
 
     // MARK: Quick bar
 
     /// Opens Tarn's small box with no picture, from the global shortcut or the menu bar: ask
-    /// anything, or act on the text that was just copied. (Placeholder until the quick bar lands.)
-    func openQuickBar() {}
+    /// anything, or act on the text that was just copied. The shortcut again closes it.
+    func openQuickBar() {
+        TextDelivery.shared.rememberFrontApp()
+        if overlay != nil { dismissOverlay(reason: "quick bar") }
+        if session.kind == .quick, panel?.isVisible == true, !answering {
+            close()
+            return
+        }
+        start(.quick)
+        let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        clipText = clip?.isEmpty == false ? clip : nil
+        useClip = clipText != nil
+        let pointer = pointerOverride ?? NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
+        showPanel(near: nil, visible: screen?.visibleFrame ?? .zero)
+    }
+
+    /// Matches the quick bar's global shortcut to Settings: registered only while it is on.
+    func applyQuickBar(on: Bool, shortcut: String) {
+        #if DEBUG
+        // Scripted runs must not take the person's keys while they keep working.
+        if Self.automationRequested(.standard) { hotKey.unregister(); return }
+        #endif
+        guard on else {
+            hotKey.unregister()
+            quickBarProblem = nil
+            return
+        }
+        guard let s = QuickBarShortcut.parse(shortcut) else {
+            hotKey.unregister()
+            quickBarProblem = "Tarn doesn’t recognise the shortcut “\(shortcut)”. Pick one from the list."
+            return
+        }
+        guard hotKey.registered != s else { return }
+        let status = hotKey.register(s)
+        quickBarProblem = status == noErr ? nil : "\(s.display) is already used by another app. Pick another shortcut."
+    }
 
     // MARK: Listening and permissions
 
@@ -120,9 +218,11 @@ final class ScreenAskController {
 
     // MARK: Capture
 
-    /// The chord (or the menu command) fired.
-    func begin(_ mode: CaptureMode) async {
+    /// The chord (or the menu command) fired. `viaChord`: ⌥⌘ is being held, so letting go of it
+    /// before drawing cancels.
+    func begin(_ mode: CaptureMode, viaChord: Bool = false) async {
         guard !capturing, overlay == nil else { return }
+        TextDelivery.shared.rememberFrontApp()
         refreshPermissions()
         guard screenRecording || fixtureFrame != nil else {
             if mayPrompt { ScreenCapture.requestPermission() }
@@ -140,31 +240,96 @@ final class ScreenAskController {
             if let fixtureFrame { frame = fixtureFrame } else {
                 frame = try await ScreenCapture.capture(screen, excludingWindowNumbers: [panel?.windowNumber].compactMap { $0 })
             }
-            showOverlay(frame, mode: mode, pointer: pointer)
+            showOverlay(frame, mode: mode, pointer: pointer, viaChord: viaChord)
         } catch {
             notice = "Tarn couldn’t capture the screen. \(error.localizedDescription)"
             showPanel(near: nil, visible: screen.visibleFrame)
         }
     }
 
-    func showOverlay(_ frame: ScreenFrame, mode: CaptureMode, pointer: CGPoint) {
+    func showOverlay(_ frame: ScreenFrame, mode: CaptureMode, pointer: CGPoint, viaChord: Bool = false) {
+        var watch = OverlayExit(start: pointer, shownAt: ProcessInfo.processInfo.systemUptime)
+        watch.pointer(currentPointer(start: pointer))
+        // Let go during the capture: don't flash a frozen screen that would close at once.
+        if viaChord, watch.cancels(mods: heldMods()) {
+            lastOverlayExit = "let go before it opened"
+            return
+        }
+        exit = watch
+        overlayViaChord = viaChord
         let window = OverlayPanel(frame: frame.screenFrame)
         let local = CGPoint(x: pointer.x - frame.screenFrame.minX, y: frame.screenFrame.maxY - pointer.y)
         let view = OverlayView(image: frame.image, pixelsPerPoint: frame.pixelsPerPoint, origin: local, mode: mode,
                                onSelect: { [weak self] rect in self?.selected(rect, in: frame, mode: mode) },
-                               onCancel: { [weak self] in self?.dismissOverlay() },
-                               onDrawing: { [weak self] drawing in self?.overlayDrawing = drawing })
-        let host = NSHostingView(rootView: view)
+                               onCancel: { [weak self] in self?.dismissOverlay(reason: "cancel") },
+                               onDrawing: { [weak self] drawing in
+                                   self?.overlayDrawing = drawing
+                                   if drawing { self?.exit?.pressed() } else { self?.exit?.strokeDiscarded() }
+                               },
+                               onClick: { [weak self] point in self?.clicked(point, in: frame) })
+        let host = OverlayHostingView(rootView: view)
         host.sizingOptions = []
         window.contentView = host
         window.setFrame(frame.screenFrame, display: false)
-        window.onEscape = { [weak self] in self?.dismissOverlay() }
+        window.onEscape = { [weak self] in self?.dismissOverlay(reason: "esc") }
+        window.onKey = { [weak self] in self?.overlayKey() }
         // Scripted runs: clicks pass through to whatever the person at the Mac is doing.
         window.ignoresMouseEvents = !takeFocus
-        window.orderFrontRegardless()
-        if takeFocus { window.makeKey() }
+        if quietWindows {
+            window.level = .normal
+            window.orderBack(nil)
+        } else {
+            window.orderFrontRegardless()
+            if takeFocus { window.makeKey() }
+        }
         overlay = window
+        if overlayActivity == nil {
+            overlayActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Screen overlay is open")
+        }
         armFailsafe()
+        armExitWatch()
+    }
+
+    /// The keys held now: the real keyboard, or the scripted hand's in Debug runs.
+    private func heldMods() -> ChordDetector.Mods {
+        simulatedMods ?? chord.fedMods ?? ChordMonitor.mods(NSEvent.modifierFlags)
+    }
+
+    /// The pointer now. Scripted runs without focus leave the real mouse to the person at the Mac.
+    private func currentPointer(start: CGPoint) -> CGPoint {
+        pointerOverride ?? (takeFocus ? NSEvent.mouseLocation : start)
+    }
+
+    /// Checks the keys and the pointer while the overlay is up: letting go of ⌥⌘ before moving,
+    /// or pressing a key before drawing, closes it (OverlayExit). Polled, like ChordMonitor,
+    /// because watching keys any other way needs a permission.
+    private func armExitWatch() {
+        exitTimer?.invalidate()
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, var e = self.exit, self.overlay != nil else { return }
+                self.exitTicks += 1
+                e.pointer(self.currentPointer(start: e.start))
+                self.exit = e
+                if self.overlayViaChord, e.cancels(mods: self.heldMods()) {
+                    self.dismissOverlay(reason: "let go")
+                    return
+                }
+                // A key pressed anywhere (the overlay may not have the keyboard). Scripted runs
+                // ignore the person's typing.
+                guard self.takeFocus, self.simulatedMods == nil else { return }
+                let ago = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+                if e.cancels(keyAt: ProcessInfo.processInfo.systemUptime - ago) { self.dismissOverlay(reason: "key") }
+            }
+        }
+        t.tolerance = 0.004
+        RunLoop.main.add(t, forMode: .common)
+        exitTimer = t
+    }
+
+    /// A key reached the overlay window (Esc is handled before this).
+    private func overlayKey() {
+        if exit?.cancels(keyAt: ProcessInfo.processInfo.systemUptime) ?? true { dismissOverlay(reason: "key") }
     }
 
     /// Checks once a second whether the overlay has outstayed OverlayFailsafe's limits.
@@ -175,7 +340,7 @@ final class ScreenAskController {
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let f = self.failsafe else { return }
-                if f.shouldDismiss(at: ProcessInfo.processInfo.systemUptime, drawing: self.overlayDrawing) { self.dismissOverlay() }
+                if f.shouldDismiss(at: ProcessInfo.processInfo.systemUptime, drawing: self.overlayDrawing) { self.dismissOverlay(reason: "timeout") }
             }
         }
         t.tolerance = 0.5
@@ -183,12 +348,18 @@ final class ScreenAskController {
         failsafeTimer = t
     }
 
-    private func dismissOverlay() {
+    private func dismissOverlay(reason: String = "done") {
         failsafeTimer?.invalidate()
         failsafeTimer = nil
         failsafe = nil
+        exitTimer?.invalidate()
+        exitTimer = nil
+        exit = nil
+        if let a = overlayActivity { ProcessInfo.processInfo.endActivity(a) }
+        overlayActivity = nil
         guard let w = overlay else { return }
         overlay = nil
+        lastOverlayExit = reason
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.18
             w.animator().alphaValue = 0
@@ -198,24 +369,76 @@ final class ScreenAskController {
         if let panel, panel.isVisible, takeFocus { panel.makeKey() }
     }
 
+    /// Starts a new conversation of `kind` in the box, forgetting the last one.
+    private func start(_ kind: PanelKind) {
+        stopAnswer()
+        session = ScreenAskSession(kind: kind)
+        draft = ""
+        notice = nil
+        showPermissions = false
+        copied = nil
+        deliveries = [:]
+        toDeliver = []
+        reads = [:]
+        clipText = nil
+        useClip = false
+        clipSent = false
+    }
+
     /// The user finished a loop: keep that part of the frozen frame and open the panel beside it.
     func selected(_ rect: CGRect, in frame: ScreenFrame, mode: CaptureMode) {
         do {
             let capture = try frame.crop(rect, name: "Screen capture")
-            if mode == .fresh || session.isEmpty {
-                stopAnswer()
-                draft = ""
-            }
+            if mode == .fresh || session.isEmpty || session.kind != .ask { start(.ask) }
             session.add(capture, mode: mode)
+            // Read the text now, while the person reads the box: Copy text and the answer use it.
+            if let full = frame.cropImage(rect) {
+                reads[capture.id] = ("Text read from the picture", false, Task { await TextRecognition.read(full) })
+            }
             notice = nil
+            copied = nil
             showPermissions = false
         } catch {
             notice = error.localizedDescription
         }
-        dismissOverlay()
+        dismissOverlay(reason: "circle")
         lastSelection = ScreenGeometry.toGlobal(rect, screenFrame: frame.screenFrame)
         showPanel(near: lastSelection, visible: frame.visibleFrame)
     }
+
+    /// A click without a drag: "I'm writing here". Reads the window under the click and opens the
+    /// write menu at that spot.
+    func clicked(_ point: CGPoint, in frame: ScreenFrame) {
+        dismissOverlay(reason: "click")
+        let window: CGRect?
+        if let windowOverride {
+            window = windowOverride
+        } else {
+            // CGWindowList speaks Quartz coordinates: top-left origin at the main display.
+            let mainHeight = NSScreen.screens.first?.frame.height ?? frame.screenFrame.height
+            let q = WriteGeometry.localToQuartz(point, screenFrame: frame.screenFrame, mainHeight: mainHeight)
+            window = WriteGeometry.window(at: q, in: WriteReader.windows(), ownPid: ProcessInfo.processInfo.processIdentifier)
+                .map { WriteGeometry.quartzToLocal($0, screenFrame: frame.screenFrame, mainHeight: mainHeight) }
+        }
+        start(.write)
+        do {
+            let capture = try WriteReader.capture(click: point, window: window, frame: frame)
+            session.add(capture.image, mode: .fresh, kind: .write)
+            reads[capture.image.id] = ("Text in the window", true, Task { await WriteReader.context(capture) })
+            lastWriteRegion = capture.region
+            lastWriteFoundWindow = capture.foundWindow
+        } catch {
+            notice = error.localizedDescription
+        }
+        let spot = ScreenGeometry.toGlobal(CGRect(x: point.x, y: point.y, width: 1, height: 1), screenFrame: frame.screenFrame)
+        lastSelection = spot
+        showPanel(near: spot, visible: frame.visibleFrame)
+    }
+
+    /// The region "write here" read last, in overlay points, and whether it was a real window
+    /// (Debug runs log both).
+    @ObservationIgnored private(set) var lastWriteRegion: CGRect?
+    @ObservationIgnored private(set) var lastWriteFoundWindow = false
 
     /// Starts loading the vision add-on while the user draws, so the answer doesn't wait for it.
     private func prewarm() {
@@ -227,23 +450,54 @@ final class ScreenAskController {
 
     // MARK: Panel
 
-    func showPanel(near selection: CGRect?, visible: CGRect) {
-        let p = panel ?? makePanel()
-        panelVisible = visible
-        let tall = CGSize(width: Self.panelWidth, height: Self.panelTall)
-        // Placed for its tall size, so it never runs off the display when the answer arrives.
-        let origin = selection.map { ScreenGeometry.panelOrigin(selection: $0, panel: tall, visible: visible) }
-            ?? CGPoint(x: visible.midX - tall.width / 2, y: visible.midY - tall.height / 2)
-        let height = currentHeight
-        p.setFrame(CGRect(x: origin.x, y: origin.y + tall.height - height, width: tall.width, height: height), display: true)
-        p.alphaValue = 1
-        p.orderFrontRegardless()
-        if takeFocus { p.makeKey() }
-        focusRequest += 1
+    var panelWidth: CGFloat {
+        switch session.kind {
+        case .ask, .write: 400
+        case .quick: 540
+        }
+    }
+
+    private var tallHeight: CGFloat {
+        switch session.kind {
+        case .ask: 500
+        case .write, .quick: 460
+        }
     }
 
     private var currentHeight: CGFloat {
-        session.messages.isEmpty && notice == nil && !showPermissions ? Self.panelShort : Self.panelTall
+        if !session.messages.isEmpty || notice != nil || showPermissions { return tallHeight }
+        switch session.kind {
+        case .ask: return copied == nil ? 222 : 316
+        case .write: return 156
+        case .quick: return clipText == nil ? 132 : 176
+        }
+    }
+
+    func showPanel(near selection: CGRect?, visible: CGRect) {
+        let p = panel ?? makePanel()
+        panelVisible = visible
+        let tall = CGSize(width: panelWidth, height: tallHeight)
+        // Placed for its tall size, so it never runs off the display when the answer arrives.
+        let origin: CGPoint
+        if session.kind == .quick && !showPermissions {
+            // Like Spotlight: centred, in the upper third of the screen the pointer is on.
+            origin = CGPoint(x: visible.midX - tall.width / 2, y: visible.maxY - visible.height * 0.2 - tall.height)
+        } else if let selection {
+            origin = ScreenGeometry.panelOrigin(selection: selection, panel: tall, visible: visible)
+        } else {
+            origin = CGPoint(x: visible.midX - tall.width / 2, y: visible.midY - tall.height / 2)
+        }
+        let height = currentHeight
+        p.setFrame(CGRect(x: origin.x, y: origin.y + tall.height - height, width: tall.width, height: height), display: true)
+        p.alphaValue = 1
+        if quietWindows {
+            p.level = .normal
+            p.orderBack(nil)
+        } else {
+            p.orderFrontRegardless()
+            if takeFocus { p.makeKey() }
+        }
+        focusRequest += 1
     }
 
     /// Grows the panel downward from its top edge, staying on the display.
@@ -259,7 +513,7 @@ final class ScreenAskController {
     }
 
     private func makePanel() -> AskPanel {
-        let p = AskPanel(size: CGSize(width: Self.panelWidth, height: Self.panelShort))
+        let p = AskPanel(size: CGSize(width: panelWidth, height: currentHeight))
         let host = NSHostingView(rootView: AskPanelView().environment(self))
         host.sizingOptions = []
         p.contentView = host
@@ -270,31 +524,110 @@ final class ScreenAskController {
 
     func close() {
         stopAnswer()
-        dismissOverlay()
+        dismissOverlay(reason: "close")
         panel?.orderOut(nil)
-        session = ScreenAskSession()
-        draft = ""
-        notice = nil
-        showPermissions = false
+        start(.ask)
     }
 
-    // MARK: Asking
+    // MARK: Asking and acting
 
+    /// Return in the field: ask (or, for a request like "write a reply", write) with what was typed.
     func submit() {
+        send(.typed(draft))
+    }
+
+    /// One request from the box. Questions are answered in the box; text for another app is
+    /// written, then handed over with TextDelivery when it is complete.
+    func send(_ request: ActRequest) {
         guard !answering, let model else { return }
         guard model.activeModelId != nil else {
             notice = "Tarn is still setting up its AI. This works once the download finishes."
             resizePanel()
             return
         }
-        guard session.submit(draft) != nil else { return }
+        let kind = session.kind
+        let deliver = request.producesText(in: kind)
+        var typed = ""
+        var instruction: String?
+        var context: [Attachment] = []
+        switch (kind, request) {
+        case (.write, _):
+            if case .typed(let t) = request, t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+            instruction = WriteHere.instruction(request)
+        case (_, .action(let a)):
+            instruction = a.instruction()
+        case (_, .typed(let t)):
+            typed = t
+            let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
+            // The quick bar has no picture: an empty field asks nothing.
+            if kind == .quick, trimmed.isEmpty { return }
+            if deliver { instruction = TextAction.custom(trimmed, producesText: true) }
+        }
+        // The copied text goes with the first request, and with every action on it (a second "Fix"
+        // must work on the copied text, not on whatever was said last).
+        if kind == .quick, useClip, let clip = clipText, !clipSent || request.action != nil {
+            context.append(Attachment(id: newId(), name: "Copied text", kind: .text, size: Int64(clip.utf8.count), text: ReadText.forModel(clip)))
+        }
+        let label = kind == .write ? (request.action.map(ActMenu.writeLabel) ?? request.label) : request.label
+        ask(typed: typed, instruction: instruction, label: label, context: context, deliver: deliver)
+    }
+
+    /// After Tarn wrote something: rewrite it (Shorter, Longer, More formal, Friendlier) and hand
+    /// it over again.
+    func rewrite(_ a: TextAction) {
+        guard !answering, lastDelivered != nil else { return }
+        ask(typed: "", instruction: "Rewrite the text you just wrote. " + a.instruction(), label: a.label, context: [], deliver: true)
+    }
+
+    /// Copy again: hands the newest written text over once more.
+    func deliverAgain() {
+        guard let m = lastDelivered else { return }
+        Task {
+            let outcome = await hand(DeliveredText.clean(m.visibleText))
+            deliveries[m.id] = outcome
+        }
+    }
+
+    private func ask(typed: String, instruction: String?, label: String, context: [Attachment], deliver: Bool) {
+        guard let user = session.submit(typed, instruction: instruction, label: label, context: context) else { return }
+        if !context.isEmpty, session.kind == .quick { clipSent = true }
         draft = ""
         notice = nil
+        copied = nil
         let answer = Message(id: newId(), role: .assistant, createdAt: Date(), status: .streaming)
         session.appendAnswer(answer)
+        if deliver { toDeliver.insert(answer.id) }
         resizePanel()
         answeringId = answer.id
-        runTask = Task { await self.answer(answer.id) }
+        runTask = Task { await self.answer(answer.id, question: user.id) }
+    }
+
+    /// Copy text: the words in the circled picture go to the clipboard, read on this Mac by Apple's
+    /// text recognition. No AI involved, so it is instant and exact where the picture is clear.
+    func copyText() {
+        guard !answering, let capture = session.captures.last, let read = reads[capture.id] else { return }
+        Task {
+            let text = await read.task.value
+            guard !text.isEmpty else {
+                notice = "Tarn didn’t find any text in that part of the screen."
+                resizePanel()
+                return
+            }
+            let outcome = await hand(text, paste: false)
+            copied = CopyNote(words: ReadText.words(text), preview: ReadText.preview(text), outcome: outcome)
+            notice = nil
+            resizePanel()
+        }
+    }
+
+    /// Gives text to the app the person was in (TextDelivery). The box stops taking the keyboard
+    /// first, so ⌘V lands in that app and not in Tarn's field.
+    private func hand(_ text: String, paste: Bool? = nil) async -> TextDelivery.Outcome {
+        if let p = panel, p.isKeyWindow {
+            p.orderOut(nil)
+            if quietWindows { p.orderBack(nil) } else { p.orderFrontRegardless() }
+        }
+        return await TextDelivery.shared.deliver(text, paste: paste ?? (model?.settings.pasteForMe ?? false))
     }
 
     func stopAnswer() {
@@ -306,24 +639,49 @@ final class ScreenAskController {
         await runTask?.value
     }
 
-    private func answer(_ id: String) async {
+    /// Waits for the text read from the pictures in the question, and adds it to the question.
+    /// Returns how much text went along.
+    private func attachReadText(to question: String) async -> Int {
+        guard let m = session.messages.last(where: { $0.id == question }) else { return 0 }
+        var chars = 0
+        for image in (m.attachments ?? []) where image.kind == .image {
+            guard let read = reads[image.id], read.always || readTextFirst else { continue }
+            let text = await read.task.value
+            guard read.always ? !text.isEmpty : ReadText.meaningful(text) else { continue }
+            let body = read.always ? text : ReadText.forModel(text)
+            session.attach(Attachment(id: newId(), name: read.name, kind: .text, size: Int64(body.utf8.count), text: body), to: question)
+            chars += body.count
+        }
+        return chars
+    }
+
+    private func answer(_ id: String, question: String) async {
         let t0 = Date()
         var engineReady = t0
         var first: Date?
         var tokens = 0
         var genMs = 0.0
+        var readMs: Int?
+        var readChars: Int?
+        let deliver = toDeliver.contains(id)
         do {
             guard let model else { return }
+            if !reads.isEmpty {
+                let r0 = Date()
+                readChars = await attachReadText(to: question)
+                readMs = Int(Date().timeIntervalSince(r0) * 1000)
+            }
             let modelId = try await model.ensureEngine(needVision: Prompt.needsVision(session.messages))
             engineReady = Date()
             try Task.checkCancellation()
             session.updateAnswer(id) { $0.modelId = modelId }
             let cat = Catalog.model(modelId)
             let ctx: Int = if case .ready(_, let c) = model.engineState { c } else { model.contextFor(modelId) }
-            let maxOutput = 700
+            // Text for another app can be longer than an answer (a table, a reply).
+            let maxOutput = deliver ? 1200 : 700
             let past = session.messages.filter { $0.id != id }
             let history = Prompt.history(past, keepFull: 2, attachmentChars: 20_000)
-            let messages = Prompt.fit(system: ScreenAskSession.systemPrompt(), history: history, toolsJSONLength: 0, budget: ctx - maxOutput - 256)
+            let messages = Prompt.fit(system: ScreenAskSession.systemPrompt(session.kind), history: history, toolsJSONLength: 0, budget: ctx - maxOutput - 256)
             var body: [String: Any] = ["model": "tarn", "messages": messages, "stream": true, "max_tokens": maxOutput, "cache_prompt": true]
             if let s = cat?.sampling {
                 body["temperature"] = s.temperature
@@ -364,7 +722,12 @@ final class ScreenAskController {
             m.ms = Int(genMs > 0 ? genMs : total * 1000)
         }
         lastTiming = Timing(engineMs: Int(engineReady.timeIntervalSince(t0) * 1000), firstTokenMs: first.map { Int($0.timeIntervalSince(t0) * 1000) },
-                            totalMs: Int(total * 1000), tokens: tokens, genMs: Int(genMs))
+                            totalMs: Int(total * 1000), tokens: tokens, genMs: Int(genMs), readMs: readMs, readChars: readChars)
+        // Text for another app goes over only when it is complete.
+        if deliver, let m = session.messages.last(where: { $0.id == id }), m.status == .done {
+            let text = DeliveredText.clean(m.visibleText)
+            if !text.isEmpty { deliveries[id] = await hand(text) }
+        }
         answeringId = nil
         runTask = nil
     }
@@ -385,6 +748,7 @@ final class ScreenAskController {
     }
 }
 
+
 #if DEBUG
 // MARK: - Debug hooks (scripted runs; nothing here ships in Release)
 //
@@ -400,6 +764,33 @@ final class ScreenAskController {
 //   -TarnScreenAskTrigger fresh     Fires the chord path once (real ScreenCaptureKit) and logs
 //                                   permission state; with -TarnScreenAskFeedChord YES it goes
 //                                   through ChordMonitor's timer as a held ⌥⌘ would.
+//
+// Acting on the screen (all with a fixture image as the frozen screen; the clipboard is saved
+// before and put back after, so the person's own clipboard survives):
+//   -TarnScreenAskOverlayFixture image.png -TarnScreenAskSelect "x,y,w,h" -TarnScreenAskAction reply
+//                                   Circle, then one action: copy, explain, summarize, reply,
+//                                   table, translate. [-TarnScreenAskFollowUp shorter|longer|
+//                                   formal|friendly|again] runs one follow-up chip after it.
+//   -TarnScreenAskOverlayFixture image.png -TarnScreenAskClick "x,y" -TarnScreenAskWrite fix
+//                                   A click without a drag (mouse events into the real overlay),
+//                                   then a write-here action: reply, continueWriting, fix,
+//                                   shorter, formal, or any other words as a typed request.
+//                                   [-TarnScreenAskWindow "x,y,w,h"] is the window under the
+//                                   click in the fixture (else the fallback region is used).
+//   -TarnQuickBar fix -TarnQuickBarClipboard "text"
+//                                   Opens the quick bar with that text on the clipboard and runs
+//                                   an action (fix, shorter, reply, translate, summarize) or, for
+//                                   other words, sends them as typed.
+//   -TarnScreenAskLetGo image.png   Let-go-to-cancel scenarios with a scripted ⌥⌘, logs PASS/FAIL.
+//   -TarnQuickBarHotKey probe       Registers each Settings shortcut with Carbon, logs the status.
+//   -TarnScreenAskHold 5            Keeps the result on screen this many seconds before quitting
+//                                   (for screencapture -l <WINDOW id from the log>).
+//   -TarnScreenAskReadText NO       Don't give the model the text read from a circled picture.
+//   -TarnScreenAskLook YES [-TarnScreenAskFixture busy.png]
+//                                   The three boxes over busy, plain and Pixel sky backgrounds in
+//                                   light and dark, one window per look (no model needed).
+//   Hook windows sit behind the person's own windows; -TarnScreenAskFront YES brings them forward
+//   (for a recording).
 extension ScreenAskController {
     struct BatchItem: Decodable {
         var id: String
@@ -409,6 +800,8 @@ extension ScreenAskController {
         var select: [Double]?
         var scale: Double?
         var followUp: String?
+        /// A one-click action instead of the question (TextAction raw value).
+        var action: String?
     }
 
     struct BatchResult: Encodable {
@@ -422,11 +815,16 @@ extension ScreenAskController {
         var followUp: String?
         var followUpAnswer: String?
         var followUpTiming: Timing?
+        /// Whether the text read from the picture went along (-TarnScreenAskReadText both runs each
+        /// question both ways, back to back, so both see the same machine load).
+        var readText: Bool?
+        var pass: Int?
     }
 
     /// The launch arguments that start one of the hooks below.
     nonisolated static let automationKeys = ["TarnScreenAskBatch", "TarnScreenAskRender", "TarnScreenAskOverlayFixture",
-                                             "TarnScreenAskFindTest", "TarnScreenAskProbe", "TarnScreenAskTrigger"]
+                                             "TarnScreenAskFindTest", "TarnScreenAskProbe", "TarnScreenAskTrigger",
+                                             "TarnScreenAskLetGo", "TarnQuickBar", "TarnQuickBarHotKey", "TarnScreenAskLook"]
     /// False for a plain launch. A Debug build opened by a person must then behave like a Release
     /// build: the overlay takes the mouse and Esc, and turning the setting on may raise macOS's
     /// permission prompts. (It used to switch both off on every launch, so a person holding ⌥⌘
@@ -441,6 +839,32 @@ extension ScreenAskController {
         guard Self.automationRequested(d) else { return false }
         takeFocus = d.bool(forKey: "TarnScreenAskFocus")
         mayPrompt = false
+        quietWindows = !d.bool(forKey: "TarnScreenAskFront")
+        if quietWindows {
+            // Tarn's own chat window isn't part of any hook: keep it off the person's screen.
+            let hideMain = { for w in NSApp.windows where w.identifier?.rawValue.hasPrefix("main") == true { w.orderOut(nil) } }
+            hideMain()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: hideMain)
+        }
+        if d.bool(forKey: "TarnScreenAskLook") {
+            Task { await runLookSheet(log: log) }
+            return true
+        }
+        if d.object(forKey: "TarnScreenAskReadText") != nil { readTextFirst = d.bool(forKey: "TarnScreenAskReadText") }
+        log("INFO readTextFirst=\(readTextFirst)")
+        if let fixture = d.string(forKey: "TarnScreenAskLetGo") {
+            Task { await runLetGo(fixture, log: log) }
+            return true
+        }
+        if let what = d.string(forKey: "TarnQuickBar") {
+            Task { await runQuickBar(what, clipboard: d.string(forKey: "TarnQuickBarClipboard"), log: log) }
+            return true
+        }
+        if d.string(forKey: "TarnQuickBarHotKey") != nil {
+            runHotKeyProbe(log: log)
+            NSApp.terminate(nil)
+            return true
+        }
         if let path = d.string(forKey: "TarnScreenAskBatch") {
             Task { await runBatch(path, show: d.bool(forKey: "TarnScreenAskShowPanel"), log: log) }
             return true
@@ -498,11 +922,28 @@ extension ScreenAskController {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
               let items = try? JSONDecoder().decode([BatchItem].self, from: data) else { log("ERROR bad batch file"); return }
         guard await waitReady(log) else { return }
+        let board = PasteboardBackup()
+        defer { board.restore() }
         let out = Paths.data.appendingPathComponent("screen-ask-results.jsonl")
         try? Data().write(to: out)
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        for item in items {
+        // "both": every question with and without the text, alternating which goes first, twice.
+        let both = UserDefaults.standard.string(forKey: "TarnScreenAskReadText") == "both"
+        var runs: [(item: BatchItem, read: Bool?, pass: Int)] = []
+        if both {
+            for pass in 1...2 {
+                for (i, item) in items.enumerated() {
+                    let first = (i + pass) % 2 == 0
+                    runs.append((item, first, pass))
+                    runs.append((item, !first, pass))
+                }
+            }
+        } else {
+            runs = items.map { ($0, nil, 1) }
+        }
+        for (item, read, pass) in runs {
+            if let read { readTextFirst = read }
             guard let image = ScreenCapture.load(URL(fileURLWithPath: item.image)) else { log("ERROR can't load \(item.image)"); continue }
             let scale = item.scale ?? 2
             let bounds = CGRect(x: 0, y: 0, width: Double(image.width) / scale, height: Double(image.height) / scale)
@@ -510,7 +951,11 @@ extension ScreenAskController {
             let sel = item.select.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) } ?? bounds
             close()
             do {
-                session.add(try frame.crop(sel, name: "Screen capture"), mode: .fresh)
+                let capture = try frame.crop(sel, name: "Screen capture")
+                session.add(capture, mode: .fresh)
+                if let full = frame.cropImage(sel) {
+                    reads[capture.id] = ("Text read from the picture", false, Task { await TextRecognition.read(full) })
+                }
             } catch {
                 log("ERROR crop \(item.id): \(error.localizedDescription)"); continue
             }
@@ -519,14 +964,19 @@ extension ScreenAskController {
                 let v = screen.visibleFrame
                 showPanel(near: CGRect(x: v.minX + 40, y: v.maxY - 260, width: 300, height: 200), visible: v)
             }
-            log("STEP \(item.id): \(item.question)")
-            draft = item.question
-            submit()
+            log("STEP \(item.id): \(item.action ?? item.question)")
+            if let name = item.action, let a = TextAction(rawValue: name) {
+                send(.action(a))
+            } else {
+                draft = item.question
+                submit()
+            }
             await waitForAnswer()
             let a = session.messages.last
             var r = BatchResult(id: item.id, question: item.question, answer: a?.visibleText ?? "", status: a?.status?.rawValue ?? "?", error: a?.error,
-                                cropPixels: [Int(crop.minX), Int(crop.minY), Int(crop.width), Int(crop.height)], timing: lastTiming)
-            log("ANSWER \(item.id) ttft=\(lastTiming?.firstTokenMs ?? -1)ms total=\(lastTiming?.totalMs ?? -1)ms tokens=\(lastTiming?.tokens ?? 0) \(r.answer.replacingOccurrences(of: "\n", with: " ").prefix(300))")
+                                cropPixels: [Int(crop.minX), Int(crop.minY), Int(crop.width), Int(crop.height)], timing: lastTiming,
+                                readText: read, pass: both ? pass : nil)
+            log("ANSWER \(item.id) ttft=\(lastTiming?.firstTokenMs ?? -1)ms total=\(lastTiming?.totalMs ?? -1)ms read=\(lastTiming?.readMs ?? -1)ms/\(lastTiming?.readChars ?? 0)ch tokens=\(lastTiming?.tokens ?? 0) \(r.answer.replacingOccurrences(of: "\n", with: " ").prefix(300))")
             if show { snapshot("panel-\(item.id)", log: log) }
             if let f = item.followUp {
                 draft = f
@@ -585,9 +1035,19 @@ extension ScreenAskController {
             : CGRect(x: screen.frame.width * 0.3, y: screen.frame.height * 0.3, width: 300, height: 200)
         showOverlay(frame, mode: .fresh, pointer: CGPoint(x: screen.frame.midX, y: screen.frame.midY))
         try? await Task.sleep(for: .seconds(0.9))
+        log("WINDOW overlay \(overlay?.windowNumber ?? -1)")
         snapshot("overlay-live", window: overlay, log: log)
+        if let click = d.string(forKey: "TarnScreenAskClick") {
+            await runWriteHere(click, frame: frame, log: log)
+            return
+        }
         try? await Task.sleep(for: .seconds(1.6))
         selected(sel, in: frame, mode: .fresh)
+        if let name = d.string(forKey: "TarnScreenAskAction") {
+            try? await Task.sleep(for: .seconds(0.6))
+            await runAction(name, log: log)
+            return
+        }
         try? await Task.sleep(for: .seconds(0.6))
         log("INFO panel frame=\(panel.map { NSStringFromRect($0.frame) } ?? "-") selection(global)=\(NSStringFromRect(ScreenGeometry.toGlobal(sel, screenFrame: frame.screenFrame)))")
         log("INFO capture=\(session.captures.first.map { Attachments.imageURL($0)?.path ?? "-" } ?? "none")")
@@ -666,6 +1126,414 @@ extension ScreenAskController {
         try? await Task.sleep(for: .seconds(0.8))
         log("INFO overlayShown=\(overlay != nil) panelVisible=\(panel?.isVisible ?? false) showPermissions=\(showPermissions) notice=\(notice ?? "-")")
         snapshot("trigger-result", log: log)
+        log("DONE")
+    }
+}
+#endif
+
+#if DEBUG
+// MARK: - Debug hooks for acting on the screen
+
+/// Saves every item on the clipboard and puts them back, so scripted runs that hand text over
+/// leave the person's clipboard as it was. It is put back only if what is there now is something
+/// the run wrote itself: if the person copied something meanwhile, theirs wins.
+@MainActor
+final class PasteboardBackup {
+    private let items: [[NSPasteboard.PasteboardType: Data]]
+    private let startCount = NSPasteboard.general.changeCount
+    /// Text this run put on the clipboard (seeded text, delivered answers).
+    var ours: Set<String> = []
+
+    init() {
+        items = (NSPasteboard.general.pasteboardItems ?? []).map { item in
+            var d: [NSPasteboard.PasteboardType: Data] = [:]
+            for t in item.types { if let data = item.data(forType: t) { d[t] = data } }
+            return d
+        }
+    }
+
+    /// Remembers what is on the clipboard now as written by this run.
+    func noteOurs() {
+        if let s = NSPasteboard.general.string(forType: .string) { ours.insert(s) }
+    }
+
+    func restore() {
+        let pb = NSPasteboard.general
+        guard pb.changeCount != startCount else { return }
+        guard let now = pb.string(forType: .string), ours.contains(now) else {
+            print("PasteboardBackup: the clipboard changed outside this run; left as it is")
+            return
+        }
+        pb.clearContents()
+        let restored = items.map { dict -> NSPasteboardItem in
+            let it = NSPasteboardItem()
+            for (t, data) in dict { it.setData(data, forType: t) }
+            return it
+        }
+        if !restored.isEmpty { pb.writeObjects(restored) }
+    }
+}
+
+extension ScreenAskController {
+    private static func point(_ raw: String?) -> CGPoint? {
+        let n = (raw ?? "").split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        return n.count == 2 ? CGPoint(x: n[0], y: n[1]) : nil
+    }
+
+    private static func rect(_ raw: String?) -> CGRect? {
+        let n = (raw ?? "").split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        return n.count == 4 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
+    }
+
+    /// Logs the newest answer, where it went, and what is on the clipboard now.
+    private func logResult(_ tag: String, board: PasteboardBackup, log: (String) -> Void) {
+        let a = session.messages.last
+        let outcome = a.flatMap { deliveries[$0.id] }.map { $0 == .pasted ? "pasted" : "copied" } ?? "none"
+        log("RESULT \(tag) status=\(a?.status?.rawValue ?? "?") delivered=\(outcome) ttft=\(lastTiming?.firstTokenMs ?? -1)ms total=\(lastTiming?.totalMs ?? -1)ms read=\(lastTiming?.readMs ?? -1)ms/\(lastTiming?.readChars ?? 0)ch")
+        log("TEXT \(tag) \(a?.visibleText.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "")")
+        if outcome != "none" {
+            board.noteOurs()
+            log("CLIPBOARD \(tag) \(NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
+        }
+    }
+
+    /// -TarnScreenAskHold N: leaves the box on screen so a screenshot can be taken.
+    private func hold(_ name: String, log: (String) -> Void) async {
+        let seconds = UserDefaults.standard.double(forKey: "TarnScreenAskHold")
+        guard seconds > 0 else { return }
+        log("WINDOW \(name) \(panel?.windowNumber ?? -1) frame=\(panel.map { NSStringFromRect($0.frame) } ?? "-")")
+        try? await Task.sleep(for: .seconds(seconds))
+    }
+
+    /// The optional follow-up chip after something was written.
+    private func runFollowUp(board: PasteboardBackup, log: (String) -> Void) async {
+        guard let name = UserDefaults.standard.string(forKey: "TarnScreenAskFollowUp") else { return }
+        if name == "again" {
+            NSPasteboard.general.clearContents()
+            deliverAgain()
+            _ = await until(3) { NSPasteboard.general.string(forType: .string) != nil }
+            board.noteOurs()
+            log("CLIPBOARD again \(NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
+            return
+        }
+        guard let a = TextAction(rawValue: name) else { log("ERROR unknown follow-up \(name)"); return }
+        rewrite(a)
+        await waitForAnswer()
+        logResult("followup-\(name)", board: board, log: log)
+        snapshot("panel-followup-\(name)", log: log)
+    }
+
+    /// After a circle in the overlay fixture: one action from the row.
+    private func runAction(_ name: String, log: @escaping (String) -> Void) async {
+        let board = PasteboardBackup()
+        defer { board.restore() }
+        log("INFO action \(name) captures=\(session.captures.count) panel=\(panel.map { NSStringFromRect($0.frame) } ?? "-")")
+        snapshot("panel-circled", log: log)
+        if name == "copy" {
+            copyText()
+            _ = await until(10) { self.copied != nil || self.notice != nil }
+            board.noteOurs()
+            log("COPIED words=\(copied?.words ?? 0) outcome=\(copied.map { $0.outcome == .pasted ? "pasted" : "copied" } ?? "-") notice=\(notice ?? "-")")
+            log("CLIPBOARD copy \(NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
+            try? await Task.sleep(for: .seconds(0.4))
+        } else {
+            if let a = TextAction(rawValue: name) { send(.action(a)) } else { draft = name; submit() }
+            await waitForAnswer()
+            try? await Task.sleep(for: .seconds(0.3))
+            logResult(name, board: board, log: log)
+        }
+        snapshot("panel-action-\(name)", log: log)
+        await runFollowUp(board: board, log: log)
+        await hold("panel", log: log)
+        log("DONE")
+    }
+
+    /// A press and release at one spot, sent to the overlay window like a real click.
+    private func clickOverlay(at local: CGPoint) async {
+        guard let w = overlay else { return }
+        let at = CGPoint(x: local.x, y: w.frame.height - local.y)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) {
+                w.sendEvent(e)
+            }
+            try? await Task.sleep(for: .milliseconds(90))
+        }
+    }
+
+    /// Write here in the overlay fixture: a click without a drag, then one write action.
+    private func runWriteHere(_ raw: String, frame: ScreenFrame, log: @escaping (String) -> Void) async {
+        let d = UserDefaults.standard
+        guard let p = Self.point(raw) else { log("ERROR -TarnScreenAskClick wants \"x,y\""); return }
+        let board = PasteboardBackup()
+        defer { board.restore() }
+        windowOverride = Self.rect(d.string(forKey: "TarnScreenAskWindow"))
+        await clickOverlay(at: p)
+        guard await until(3, { self.session.kind == .write && self.panel?.isVisible == true }) else {
+            log("FAIL the click didn't open the write menu (overlay=\(overlay != nil), exit=\(lastOverlayExit ?? "-"))")
+            return
+        }
+        try? await Task.sleep(for: .seconds(0.5))
+        log("INFO write region=\(lastWriteRegion.map { NSStringFromRect($0) } ?? "-") foundWindow=\(lastWriteFoundWindow) overlayExit=\(lastOverlayExit ?? "-") panel=\(panel.map { NSStringFromRect($0.frame) } ?? "-")")
+        log("INFO picture=\(session.captures.first.map { Attachments.imageURL($0)?.path ?? "-" } ?? "none")")
+        snapshot("write-menu", log: log)
+        await hold("write-menu", log: log)
+        let what = d.string(forKey: "TarnScreenAskWrite") ?? "reply"
+        if let a = TextAction(rawValue: what) { send(.action(a)) } else { draft = what; submit() }
+        await waitForAnswer()
+        try? await Task.sleep(for: .seconds(0.3))
+        if let context = session.messages.first?.attachments?.first(where: { $0.kind == .text }) {
+            log("CONTEXT \(context.text.replacingOccurrences(of: "\n", with: " ⏎ ").prefix(600))")
+        }
+        logResult("write-\(what)", board: board, log: log)
+        snapshot("write-result", log: log)
+        await runFollowUp(board: board, log: log)
+        await hold("write-result", log: log)
+        log("DONE")
+    }
+
+    /// The quick bar with text on the clipboard, then one action or a typed request.
+    private func runQuickBar(_ what: String, clipboard: String?, log: @escaping (String) -> Void) async {
+        defer { NSApp.terminate(nil) }
+        guard let model, model.activeModelId != nil else { log("ERROR no model installed"); return }
+        let t0 = Date()
+        do { try await model.ensureEngine() } catch { log("ERROR engine \(error.localizedDescription)"); return }
+        log(String(format: "INFO engine ready in %.1fs", Date().timeIntervalSince(t0)))
+        let board = PasteboardBackup()
+        defer { board.restore() }
+        if let clipboard {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(clipboard, forType: .string)
+            board.noteOurs()
+        }
+        openQuickBar()
+        try? await Task.sleep(for: .seconds(0.6))
+        log("INFO quick open clip=\(clipText.map { "\(ReadText.words($0)) words" } ?? "none") useClip=\(useClip) panel=\(panel.map { NSStringFromRect($0.frame) } ?? "-") screen=\(NSScreen.main.map { NSStringFromRect($0.visibleFrame) } ?? "-")")
+        snapshot("quick-open", log: log)
+        await hold("quick-open", log: log)
+        if let a = TextAction(rawValue: what) { send(.action(a)) } else { draft = what; submit() }
+        await waitForAnswer()
+        try? await Task.sleep(for: .seconds(0.3))
+        logResult("quick-\(what)", board: board, log: log)
+        snapshot("quick-result", log: log)
+        await runFollowUp(board: board, log: log)
+        await hold("quick-result", log: log)
+        log("DONE")
+    }
+
+    /// -TarnQuickBarHotKey probe: can each shortcut in Settings be registered on this Mac?
+    private func runHotKeyProbe(log: (String) -> Void) {
+        for raw in QuickBarShortcut.choices {
+            guard let s = QuickBarShortcut.parse(raw) else { log("FAIL parse \(raw)"); continue }
+            let status = hotKey.register(s)
+            log("HOTKEY \(raw) \(s.display) status=\(status) \(status == noErr ? "registered" : "refused")")
+            hotKey.unregister()
+        }
+        log("DONE")
+    }
+
+    private func mouse(_ type: NSEvent.EventType, at local: CGPoint) {
+        guard let w = overlay, let e = NSEvent.mouseEvent(with: type, location: CGPoint(x: local.x, y: w.frame.height - local.y), modifierFlags: [],
+                                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                          context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
+        w.sendEvent(e)
+    }
+
+    private func key() {
+        guard let w = overlay, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                        windowNumber: w.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a",
+                                                        isARepeat: false, keyCode: 0) else { return }
+        w.sendEvent(e)
+    }
+
+    /// -TarnScreenAskLook YES: the three boxes side by side over different backgrounds, in light
+    /// and dark, for checking the glass. One window, behind everything, redrawn per look.
+    private func runLookSheet(log: @escaping (String) -> Void) async {
+        defer { NSApp.terminate(nil) }
+        guard let model else { return }
+        let busy = UserDefaults.standard.string(forKey: "TarnScreenAskFixture").flatMap { ScreenCapture.load(URL(fileURLWithPath: $0)) }
+        // Three boxes in typical states: just circled, a reply written and copied, the quick bar with copied text.
+        let ask = ScreenAskController(model: model)
+        if let busy, let crop = busy.cropping(to: CGRect(x: 224, y: 368, width: 1632, height: 360)),
+           let a = try? Attachments.image(ScreenCapture.png(crop), name: "Screen capture") {
+            ask.session.add(a, mode: .fresh)
+        }
+        let write = ScreenAskController(model: model)
+        write.session = ScreenAskSession(kind: .write)
+        if let busy, let a = try? Attachments.image(ScreenCapture.png(busy), name: "Window") { write.session.add(a, mode: .fresh, kind: .write) }
+        let q = write.session.submit("", instruction: WriteHere.instruction(.action(.fix)), label: "Fix")
+        let answer = Message(id: newId(), role: .assistant, createdAt: Date(), blocks: [.text("Hi Priya,\n\nThanks for the heads up. Friday works for me, and I will bring the mockups.")], status: .done)
+        write.session.appendAnswer(answer)
+        write.toDeliver.insert(answer.id)
+        write.deliveries[answer.id] = .copied
+        _ = q
+        let quick = ScreenAskController(model: model)
+        quick.session = ScreenAskSession(kind: .quick)
+        quick.clipText = "hey sam, i cant make it tomorow becuase my flight got moved. can we do thrusday instead?"
+        quick.useClip = true
+
+        let size = CGSize(width: 1500, height: 560)
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 0, y: 200), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = .normal
+        let backgrounds: [(String, AnyView)] = [
+            ("busy", busy.map { AnyView(Image(decorative: $0, scale: 2).resizable().aspectRatio(contentMode: .fill)) } ?? AnyView(Color.gray)),
+            ("plain", AnyView(Color(nsColor: .windowBackgroundColor))),
+            ("pixel", AnyView(PixelBackdrop())),
+        ]
+        for dark in [false, true] {
+            for (name, bg) in backgrounds {
+                if name == "pixel" && !dark { continue } // Pixel sky is always dark
+                let content = ZStack(alignment: .topLeading) {
+                    bg.frame(width: size.width, height: size.height).clipped()
+                    HStack(alignment: .top, spacing: 28) {
+                        AskPanelView().environment(ask).frame(width: 400, height: 222)
+                        AskPanelView().environment(write).frame(width: 400, height: 460)
+                        AskPanelView().environment(quick).frame(width: 540, height: 176)
+                    }
+                    .padding(30)
+                }
+                .frame(width: size.width, height: size.height)
+                window.contentView = NSHostingView(rootView: content)
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.orderBack(nil)
+                try? await Task.sleep(for: .seconds(1.2))
+                log("WINDOW look-\(dark ? "dark" : "light")-\(name) \(window.windowNumber)")
+                try? await Task.sleep(for: .seconds(1.6))
+            }
+        }
+        window.orderOut(nil)
+        log("DONE")
+    }
+
+    /// -TarnScreenAskLetGo image.png: the let-go and key-press rules, each through the real
+    /// overlay and its timer with a scripted ⌥⌘ (no model needed).
+    private func runLetGo(_ fixture: String, log: @escaping (String) -> Void) async {
+        defer { NSApp.terminate(nil) }
+        guard let image = ScreenCapture.load(URL(fileURLWithPath: fixture)), let screen = NSScreen.main else { log("ERROR fixture"); return }
+        let frame = ScreenFrame(image: image, screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
+        let center = CGPoint(x: screen.frame.midX, y: screen.frame.midY)
+        let local = CGPoint(x: screen.frame.width / 2, y: screen.frame.height / 2)
+        var passed = 0, failed = 0
+        func check(_ name: String, _ ok: Bool, _ detail: String) {
+            if ok { passed += 1 } else { failed += 1 }
+            log("\(ok ? "PASS" : "FAIL") \(name): \(detail)")
+        }
+        func open(viaChord: Bool = true) async {
+            close()
+            pointerOverride = center
+            simulatedMods = [.option, .command]
+            showOverlay(frame, mode: .fresh, pointer: center, viaChord: viaChord)
+            try? await Task.sleep(for: .seconds(0.4))
+        }
+
+        // 1. Let go without moving: the overlay closes at once.
+        await open()
+        let opened = overlay != nil
+        let t = Date()
+        simulatedMods = []
+        let closed = await until(1) { self.overlay == nil }
+        check("let go before moving closes it", opened && closed && lastOverlayExit == "let go",
+              "opened=\(opened) closed=\(closed) after \(Int(Date().timeIntervalSince(t) * 1000)) ms, reason=\(lastOverlayExit ?? "-")")
+
+        // 2. Let go while the screen is still being captured: it never opens.
+        close()
+        simulatedMods = []
+        showOverlay(frame, mode: .fresh, pointer: center, viaChord: true)
+        check("let go during the capture never shows it", overlay == nil, "reason=\(lastOverlayExit ?? "-")")
+
+        // 3. Moved past the slop, then let go: it stays.
+        await open()
+        pointerOverride = CGPoint(x: center.x + 20, y: center.y)
+        try? await Task.sleep(for: .seconds(0.1))
+        simulatedMods = []
+        try? await Task.sleep(for: .seconds(0.4))
+        check("let go after moving keeps it", overlay != nil, "overlay=\(overlay != nil)")
+
+        // 4. Start a circle while holding, let go mid-circle: the circle still selects.
+        await open()
+        let loop = (0...40).map { i -> CGPoint in
+            let a = Double(i) / 40 * 2 * .pi * 1.05
+            return CGPoint(x: local.x + cos(a) * 120, y: local.y + sin(a) * 80)
+        }
+        mouse(.leftMouseDown, at: loop[0])
+        for (i, p) in loop.dropFirst().enumerated() {
+            try? await Task.sleep(for: .milliseconds(15))
+            mouse(.leftMouseDragged, at: p)
+            if i == 5 { simulatedMods = [] }
+        }
+        mouse(.leftMouseUp, at: loop[loop.count - 1])
+        let selectedOK = await until(2) { self.overlay == nil && self.session.captures.count == 1 && self.panel?.isVisible == true }
+        check("letting go mid-circle still selects", selectedOK, "captures=\(session.captures.count) reason=\(lastOverlayExit ?? "-")")
+
+        // 5. An ordinary key while nothing is drawn closes it.
+        await open()
+        key()
+        let keyClosed = await until(1) { self.overlay == nil }
+        check("a key press before drawing closes it", keyClosed && lastOverlayExit == "key", "reason=\(lastOverlayExit ?? "-")")
+
+        // 6. A key press while drawing doesn't.
+        await open()
+        mouse(.leftMouseDown, at: loop[0])
+        for p in loop.dropFirst().prefix(8) {
+            try? await Task.sleep(for: .milliseconds(15))
+            mouse(.leftMouseDragged, at: p)
+        }
+        key()
+        try? await Task.sleep(for: .seconds(0.2))
+        let survived = overlay != nil
+        for p in loop.dropFirst(9) {
+            try? await Task.sleep(for: .milliseconds(10))
+            mouse(.leftMouseDragged, at: p)
+        }
+        mouse(.leftMouseUp, at: loop[loop.count - 1])
+        let finished = await until(2) { self.overlay == nil && self.session.captures.count == 1 }
+        check("a key press while drawing doesn't close it", survived && finished, "survived=\(survived) selected=\(finished)")
+
+        // 7. A click while holding: the write menu.
+        await open()
+        await clickOverlay(at: local)
+        let wrote = await until(2) { self.session.kind == .write && self.panel?.isVisible == true }
+        check("a click without a drag opens write here", wrote, "kind=\(session.kind) reason=\(lastOverlayExit ?? "-") region=\(lastWriteRegion.map { NSStringFromRect($0) } ?? "-")")
+
+        // 8. A drag of 3 points is still a click; one of 12 points is a stroke, not a click.
+        await open()
+        mouse(.leftMouseDown, at: local)
+        mouse(.leftMouseDragged, at: CGPoint(x: local.x + 3, y: local.y))
+        mouse(.leftMouseUp, at: CGPoint(x: local.x + 3, y: local.y))
+        let jitterClick = await until(2) { self.session.kind == .write }
+        check("3 points of jitter is a click", jitterClick, "kind=\(session.kind)")
+        await open()
+        mouse(.leftMouseDown, at: local)
+        mouse(.leftMouseDragged, at: CGPoint(x: local.x + 6, y: local.y))
+        mouse(.leftMouseUp, at: CGPoint(x: local.x + 6, y: local.y))
+        try? await Task.sleep(for: .seconds(0.5))
+        check("a 6-point drag is neither a click nor a circle", overlay != nil && session.kind == .ask, "overlay=\(overlay != nil) kind=\(session.kind)")
+
+        // 9. Opened from the menu (no keys held): letting go doesn't apply.
+        await open(viaChord: false)
+        simulatedMods = []
+        try? await Task.sleep(for: .seconds(0.5))
+        check("from the menu, no keys held, it stays", overlay != nil, "overlay=\(overlay != nil)")
+        // 1 again, once the app has settled: how long letting go takes to close it.
+        for n in 1...3 {
+            await open()
+            exitTicks = 0
+            let t0 = Date()
+            try? await Task.sleep(for: .seconds(0.6))
+            let rate = Double(exitTicks) / Date().timeIntervalSince(t0)
+            check("the let-go check runs near 60 times a second (run \(n))", rate > 40, String(format: "%.0f per second", rate))
+            let t1 = Date()
+            simulatedMods = []
+            let c1 = await until(1) { self.overlay == nil }
+            check("let go closes it (settled, run \(n))", c1 && Date().timeIntervalSince(t1) < 0.15, "after \(Int(Date().timeIntervalSince(t1) * 1000)) ms")
+        }
+        await open(viaChord: false)
+        check("the 30-second failsafe is unchanged", OverlayFailsafe.timeout == 30 && failsafe != nil, "timeout=\(OverlayFailsafe.timeout) armed=\(failsafe != nil)")
+        close()
+        simulatedMods = nil
+        pointerOverride = nil
+        log("SUMMARY \(passed) passed, \(failed) failed")
         log("DONE")
     }
 }
@@ -790,10 +1658,10 @@ extension ScreenAskController {
             chord.feed(mode == .append ? [.shift, .option, .command] : [.option, .command])
             guard await until(4, { self.overlay != nil }) else { return fail("OVERLAY", "the overlay didn't open (beat \(beat))") }
             mark("overlay\(beat)")
-            chord.feed([]) // keys up once the screen has frozen
             try? await Task.sleep(for: .seconds(0.9))
             mark("draw\(beat)")
-            await drawLoop(loop, seconds: 1.1)
+            // Keys up once the loop has started: letting go before that would cancel (OverlayExit).
+            await drawLoop(loop, seconds: 1.1) { self.chord.feed([]) }
             guard await until(3, { self.overlay == nil && self.panel?.isVisible == true }) else { return fail("PANEL", "no panel after the loop (beat \(beat))") }
             mark("panel\(beat)")
             box("sel\(beat)", lastSelection)
@@ -941,7 +1809,7 @@ extension ScreenAskController {
 
     /// Mouse down, drags and up sent to the overlay window, so the loop goes through the same
     /// SwiftUI DragGesture as a real mouse.
-    private func drawLoop(_ points: [CGPoint], seconds: Double) async {
+    private func drawLoop(_ points: [CGPoint], seconds: Double, started: (() -> Void)? = nil) async {
         guard let w = overlay, let first = points.first, let last = points.last else { return }
         func event(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent? {
             NSEvent.mouseEvent(with: type, location: CGPoint(x: p.x - w.frame.minX, y: p.y - w.frame.minY), modifierFlags: [],
@@ -950,9 +1818,10 @@ extension ScreenAskController {
         }
         if let e = event(.leftMouseDown, first) { w.sendEvent(e) }
         let step = seconds / Double(max(1, points.count - 1))
-        for p in points.dropFirst() {
+        for (i, p) in points.dropFirst().enumerated() {
             try? await Task.sleep(for: .seconds(step))
             if let e = event(.leftMouseDragged, p) { w.sendEvent(e) }
+            if i == 6 { started?() }
         }
         if let e = event(.leftMouseUp, last) { w.sendEvent(e) }
     }

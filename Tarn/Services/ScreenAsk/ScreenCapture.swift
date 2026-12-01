@@ -13,11 +13,16 @@ struct ScreenFrame {
 
     var pixelsPerPoint: CGFloat { screenFrame.width > 0 ? CGFloat(image.width) / screenFrame.width : 1 }
 
+    /// The selected region at the capture's full resolution (text recognition reads this one).
+    func cropImage(_ selection: CGRect) -> CGImage? {
+        guard let rect = ScreenGeometry.cropRect(selection: selection, viewSize: screenFrame.size,
+                                                  imageSize: CGSize(width: image.width, height: image.height)) else { return nil }
+        return image.cropping(to: rect)
+    }
+
     /// The selected region as an image attachment (stored like a pasted screenshot).
     func crop(_ selection: CGRect, name: String) throws -> Attachment {
-        guard let rect = ScreenGeometry.cropRect(selection: selection, viewSize: screenFrame.size,
-                                                  imageSize: CGSize(width: image.width, height: image.height)),
-              let cropped = image.cropping(to: rect) else { throw ToolFailure("That selection is off the screen.") }
+        guard let cropped = cropImage(selection) else { throw ToolFailure("That selection is off the screen.") }
         return try Attachments.image(ScreenCapture.png(cropped), name: name)
     }
 }
@@ -63,9 +68,16 @@ enum ScreenCapture {
         return out as Data
     }
 
-    /// Loads an image file as a frozen "screen" (Debug fixtures).
+    /// Loads an image file as a frozen "screen" (Debug fixtures). Decoded once here: a lazily
+    /// decoded PNG is decoded again on every overlay draw, which stalled the main thread for about
+    /// half a second per overlay (measured). A real capture arrives decoded.
     static func load(_ url: URL) -> CGImage? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(src, 0, nil)
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let lazy = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+        guard let ctx = CGContext(data: nil, width: lazy.width, height: lazy.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return lazy }
+        ctx.draw(lazy, in: CGRect(x: 0, y: 0, width: lazy.width, height: lazy.height))
+        return ctx.makeImage() ?? lazy
     }
 }

@@ -98,7 +98,10 @@ final class AppModel {
         booted = true
         let ask = ScreenAskController(model: self)
         screenAsk = ask
-        if settings.onboarded { ask.apply(enabled: settings.screenAsk) }
+        if settings.onboarded {
+            ask.apply(enabled: settings.screenAsk)
+            ask.applyQuickBar(on: settings.quickBar, shortcut: settings.quickBarShortcut)
+        }
 
         for c in connectors where c.enabled { connect(c) }
         if settings.onboarded {
@@ -125,6 +128,9 @@ final class AppModel {
         if before.autoUpdate != settings.autoUpdate { updater.setAuto(settings.autoUpdate) }
         if before.idleUnloadMinutes != settings.idleUnloadMinutes, case .ready = engineState { Task { try? await ensureEngine() } }
         if before.screenAsk != settings.screenAsk { screenAsk?.apply(enabled: settings.screenAsk) }
+        if before.quickBar != settings.quickBar || before.quickBarShortcut != settings.quickBarShortcut {
+            screenAsk?.applyQuickBar(on: settings.quickBar, shortcut: settings.quickBarShortcut)
+        }
     }
 
     /// Debug runs with -TarnOffline YES skip the launch-time model update check (no network).
@@ -151,6 +157,7 @@ final class AppModel {
 
     func finishOnboarding() {
         update { $0.onboarded = true }
+        screenAsk?.applyQuickBar(on: settings.quickBar, shortcut: settings.quickBarShortcut)
         updater.start(autoUpdate: settings.autoUpdate)
         Task { await checkModelUpdates() }
         if activeModelId != nil { Task { try? await ensureEngine() } }

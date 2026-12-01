@@ -27,6 +27,8 @@ final class ChordMonitor {
     private var activity: NSObjectProtocol?
     /// Debug hooks: a scripted "hand" instead of the real keyboard.
     private var fed: ChordDetector.Mods?
+    /// The scripted modifiers, while a Debug hook holds them (the overlay's let-go check reads it).
+    var fedMods: ChordDetector.Mods? { fed }
 
     func start() {
         guard !running else { return }
