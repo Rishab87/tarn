@@ -438,6 +438,19 @@ struct MemoryTests {
         #expect(told.contains("Already saved from this conversation (don't repeat these):\n- Has a new puppy.\n\nReply with only a JSON array"))
     }
 
+    @Test func chatTitlesAreCleaned() {
+        #expect(ChatTitle.clean("\"Sourdough Starter Basics.\"") == "Sourdough Starter Basics")
+        #expect(ChatTitle.clean("Title: **TCP vs UDP**") == "TCP vs UDP")
+        #expect(ChatTitle.clean("\n\nPhotosynthèse expliquée\n") == "Photosynthèse expliquée")
+        #expect(ChatTitle.clean("<think>x</think>Kyoto Budget Trip") == "Kyoto Budget Trip")
+        // The answer going on instead of a title: the caller keeps the first words of the message.
+        #expect(ChatTitle.clean("Yellow leaves on tomato plants usually point to one of these issues:") == nil)
+        #expect(ChatTitle.clean("") == nil)
+        #expect(!ChatTitle.instruction.contains("\"") && ChatTitle.instruction.contains("at most five words"))
+        #expect(Catalog.model("qwen3.5-2b").map { $0.quality < ChatTitle.continuationQuality } == true)
+        #expect(Catalog.model("qwen3.5-4b").map { $0.quality >= ChatTitle.continuationQuality } == true)
+    }
+
     @Test func memoriesComeInAFixedOrder() {
         // Saved one after another: the dog first, the guitar last.
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)

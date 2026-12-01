@@ -377,7 +377,11 @@ enum WebPrivacy {
         var cut: [Range<String.Index>] = []
         var removed: [String] = []
         for w in words(text, language: language) where blocked.contains(where: { sameTerm((w.word, w.lemma), $0) }) {
-            cut.append(w.range)
+            // "diabetic-friendly" → "friendly": the hyphen goes with the word.
+            var r = w.range
+            if r.upperBound < text.endIndex, text[r.upperBound] == "-" { r = r.lowerBound..<text.index(after: r.upperBound) }
+            else if r.lowerBound > text.startIndex, text[text.index(before: r.lowerBound)] == "-" { r = text.index(before: r.lowerBound)..<r.upperBound }
+            cut.append(r)
             removed.append(String(text[w.range]))
         }
         guard !cut.isEmpty else { return Scrubbed(text: text, removed: [], nothingLeft: false) }

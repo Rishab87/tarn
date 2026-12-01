@@ -340,6 +340,7 @@ struct WebMemoryTests {
         let s = WebPrivacy.withoutMemory("diabetic friendly dinner recipes for accountants", terms: terms, typed: ["dinner ideas?"])
         #expect(s.text == "friendly dinner recipes for")
         #expect(s.removed == ["diabetic", "accountants"])
+        #expect(WebPrivacy.withoutMemory("easy diabetic-friendly dinner recipes", terms: terms, typed: ["dinner?"]).text == "easy friendly dinner recipes")
         // Short words need the same word or dictionary form, never a shared start.
         let t = WebPrivacy.personalTerms(notes: ["Has a cat."])
         #expect(WebPrivacy.withoutMemory("category theory", terms: t, typed: []).removed.isEmpty)

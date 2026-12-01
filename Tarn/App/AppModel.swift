@@ -1384,10 +1384,23 @@ final class AppModel {
     private func nameChat(_ chatId: String) async {
         guard let first = store.chats[chatId]?.messages.first(where: { $0.role == .user }) else { return }
         var title = String(first.text.split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ").prefix(60))
-        if let reply = await continueChat(chatId, instruction: ChatTitle.instruction, maxTokens: 24, temperature: 0.3, label: "title"),
-           let clean = ChatTitle.clean(reply) {
-            title = clean
+        guard case .ready(let id, _) = engineState else { return renameIfNew(chatId, title) }
+        let reply: String?
+        if (Catalog.model(id)?.quality ?? 0) >= ChatTitle.continuationQuality {
+            reply = await continueChat(chatId, instruction: ChatTitle.instruction, maxTokens: 24, temperature: 0.3, label: "title")
+        } else {
+            var body: [String: Any] = ["model": "tarn", "max_tokens": 24, "temperature": 0.3, "stream": false, "messages": [
+                ["role": "system", "content": ChatTitle.ownSystem],
+                ["role": "user", "content": "Title for a conversation that starts with:\n\n\(first.text.prefix(1500))"],
+            ]]
+            if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }
+            reply = try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body)
         }
+        if let reply, let clean = ChatTitle.clean(reply) { title = clean }
+        renameIfNew(chatId, title)
+    }
+
+    private func renameIfNew(_ chatId: String, _ title: String) {
         if store.chats[chatId]?.title == "New chat" { renameChat(chatId, title.isEmpty ? "Untitled chat" : title) }
     }
 

@@ -206,8 +206,16 @@ enum Prompt {
 }
 
 /// The chat's title, asked for as one more turn of the chat itself (AppModel.nameChat), so the
-/// engine reads only that turn.
+/// engine reads only that turn. Models under `continuationQuality` (the 2B) get a prompt of their
+/// own instead: as a turn, the 2B went on with its answer in 1 of 10 chats and lost the topic in
+/// Hindi, and its chat after one turn is small enough (67 MiB saved) to wait in the engine's
+/// cache meanwhile, so the next turn re-reads only its answer.
 enum ChatTitle {
+    static let continuationQuality = 40
+
+    /// For models under `continuationQuality`.
+    static let ownSystem = "You write short titles for conversations. Reply with the title only: 2 to 6 words, no quotes, no punctuation at the end."
+
     static let instruction = "(Note from the app, not the user: write a title for this conversation, at most five words, in the language the user writes in. Reply with the title only: no quotation marks, no punctuation at the end, no tools.)"
 
     /// The first line of the reply without quotes, Markdown or an end stop; nil when nothing usable
@@ -218,6 +226,9 @@ enum ChatTitle {
         var t = line.replacing(/["“”«»„*#`]/, with: "")
             .replacing(/^(?i:title)\s*:\s*/, with: "")
             .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "'‘’")))
+        // A sentence that runs on ("Yellow leaves on tomato plants usually point to one of these
+        // issues:") is the answer going on, not a title.
+        if t.hasSuffix(":") || t.split(whereSeparator: \.isWhitespace).count > 8 { return nil }
         while let last = t.last, ".!。".contains(last) { t.removeLast() }
         t = t.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty, t.count <= 80 else { return nil }
