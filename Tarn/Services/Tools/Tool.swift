@@ -5,6 +5,9 @@ struct ToolContext {
     /// The person's names (account name, names in memory and "about you"), kept out of what
     /// web tools send.
     var names: [String] = []
+    /// What Tarn remembers about the person, kept out of what web tools send unless typed in this
+    /// chat. Empty when Settings lets searches use it.
+    var memory: WebPrivacy.PersonalTerms = WebPrivacy.PersonalTerms()
 }
 
 struct ToolFailure: LocalizedError {

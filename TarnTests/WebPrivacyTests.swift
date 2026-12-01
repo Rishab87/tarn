@@ -313,3 +313,107 @@ struct LocalOnlyTests {
         #expect(found["html.duckduckgo.com"] != nil && found["127.0.0.1"] != nil)
     }
 }
+
+// A made-up profile: none of these people, places or companies are real people's details.
+private let profile = ["My name is Marla Quenby. I live in Leeds and work as an accountant.",
+                       "Lives in Leeds.", "Has type 2 diabetes.", "Works as an accountant at Brightwater Logistics.",
+                       "Wife is named Odette.", "Owns a 2019 Honda City.", "Is a dentist in Kochi."]
+
+@Suite("Web privacy: what Tarn remembers stays out of searches")
+struct WebMemoryTests {
+    private let terms = WebPrivacy.personalTerms(notes: profile)
+
+    @Test func termsArePeopleOrganisationsNounsAndNumbersButNotPlaces() {
+        let words = Set(terms.terms.map(\.word))
+        for w in ["marla", "quenby", "diabetes", "accountant", "brightwater", "logistics", "wife", "odette", "honda", "2019", "dentist"] {
+            #expect(words.contains(w), "\(w)")
+        }
+        // Places stay usable: the tagger's places, and a capitalised word after "in" it didn't know.
+        for w in ["leeds", "kochi"] { #expect(!words.contains(w), "\(w)") }
+        // Verbs, single digits and the way memories are written are not personal.
+        for w in ["lives", "life", "has", "named", "2", "type", "name"] { #expect(!words.contains(w), "\(w)") }
+        #expect(WebPrivacy.personalTerms(notes: []).isEmpty)
+        #expect(WebPrivacy.personalTerms(notes: ["  "]).isEmpty)
+    }
+
+    @Test func matchesByLemmaAndStem() {
+        let s = WebPrivacy.withoutMemory("diabetic friendly dinner recipes for accountants", terms: terms, typed: ["dinner ideas?"])
+        #expect(s.text == "friendly dinner recipes for")
+        #expect(s.removed == ["diabetic", "accountants"])
+        // Short words need the same word or dictionary form, never a shared start.
+        let t = WebPrivacy.personalTerms(notes: ["Has a cat."])
+        #expect(WebPrivacy.withoutMemory("category theory", terms: t, typed: []).removed.isEmpty)
+        #expect(WebPrivacy.withoutMemory("cats near me", terms: t, typed: []).removed == ["cats"])
+    }
+
+    @Test func whatThePersonTypedStays() {
+        // Typed in this chat, in any form: theirs to search for.
+        let s = WebPrivacy.withoutMemory("gift ideas for wife Odette", terms: terms, typed: ["What should I get my wife for her birthday?"])
+        #expect(s.text == "gift ideas for wife")
+        #expect(s.removed == ["Odette"])
+        let typed = WebPrivacy.withoutMemory("Odette Quenby Leeds", terms: terms, typed: ["Search for Odette Quenby please"])
+        #expect(typed.removed.isEmpty && typed.text == "Odette Quenby Leeds")
+        let diabetic = WebPrivacy.withoutMemory("diabetes friendly desserts", terms: terms, typed: ["I'm diabetic, any desserts?"])
+        #expect(diabetic.removed.isEmpty)
+    }
+
+    @Test func placesGoThroughForLocalQuestions() {
+        #expect(WebPrivacy.withoutMemory("weather Leeds tomorrow", terms: terms, typed: ["What's the weather tomorrow?"]).text == "weather Leeds tomorrow")
+        #expect(WebPrivacy.withoutMemory("diabetes doctor near Leeds", terms: terms, typed: ["Find a doctor nearby"]).text == "doctor near Leeds")
+    }
+
+    @Test func onlyRememberedWordsLeftNothingIsSent() {
+        let s = WebPrivacy.withoutMemory("Brightwater Logistics accountant", terms: terms, typed: ["Find my work profile"])
+        #expect(s.nothingLeft && s.text.isEmpty)
+    }
+
+    @Test func noMemoriesNoChange() {
+        let s = WebPrivacy.withoutMemory("accountant jobs Leeds", terms: WebPrivacy.PersonalTerms(), typed: [])
+        #expect(s == WebPrivacy.Scrubbed(text: "accountant jobs Leeds", removed: [], nothingLeft: false))
+    }
+
+    @Test func searchSaysWhatWasLeftOutAndShowsWhatItSends() async throws {
+        let ctx = ToolContext(chat: chat([userMessage("Any dinner ideas?")]), names: ["Marla", "Quenby"], memory: terms)
+        let args: [String: Any] = ["query": "type 2 diabetes dinner ideas for Marla"]
+        let sent = WebSearchTool.outgoing(args, ctx)
+        #expect(sent.text == "type 2 dinner ideas for")
+        #expect(sent.removed == ["Marla"])
+        #expect(sent.fromMemory == ["diabetes"])
+        #expect(WebSearchTool().label(args, ctx) == "Searched the web for “type 2 dinner ideas for”")
+        let note = WebPrivacy.leftOutNote(sent.fromMemory)
+        #expect(note.contains("diabetes") && note.contains("ask the user"))
+        // Nothing left: not sent, and the model is told why in one line it can act on.
+        let none = ToolContext(chat: chat([userMessage("Find my work profile")]), names: [], memory: terms)
+        let result = try await WebSearchTool().run(["query": "Brightwater Logistics accountant"], none)
+        #expect(result.hasPrefix(WebSearchTool.notSent))
+        #expect(result.contains("Brightwater, Logistics, accountant"))
+        #expect(WebSearchTool().label(["query": "Brightwater Logistics accountant"], none).hasPrefix("Didn’t search"))
+    }
+
+    @Test func addressWithRememberedWordsIsRefused() {
+        let c = chat([userMessage("Find an accountant job board")])
+        let d = WebPrivacy.openDecision("https://jobs.example/search?employer=Brightwater+Logistics", chat: c, names: [], memory: terms)
+        #expect(d == .refuse(WebPrivacy.refusedFromMemory(["Brightwater", "Logistics"])))
+        // A place, or words the person typed: the card as before.
+        #expect(WebPrivacy.openDecision("https://weather.example/leeds", chat: c, names: [], memory: terms) == .ask("https://weather.example/leeds"))
+        #expect(WebPrivacy.openDecision("https://jobs.example/accountant", chat: c, names: [], memory: terms) == .ask("https://jobs.example/accountant"))
+        // Without the setting, memory doesn't count.
+        #expect(WebPrivacy.openDecision("https://jobs.example/search?employer=Brightwater+Logistics", chat: c, names: []) == .ask("https://jobs.example/search?employer=Brightwater+Logistics"))
+    }
+
+    @Test func settingIsOnUnlessTurnedOff() throws {
+        #expect(AppSettings().keepMemoryOutOfSearches)
+        let off = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"keepMemoryOutOfSearches": false}"#.utf8))
+        #expect(!off.keepMemoryOutOfSearches)
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(old.keepMemoryOutOfSearches == AppSettings().keepMemoryOutOfSearches)
+    }
+
+    @Test func otherLanguages() {
+        // German is tagged by macOS out of the box: the job and the employer go, the city stays.
+        let de = WebPrivacy.personalTerms(notes: ["Arbeitet als Krankenpfleger bei der Firma Lindqvist in München."])
+        let words = Set(de.terms.map(\.word))
+        #expect(words.contains("krankenpfleger"))
+        #expect(!words.contains("münchen"))
+    }
+}

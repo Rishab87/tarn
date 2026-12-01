@@ -895,6 +895,19 @@ final class AppModel {
         WebPrivacy.knownNames(fullName: NSFullUserName(), shortName: NSUserName(), notes: [settings.aboutYou] + memories.map(\.text))
     }
 
+    @ObservationIgnored private var memoryTermsCache: (key: [String], terms: WebPrivacy.PersonalTerms)?
+
+    /// What Tarn remembers about the person, as words to keep out of searches (empty when
+    /// Settings lets searches use it). Read again only when memories or "about you" change.
+    private var memoryTerms: WebPrivacy.PersonalTerms {
+        guard settings.keepMemoryOutOfSearches else { return WebPrivacy.PersonalTerms() }
+        let notes = [settings.aboutYou] + (settings.memoryEnabled ? memories.map(\.text) : [])
+        if let c = memoryTermsCache, c.key == notes { return c.terms }
+        let terms = WebPrivacy.personalTerms(notes: notes)
+        memoryTermsCache = (notes, terms)
+        return terms
+    }
+
     private func availableTools(_ chat: Chat) -> [Tool] {
         var tools: [Tool] = []
         if settings.webSearch { tools += [WebSearchTool(), FetchPageTool()] }
@@ -1249,7 +1262,7 @@ final class AppModel {
         if !raw.isEmpty {
             if let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] { args = obj } else { parseError = true }
         }
-        let ctx = store.chats[chatId].map { ToolContext(chat: $0, names: knownNames) }
+        let ctx = store.chats[chatId].map { ToolContext(chat: $0, names: knownNames, memory: memoryTerms) }
         var block = ToolBlock(id: blockId, name: call.name, label: tool.map { t in ctx.map { t.label(args, $0) } ?? t.label(args) } ?? "Tried to use \(call.name)", args: call.args, status: .running)
         func save(_ b: ToolBlock) {
             setMessage(chatId, messageId) { m in

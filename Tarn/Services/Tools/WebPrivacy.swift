@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 /// What leaves the Mac when Tarn searches the web or opens a page, and the rules that keep the
 /// person's own details out of it. The model writes the searches and addresses, and its prompt
@@ -54,6 +55,8 @@ enum WebPrivacy {
         var removed: [String]
         /// Only personal details (and filler words) were in it: send nothing.
         var nothingLeft: Bool
+        /// Words left out because they came from what Tarn remembers, not from this chat.
+        var fromMemory: [String] = []
     }
 
     private static func regex(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {
@@ -178,6 +181,179 @@ enum WebPrivacy {
         chat.messages.filter { $0.role == .user }.map(\.text)
     }
 
+    // MARK: What Tarn remembers
+
+    /// Words from the person's memories and "about you" that searches leave out unless the person
+    /// typed them in this chat (Settings: "Keep what Tarn remembers about you out of web searches").
+    /// A model of any size sees those notes in its prompt, and a small one copies them into
+    /// searches (in a check, the 2B sent a health condition, a job and an employer).
+    struct PersonalTerms: Equatable, Sendable {
+        struct Term: Hashable, Sendable {
+            /// The word as written, in lower case.
+            var word: String
+            /// Its dictionary form ("finals" → "final"), in lower case; the word itself when unknown.
+            var lemma: String
+        }
+        var terms: [Term] = []
+        /// The language the notes were read in, for reading searches the same way.
+        var language: String? = nil
+        var isEmpty: Bool { terms.isEmpty }
+    }
+
+    /// A word read by NLTagger.
+    struct Word {
+        var range: Range<String.Index>
+        var word: String
+        var lemma: String
+        var lexical: NLTag?
+        var name: NLTag?
+    }
+
+    /// Nouns that say nothing about anyone: the way memories are written ("The user's name is …").
+    private static let plainNouns: Set<String> = ["user", "users", "person", "people", "name", "names", "thing", "things", "something",
+                                                  "anything", "everything", "lot", "way", "kind", "sort", "type", "part", "bit"]
+
+    /// Whether macOS can tell nouns and names apart in this language (English, German and a few
+    /// others out of the box; more after macOS downloads their language files).
+    static func canTag(_ language: NLLanguage) -> Bool {
+        let schemes = NLTagger.availableTagSchemes(for: .word, language: language)
+        return schemes.contains(.lexicalClass) && schemes.contains(.nameType)
+    }
+
+    /// The words of `text`, tagged in `language` (detected when nil).
+    static func words(_ text: String, language: NLLanguage?) -> [Word] {
+        let tagger = NLTagger(tagSchemes: [.nameType, .lexicalClass, .lemma])
+        tagger.string = text
+        if let language { tagger.setLanguage(language, range: text.startIndex..<text.endIndex) }
+        var out: [Word] = []
+        tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .lexicalClass, options: [.omitWhitespace, .omitPunctuation, .omitOther]) { tag, r in
+            let w = String(text[r])
+            guard w.contains(where: { $0.isLetter || $0.isNumber }) else { return true }
+            let lemma = tagger.tag(at: r.lowerBound, unit: .word, scheme: .lemma).0?.rawValue.lowercased()
+            let name = tagger.tag(at: r.lowerBound, unit: .word, scheme: .nameType).0
+            out.append(Word(range: r, word: w.lowercased(), lemma: (lemma?.isEmpty == false ? lemma : nil) ?? w.lowercased(), lexical: tag, name: name))
+            return true
+        }
+        return out
+    }
+
+    /// The language of these notes when macOS can tag it, else nil.
+    static func taggableLanguage(_ text: String) -> NLLanguage? {
+        let r = NLLanguageRecognizer()
+        r.processString(text)
+        guard let lang = r.dominantLanguage, canTag(lang) else { return nil }
+        return lang
+    }
+
+    /// People, organisations, nouns and numbers (two digits or more) in the person's notes. Places
+    /// are left alone: the search site sees roughly where the person is from their internet
+    /// address anyway, and without the town weather and "near me" questions stop working.
+    /// A language macOS can't tag counts every word of three letters or more, so nothing slips
+    /// through, at the cost of more words left out (and places with them).
+    static func personalTerms(notes: [String]) -> PersonalTerms {
+        let notes = notes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !notes.isEmpty else { return PersonalTerms() }
+        let language = taggableLanguage(notes.joined(separator: "\n"))
+        var seen = Set<PersonalTerms.Term>()
+        var terms: [PersonalTerms.Term] = []
+        func add(_ word: String, _ lemma: String) {
+            let t = PersonalTerms.Term(word: word, lemma: lemma)
+            if seen.insert(t).inserted { terms.append(t) }
+        }
+        for note in notes {
+            for sentence in sentences(note) {
+                let all = words(sentence, language: language)
+                // Memories are written without a subject ("Lives in Leeds."), which reads "Lives" as
+                // a noun. A word counts as a noun only if it is one in "He lives in Leeds." too.
+                var nounToo = Array(repeating: true, count: all.count)
+                if language == .english {
+                    let other = Array(words("He " + lowerFirst(sentence), language: .english).dropFirst())
+                    if other.map(\.word) == all.map(\.word) { nounToo = other.map { $0.lexical == .noun } }
+                }
+                for (i, w) in all.enumerated() {
+                    let digits = w.word.filter(\.isNumber).count
+                    if w.word.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," }) {
+                        if digits >= 2 { add(w.word, w.word) }
+                        continue
+                    }
+                    guard let language else {
+                        if w.word.count >= 3 { add(w.word, w.lemma) }
+                        continue
+                    }
+                    if w.name == .placeName { continue }
+                    if w.name == .personalName || w.name == .organizationName { add(w.word, w.word); continue }
+                    // A capitalised word right after "in", "from" or "near" is a place the tagger
+                    // didn't know ("Is a dentist in Kochi.").
+                    if language == .english, i > 0, ["in", "from", "near"].contains(all[i - 1].word),
+                       let first = sentence[w.range].first, first.isUppercase { continue }
+                    if w.lexical == .noun, nounToo[i], !plainNouns.contains(w.word), !plainNouns.contains(w.lemma) { add(w.word, w.lemma) }
+                }
+            }
+        }
+        return PersonalTerms(terms: terms, language: language?.rawValue)
+    }
+
+    private static func sentences(_ text: String) -> [String] {
+        var out: [String] = []
+        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .bySentences) { s, _, _, _ in
+            if let s = s?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { out.append(s) }
+        }
+        return out.isEmpty ? [text] : out
+    }
+
+    /// "Lives in Leeds" → "lives in Leeds"; a name or an acronym at the start stays as it is.
+    private static func lowerFirst(_ s: String) -> String {
+        guard let first = s.split(separator: " ").first, first.count > 1,
+              first.dropFirst().allSatisfy({ $0.isLowercase || !$0.isLetter }) else { return s }
+        let probe = words(s, language: .english).first
+        if probe?.name == .personalName || probe?.name == .placeName || probe?.name == .organizationName { return s }
+        return s.prefix(1).lowercased() + s.dropFirst()
+    }
+
+    /// The same word: same spelling or dictionary form, or for longer words a shared stem
+    /// ("diabetic" and "diabetes", "accountants" and "accountant").
+    static func sameTerm(_ a: (word: String, lemma: String), _ t: PersonalTerms.Term) -> Bool {
+        if a.word == t.word || a.word == t.lemma || a.lemma == t.word || a.lemma == t.lemma { return true }
+        let x = Array(a.word), y = Array(t.word)
+        let shorter = min(x.count, y.count)
+        guard shorter >= 6 else { return false }
+        var common = 0
+        while common < shorter, x[common] == y[common] { common += 1 }
+        return common >= max(6, shorter - 2)
+    }
+
+    /// Takes words that came from what Tarn remembers out of text about to leave the Mac, unless
+    /// the person typed them in this chat. `removed` lists them as they were written.
+    static func withoutMemory(_ text: String, terms: PersonalTerms, typed: [String]) -> Scrubbed {
+        guard !terms.isEmpty, !text.isEmpty else { return Scrubbed(text: text, removed: [], nothingLeft: false) }
+        let hint = terms.language.map(NLLanguage.init(rawValue:))
+        let typedText = typed.joined(separator: "\n")
+        let language = taggableLanguage(typedText + "\n" + text) ?? hint
+        let typedWords = words(typedText, language: language).map { (word: $0.word, lemma: $0.lemma) }
+        // Terms the person typed in this chat are theirs to search for.
+        let blocked = terms.terms.filter { t in !typedWords.contains { sameTerm($0, t) } }
+        guard !blocked.isEmpty else { return Scrubbed(text: text, removed: [], nothingLeft: false) }
+        var cut: [Range<String.Index>] = []
+        var removed: [String] = []
+        for w in words(text, language: language) where blocked.contains(where: { sameTerm((w.word, w.lemma), $0) }) {
+            cut.append(w.range)
+            removed.append(String(text[w.range]))
+        }
+        guard !cut.isEmpty else { return Scrubbed(text: text, removed: [], nothingLeft: false) }
+        var s = text
+        for r in cut.reversed() { s.replaceSubrange(r, with: " ") }
+        s = tidy(s)
+        let left = s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        let useful = left.contains { $0.count >= 2 && !filler.contains(String($0)) }
+        var seen = Set<String>()
+        return Scrubbed(text: useful ? s : "", removed: removed.filter { seen.insert($0.lowercased()).inserted }, nothingLeft: !useful)
+    }
+
+    /// One line for the model, in the tool result, when words from memory were left out.
+    static func leftOutNote(_ words: [String]) -> String {
+        "Left out of the search because they come from what you remember about the user, not from this chat: \(words.joined(separator: ", ")). If one of them matters for the answer, ask the user."
+    }
+
     // MARK: Addresses
 
     private static let trackingNames: Set<String> = [
@@ -268,13 +444,21 @@ enum WebPrivacy {
 
     static let refusedAddress = "Not opened: that address contains personal details (a name, email address, phone number or long number) that the user didn’t type. Don’t put personal details in addresses. Open links exactly as they appear in the search results or in the user’s message."
 
-    /// Whether `fetch_page` may open this address straight away.
-    static func openDecision(_ raw: String, chat: Chat, names: [String]) -> OpenDecision {
+    static func refusedFromMemory(_ words: [String]) -> String {
+        "Not opened: the address has words from what you remember about the user (\(words.joined(separator: ", "))) that they didn’t type in this chat. If one of them matters, ask the user. Open links exactly as they appear in the search results or in the user’s message."
+    }
+
+    /// Whether `fetch_page` may open this address straight away. `memory` is what Tarn remembers
+    /// about the person, when it must stay out (empty otherwise).
+    static func openDecision(_ raw: String, chat: Chat, names: [String], memory: PersonalTerms = PersonalTerms()) -> OpenDecision {
         let url = withoutTracking(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         if let key = comparable(url), givenAddresses(chat).contains(key) { return .open(url) }
         guard comparable(url) != nil else { return .open(url) }  // not a web address: NetGuard says so
-        let check = scrub(addressWords(url), names: names, typed: typed(chat))
+        let words = addressWords(url)
+        let check = scrub(words, names: names, typed: typed(chat))
         if !check.removed.isEmpty { return .refuse(refusedAddress) }
+        let remembered = withoutMemory(words, terms: memory, typed: typed(chat))
+        if !remembered.removed.isEmpty { return .refuse(refusedFromMemory(remembered.removed)) }
         return .ask(url)
     }
 

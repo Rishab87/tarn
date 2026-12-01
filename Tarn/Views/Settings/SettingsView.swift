@@ -46,6 +46,11 @@ private struct GeneralPane: View {
                     Text("Search the web when needed")
                     Text("For news, prices and anything recent. Only the search words go to DuckDuckGo, and the addresses of pages Tarn opens go to those websites, never your chats, files or memory. Names, email addresses and phone numbers are taken out of searches, and Tarn opens a link it wasn’t given only after you agree.")
                 }
+                Toggle(isOn: Binding(get: { model.settings.keepMemoryOutOfSearches }, set: { v in model.update { $0.keepMemoryOutOfSearches = v } })) {
+                    Text("Keep what Tarn remembers about you out of web searches")
+                    Text("Words from your memories and About you are left out unless you type them in the chat. Places stay in.")
+                }
+                .disabled(!model.settings.webSearch)
                 Toggle(isOn: Binding(get: { model.settings.thinking }, set: { v in model.update { $0.thinking = v } })) {
                     Text("Think before answering")
                     Text("Slower, but better at tricky questions, maths and planning.")
