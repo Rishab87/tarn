@@ -71,6 +71,12 @@ final class ScreenAskController {
         chord.onChord = { [weak self] mode in Task { await self?.begin(mode) } }
     }
 
+    // MARK: Quick bar
+
+    /// Opens Tarn's small box with no picture, from the global shortcut or the menu bar: ask
+    /// anything, or act on the text that was just copied. (Placeholder until the quick bar lands.)
+    func openQuickBar() {}
+
     // MARK: Listening and permissions
 
     func refreshPermissions() {

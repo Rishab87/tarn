@@ -961,3 +961,43 @@ struct PixelSkyTests {
     }
 }
 
+@Suite("Outside the chat window")
+struct OutsideTests {
+    @Test func everyActionHasItsWords() {
+        for action in TextAction.allCases {
+            #expect(!action.label.isEmpty && !action.symbol.isEmpty)
+            #expect(action.instruction(language: "Hindi").count > 20)
+        }
+        #expect(TextAction.translate.instruction(language: "Hindi").contains("Hindi"))
+        // Text meant for another app must come back bare, with nothing around it.
+        #expect(TextAction.allCases.filter(\.producesText).allSatisfy { $0.instruction().contains("Reply with only") || $0 == .continueWriting })
+        #expect(TextAction.custom("Make it rhyme", producesText: true).contains("Reply with only"))
+        #expect(TextAction.custom("What is this?", producesText: false) == "What is this?")
+    }
+
+    @Test func readsTheTextInAPicture() async {
+        // Draw two lines of text into a picture and read them back.
+        let size = NSSize(width: 520, height: 140)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 28), .foregroundColor: NSColor.black]
+            ("Invoice 4471" as NSString).draw(at: NSPoint(x: 20, y: 80), withAttributes: attrs)
+            ("Total due 250 dollars" as NSString).draw(at: NSPoint(x: 20, y: 30), withAttributes: attrs)
+            return true
+        }
+        let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        let text = await TextRecognition.read(cg)
+        let lines = text.split(separator: "\n").map(String.init)
+        #expect(lines.count == 2)
+        #expect(lines.first?.contains("4471") == true)
+        #expect(lines.last?.contains("250") == true)
+    }
+
+    @Test func newSettingsHaveSafeDefaults() throws {
+        let s = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(s.pasteForMe == false && s.autoRename == false && s.watchedFolders.isEmpty)
+        #expect(s.quickBar && s.menuBarIcon && s.quickBarShortcut == "option+space")
+    }
+}
+

@@ -60,6 +60,19 @@ struct AppSettings: Codable, Equatable {
     /// Hold ⌥⌘ anywhere to circle part of the screen and ask about it. Off until the user turns
     /// it on, because macOS asks for Screen Recording (the rule: on by default only if nothing is asked).
     var screenAsk = false
+    /// After Tarn writes something for another app, press ⌘V there itself (TextDelivery). macOS
+    /// requires the Accessibility permission for that, so it is off until the person turns it on.
+    var pasteForMe = false
+    /// A shortcut that opens Tarn's quick bar from any app. `quickBarShortcut` is modifiers and a
+    /// key joined by "+", for example "option+space".
+    var quickBar = true
+    var quickBarShortcut = "option+space"
+    /// A small icon in the menu bar while Tarn is running.
+    var menuBarIcon = true
+    /// Folders Tarn keeps searchable, as paths. Empty until the person adds one.
+    var watchedFolders: [String] = []
+    /// Rename new screenshots and downloads in the watched folders by what is in them.
+    var autoRename = false
     var water = WaterStats()
 
     init() {}
@@ -80,6 +93,12 @@ struct AppSettings: Codable, Equatable {
         memoryGuard = (try? c.decode(Bool.self, forKey: .memoryGuard)) ?? d.memoryGuard
         memoryEnabled = (try? c.decode(Bool.self, forKey: .memoryEnabled)) ?? d.memoryEnabled
         screenAsk = (try? c.decode(Bool.self, forKey: .screenAsk)) ?? d.screenAsk
+        pasteForMe = (try? c.decode(Bool.self, forKey: .pasteForMe)) ?? d.pasteForMe
+        quickBar = (try? c.decode(Bool.self, forKey: .quickBar)) ?? d.quickBar
+        quickBarShortcut = (try? c.decode(String.self, forKey: .quickBarShortcut)) ?? d.quickBarShortcut
+        menuBarIcon = (try? c.decode(Bool.self, forKey: .menuBarIcon)) ?? d.menuBarIcon
+        watchedFolders = (try? c.decode([String].self, forKey: .watchedFolders)) ?? d.watchedFolders
+        autoRename = (try? c.decode(Bool.self, forKey: .autoRename)) ?? d.autoRename
         var w = (try? c.decode(WaterStats.self, forKey: .water)) ?? d.water
         if w.answers < 0 || !w.ml.isFinite || w.ml < 0 { w = WaterStats() }
         water = w

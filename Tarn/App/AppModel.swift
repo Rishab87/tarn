@@ -145,6 +145,10 @@ final class AppModel {
         }
     }
 
+    /// Opens the Files window: tidy a folder, or find a file in plain words. (Placeholder until
+    /// the files work lands.)
+    func showFilesWindow() {}
+
     func finishOnboarding() {
         update { $0.onboarded = true }
         updater.start(autoUpdate: settings.autoUpdate)
