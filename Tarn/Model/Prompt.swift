@@ -184,3 +184,23 @@ enum Prompt {
         return [sys] + history[start...]
     }
 }
+
+/// The chat's title, asked for as one more turn of the chat itself (AppModel.nameChat), so the
+/// engine reads only that turn.
+enum ChatTitle {
+    static let instruction = "(Note from the app, not the user: write a title for this conversation, at most five words, in the language the user writes in. Reply with the title only: no quotation marks, no punctuation at the end, no tools.)"
+
+    /// The first line of the reply without quotes, Markdown or an end stop; nil when nothing usable
+    /// came back (the caller keeps the first words of the message).
+    static func clean(_ reply: String) -> String? {
+        let line = reply.replacing(/(?s)<think>.*?<\/think>/, with: "")
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        var t = line.replacing(/["“”«»„*#`]/, with: "")
+            .replacing(/^(?i:title)\s*:\s*/, with: "")
+            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "'‘’")))
+        while let last = t.last, ".!。".contains(last) { t.removeLast() }
+        t = t.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, t.count <= 80 else { return nil }
+        return t
+    }
+}

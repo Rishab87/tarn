@@ -135,7 +135,8 @@ enum LLM {
     }
 
     /// One short non-streaming completion (used for chat titles).
-    static func complete(baseURL: URL, apiKey: String, body: [String: Any]) async throws -> String {
+    /// `timings` gets llama-server's own timings for the request (prompt_n, cache_n, prompt_ms, …).
+    static func complete(baseURL: URL, apiKey: String, body: [String: Any], timings: (([String: Any]) -> Void)? = nil) async throws -> String {
         try requireLocal(baseURL)
         var req = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"), timeoutInterval: 30)
         req.httpMethod = "POST"
@@ -144,6 +145,7 @@ enum LLM {
         req.httpBody = try encode(body)
         let (data, _) = try await URLSession.shared.data(for: req)
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        if let t = json?["timings"] as? [String: Any] { timings?(t) }
         let msg = ((json?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String
         return msg ?? ""
     }

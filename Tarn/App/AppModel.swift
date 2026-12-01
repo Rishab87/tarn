@@ -1173,10 +1173,7 @@ final class AppModel {
         // The 2B model saves too much noise (measured: 5 wrong saves in 21 test messages), so it only
         // saves facts when it calls `remember` itself.
         guard !usedTool, (Catalog.model(id)?.quality ?? 0) >= 40, MemoryExtraction.worthChecking(user.text) else { return }
-        var body: [String: Any] = ["model": "tarn", "max_tokens": 160, "temperature": 0.1, "stream": false,
-                                   "messages": MemoryExtraction.prompt(userText: user.text, known: memories)]
-        if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }
-        guard let reply = try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body) else { return }
+        guard let reply = await continueChat(chatId, instruction: MemoryExtraction.instruction, maxTokens: 160, temperature: 0.1, label: "memory") else { return }
         var saved: [String] = []
         for fact in MemoryExtraction.parse(reply) {
             guard let clean = MemoryStore.normalize(fact) else { continue }
@@ -1317,24 +1314,54 @@ final class AppModel {
         save(block)
     }
 
+    /// The chat's request as its last turn sent it: the same system text, tools and history, so a
+    /// request that adds one turn after it (the title, the memory check) reads only that turn and
+    /// leaves the chat in the engine's single slot. A request with a prompt of its own would push
+    /// the chat out, and the engine's in-memory copy of old prompts (`--cache-ram`) is too small
+    /// to keep a chat's saved state (265 MiB for the 9B after one turn), so the next turn would
+    /// read the whole chat again. Nil when the engine isn't ready.
+    private func continuation(_ chatId: String) -> (messages: [[String: Any]], tools: [[String: Any]])? {
+        guard case .ready(_, let ctx) = engineState, let chat = store.chats[chatId] else { return nil }
+        let tools = availableTools(chat)
+        let defs = tools.map(\.definition)
+        let toolsLen = (try? JSONSerialization.data(withJSONObject: defs).count) ?? 0
+        let system = Prompt.system(chat: chat, settings: settings, toolNames: Set(tools.map(\.name)), skills: Skills.enabled(), memories: memories)
+        let attachmentChars = Int(Double(ctx) * Prompt.charsPerToken * 0.45)
+        let history = Prompt.history(chat.liveMessages, keepFull: 2, attachmentChars: attachmentChars, timeNotes: true)
+        let budget = Prompt.budget(contextTokens: ctx).budget
+        return (Prompt.fit(system: system, history: history, toolsJSONLength: toolsLen, budget: budget), defs)
+    }
+
+    /// One short request that continues the chat with an instruction from the app: thinking off,
+    /// and the chat's tools listed (so its prompt stays the same) but never run.
+    private func continueChat(_ chatId: String, instruction: String, maxTokens: Int, temperature: Double, label: String) async -> String? {
+        guard case .ready(let id, _) = engineState, let (messages, defs) = continuation(chatId) else { return nil }
+        var body: [String: Any] = ["model": "tarn", "max_tokens": maxTokens, "temperature": temperature, "stream": false, "cache_prompt": true,
+                                   "messages": messages + [["role": "user", "content": instruction]]]
+        if !defs.isEmpty {
+            body["tools"] = defs
+            body["tool_choice"] = "auto"
+            body["parallel_tool_calls"] = false
+        }
+        if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }
+        engine.markActive()
+        defer { engine.markActive() }
+        #if DEBUG
+        let log: (([String: Any]) -> Void)? = { [weak self] t in
+            self?.tourLog(String(format: "READ %@ prompt=%d cached=%d %.2fs", label, t["prompt_n"] as? Int ?? -1, t["cache_n"] as? Int ?? -1, (t["prompt_ms"] as? Double ?? 0) / 1000))
+        }
+        #else
+        let log: (([String: Any]) -> Void)? = nil
+        #endif
+        return try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body, timings: log)
+    }
+
     private func nameChat(_ chatId: String) async {
         guard let first = store.chats[chatId]?.messages.first(where: { $0.role == .user }) else { return }
-        var title = first.text.split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ")
-        title = String(title.prefix(60))
-        if case .ready(let id, _) = engineState {
-            var body: [String: Any] = [
-                "model": "tarn", "max_tokens": 24, "temperature": 0.3, "stream": false,
-                "messages": [
-                    ["role": "system", "content": "You write short titles for conversations. Reply with the title only: 2 to 6 words, no quotes, no punctuation at the end."],
-                    ["role": "user", "content": "Title for a conversation that starts with:\n\n\(first.text.prefix(1500))"],
-                ],
-            ]
-            if Catalog.model(id)?.thinking == .optional { body["chat_template_kwargs"] = ["enable_thinking": false] }
-            if let t = try? await LLM.complete(baseURL: engine.baseURL, apiKey: engine.apiKey, body: body) {
-                let clean = t.replacing(/(?s)<think>.*?<\/think>/, with: "").replacing(/["“”*#]/, with: "")
-                    .split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-                if !clean.isEmpty, clean.count <= 80 { title = clean.hasSuffix(".") || clean.hasSuffix("!") ? String(clean.dropLast()) : clean }
-            }
+        var title = String(first.text.split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ").prefix(60))
+        if let reply = await continueChat(chatId, instruction: ChatTitle.instruction, maxTokens: 24, temperature: 0.3, label: "title"),
+           let clean = ChatTitle.clean(reply) {
+            title = clean
         }
         if store.chats[chatId]?.title == "New chat" { renameChat(chatId, title.isEmpty ? "Untitled chat" : title) }
     }

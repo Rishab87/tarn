@@ -93,9 +93,32 @@ enum MemoryStore {
     }
 }
 
-/// Background memory extraction: after each answer, a short local prompt pulls durable facts
-/// out of what the user just said.
+/// Background memory extraction: after each answer, one more turn of the chat (AppModel's
+/// memory check) pulls durable facts out of what the user just said. As a turn of the chat, the
+/// engine reads only that turn and the chat stays in its slot for the next message.
 enum MemoryExtraction {
+    static let instruction = """
+    (Note from the app, not the user. Don't answer it as part of the conversation. Look only at the user's last message above and pull out lasting facts about the user that would help in future, unrelated conversations. Users often mention these in passing while asking for something else, so look inside requests and questions too.
+
+    Worth saving: name, city or country, job, studies and exams, family members and pets (with names), health conditions, allergies and diet, hobbies and skills they are learning, things they own that they ask about (car, phone), language and style preferences, long-running goals and projects.
+    Not worth saving: the request itself, passing moods ("I'm tired today"), one-off tasks, anything you already remember about the user, anything from your own answers, files, images or search results, and secrets (passwords, card or account numbers, exact addresses, ID numbers).
+
+    Examples:
+    User: My son Kabir has a cricket match Saturday, what should I pack for him?
+    ["Has a son named Kabir who plays cricket."]
+    User: Translate this to French: good morning
+    []
+    User: I'm a dentist in Kochi and I want to post more on Instagram, ideas?
+    ["Is a dentist in Kochi.", "Wants to grow their Instagram presence."]
+    User: I'm bored, tell me a joke
+    []
+    User: Please call me Sam, and I'm studying for my CA finals in May.
+    ["Prefers to be called Sam.", "Is studying for CA finals in May."]
+
+    Reply with only a JSON array of short third-person sentences, or [] if there is nothing new.)
+    """
+
+
     static func prompt(userText: String, known: [MemoryItem]) -> [[String: Any]] {
         let knownList = known.prefix(30).map { "- \($0.text)" }.joined(separator: "\n")
         let system = """
