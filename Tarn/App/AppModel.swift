@@ -837,6 +837,13 @@ final class AppModel {
                         body["chat_template_kwargs"] = kwargs
                     }
                     engine.markActive()
+                    #if DEBUG
+                    if UserDefaults.standard.bool(forKey: "TarnDumpRequests"), let data = try? JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys]) {
+                        let dir = Paths.data.appendingPathComponent("requests")
+                        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                        try? data.write(to: dir.appendingPathComponent(String(format: "%.3f.json", Date().timeIntervalSince1970)))
+                    }
+                    #endif
                     do {
                         try await streamRound(chatId: chatId, messageId: messageId, body: body, calls: &calls, tokens: &tokens, genMs: &genMs)
                         break

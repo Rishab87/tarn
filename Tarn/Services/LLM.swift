@@ -70,6 +70,14 @@ enum LLMError: LocalizedError {
 }
 
 enum LLM {
+    /// The request body with its keys in a fixed order. The chat template writes the tool
+    /// definitions into the prompt as JSON text in the order they arrive, and Swift dictionaries
+    /// don't keep an order from one request to the next: unsorted, the start of the prompt changed
+    /// on every request and llama-server read the whole chat again each time.
+    static func encode(_ body: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
     /// Streams a chat completion from the local engine.
     static func stream(baseURL: URL, apiKey: String, body: [String: Any]) -> AsyncThrowingStream<StreamChunk, Error> {
         AsyncThrowingStream { continuation in
@@ -80,7 +88,7 @@ enum LLM {
                     req.timeoutInterval = 600
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-                    req.httpBody = try JSONSerialization.data(withJSONObject: body)
+                    req.httpBody = try LLM.encode(body)
                     let (bytes, res) = try await URLSession.shared.bytes(for: req)
                     let status = (res as? HTTPURLResponse)?.statusCode ?? 0
                     if status != 200 {
@@ -113,7 +121,7 @@ enum LLM {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.httpBody = try encode(body)
         let (data, _) = try await URLSession.shared.data(for: req)
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let msg = ((json?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String
