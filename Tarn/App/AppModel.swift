@@ -145,7 +145,7 @@ final class AppModel {
             // Load the model in the background so the first answer doesn't wait for it, unless
             // the Mac is short of memory, hot or low on battery: then it loads on first use. With
             // no window it leaves memory again 5 minutes after its last use (Guardrails).
-            if activeModelId != nil, Guardrails.mayPreload(guardMonitor.signals()) { Task { try? await ensureEngine() } }
+            if activeModelId != nil, Guardrails.mayPreload(guardMonitor.signals()), !Self.debugNoPreload { Task { try? await ensureEngine() } }
             ensureVisionAddOn()
         }
         #if DEBUG
@@ -194,6 +194,15 @@ final class AppModel {
     /// Whether Tarn keeps running after its last window closes: ⌥⌘ and the quick bar shortcut
     /// only work while it runs. Never during onboarding, so closing that window still quits.
     var worksWithoutWindow: Bool { settings.onboarded && (settings.screenAsk || settings.quickBar) }
+
+    /// Debug runs with -TarnNoPreload YES don't load the model at launch (cold-start measurements).
+    static var debugNoPreload: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "TarnNoPreload")
+        #else
+        false
+        #endif
+    }
 
     /// Debug runs with -TarnOffline YES skip the launch-time model update check (no network).
     static var offline: Bool {
@@ -276,8 +285,12 @@ final class AppModel {
         } else if let cur = engine.currentConfig, cur.modelId == id, cur.visionPath != nil {
             vision = cur.visionPath // already loaded: keep it rather than restarting
         }
+        var idle = settings.idleUnloadMinutes * 60
+        #if DEBUG
+        if UserDefaults.standard.object(forKey: "TarnIdleSeconds") != nil { idle = UserDefaults.standard.integer(forKey: "TarnIdleSeconds") }
+        #endif
         try await engine.ensure(Engine.Config(modelId: id, modelPath: Paths.models.appendingPathComponent(m.fileName),
-                                              contextTokens: contextFor(id), idleSeconds: settings.idleUnloadMinutes * 60, visionPath: vision,
+                                              contextTokens: contextFor(id), idleSeconds: idle, visionPath: vision,
                                               fitToDevice: needsFit(id)))
         return id
     }
@@ -497,6 +510,28 @@ final class AppModel {
         guardMonitor.evaluate()
     }
 
+    @ObservationIgnored private var prewarming = false
+
+    /// Loads the model ahead of a question, so giving memory back early isn't felt: on the first
+    /// keystroke in a chat and when the quick bar opens (⌥⌘ has its own, with the image add-on).
+    /// Cheap on every keystroke: nothing happens while the model is loaded, loading or being let go,
+    /// so it never starts a second load. Never on a window opening alone.
+    func prewarm() {
+        guard settings.onboarded, !prewarming, !unloading, activeModelId != nil else { return }
+        switch engineState {
+        case .ready, .starting: return
+        case .stopped, .failed: break
+        }
+        prewarming = true
+        #if DEBUG
+        if guardMonitor.simulation.active { guardLog("PREWARM") }
+        #endif
+        Task {
+            defer { prewarming = false }
+            try? await ensureEngine()
+        }
+    }
+
     /// A Tarn window is on screen: not minimised, not hidden. The ⌥⌘ box and notices don't count.
     var hasVisibleWindow: Bool {
         !NSApp.isHidden && NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && !($0 is NSPanel) && $0.styleMask.contains(.titled) }
@@ -534,9 +569,9 @@ final class AppModel {
         }
         if d.cancelBackground { files?.stopBackgroundForMemory() }
         switch d.unload {
-        case .now(let memory): unloadModel(memory: memory)
+        case .now(let why): unloadModel(why)
         case .afterAnswer: unloadAfterAnswer = true
-        case .none: if unloadAfterAnswer, !s.answering { unloadModel(memory: true) }
+        case .none: if unloadAfterAnswer, !s.answering { unloadModel(.memoryCritical) }
         }
         if d.memoryAlert { showMemoryAlert(critical: s.memory == .critical) }
         if d.sayHot, !hotEpisodeTold {
@@ -546,12 +581,12 @@ final class AppModel {
     }
 
     /// Lets go of the model; it loads again on next use.
-    private func unloadModel(memory: Bool) {
+    private func unloadModel(_ why: GuardDecision.Why) {
         unloadAfterAnswer = false
         guard !unloading, case .ready = engineState else { return }
         unloading = true
         #if DEBUG
-        guardLog("UNLOAD reason=\(memory ? "memory" : "idle-no-window")")
+        guardLog("UNLOAD reason=\(why.rawValue)")
         #endif
         Task {
             await engine.stop()
@@ -564,7 +599,7 @@ final class AppModel {
             }
             #endif
         }
-        if memory, !memoryEpisodeTold {
+        if why == .memoryCritical, !memoryEpisodeTold {
             memoryEpisodeTold = true
             memoryAlert = nil
             tell(title: "Tarn freed memory", body: "Your Mac was low on memory, so Tarn put its AI away. It comes back when you ask something.")
@@ -1378,6 +1413,10 @@ final class AppModel {
                 w.setFrameOrigin(NSPoint(x: -12000, y: 200))
             }
         }
+        if let mode = d.string(forKey: "TarnMeasure") {
+            Task { await runMeasure(mode) }
+            return
+        }
         if let path = d.string(forKey: "TarnScript") {
             Task { await runScript(path) }
             return
@@ -1458,6 +1497,49 @@ final class AppModel {
                 }
             }
         }
+    }
+
+    /// -TarnMeasure warm|cold: memory given back and time to the first word (with scripts that
+    /// answer each "MEASURE <name>" line by writing the name to tour.ack).
+    ///   warm: load, answer, wait for llama-server's own idle sleep (-TarnIdleSeconds), measure,
+    ///         ask again (first word after the sleep), stop the process, measure, ask again.
+    ///   cold: with -TarnNoPreload, ask at once (first word from a stopped engine), measure.
+    private func runMeasure(_ mode: String) async {
+        func measure(_ name: String) async {
+            guardLog("MEASURE \(name)")
+            let ack = Paths.data.appendingPathComponent("tour.ack")
+            _ = await waitUntil(60) { (try? String(contentsOf: ack, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == name }
+        }
+        func ask(_ label: String) async {
+            newChat()
+            let t0 = Date()
+            _ = send("Say hello in five words.", attachments: [])
+            _ = await waitUntil(600) { !(current?.messages.last?.visibleText.isEmpty ?? true) }
+            guardLog(String(format: "FIRST-WORD %@ %.2fs", label, Date().timeIntervalSince(t0)))
+            _ = await waitUntil(300) { !isAnswering(currentId) }
+        }
+        if mode == "cold" {
+            try? await Task.sleep(for: .seconds(2))
+            await measure("before")
+            await ask("cold-start")
+            await measure("loaded")
+        } else {
+            _ = await waitUntil(300) { if case .ready = engineState { true } else { false } }
+            await ask("first")
+            await measure("loaded")
+            let idle = Double(UserDefaults.standard.integer(forKey: "TarnIdleSeconds"))
+            _ = await waitUntil(idle + 120) { engine.idleSeconds > idle + 10 }
+            await measure("asleep")
+            await ask("after-idle-sleep")
+            await measure("loaded2")
+            await engine.stop()
+            try? await Task.sleep(for: .seconds(2))
+            await measure("stopped")
+            await ask("after-stop")
+        }
+        guardLog("MEASURE-DONE")
+        try? await Task.sleep(for: .seconds(1))
+        NSApp.terminate(nil)
     }
 
     private func guardLog(_ s: String) {

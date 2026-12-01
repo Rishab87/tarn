@@ -147,6 +147,8 @@ final class ScreenAskController {
             close()
             return
         }
+        // A question is coming: load the model now if it was let go to give memory back.
+        model?.prewarm()
         start(.quick)
         let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
         clipText = clip?.isEmpty == false ? clip : nil

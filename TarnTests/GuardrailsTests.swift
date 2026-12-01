@@ -20,7 +20,7 @@ struct GuardMemoryTests {
         let d = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 5; $0.backgroundBusy = true })
         #expect(d.cancelBackground)
         #expect(d.pause == .memory)
-        #expect(d.unload == .now(memory: true))
+        #expect(d.unload == .now(.memoryCritical))
         #expect(!d.memoryAlert)
     }
 
@@ -34,7 +34,7 @@ struct GuardMemoryTests {
         #expect(during.unload == .afterAnswer)
         #expect(during.cancelBackground)
         let after = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 30; $0.answering = false })
-        #expect(after.unload == .now(memory: true))
+        #expect(after.unload == .now(.memoryCritical))
     }
 
     @Test func criticalWithNoModelLoadedStillStopsBackgroundWork() {
@@ -50,6 +50,30 @@ struct GuardMemoryTests {
         #expect(d.pause == .memory)
         #expect(d.unload == .none)
         #expect(!d.cancelBackground)
+    }
+
+    @Test func aWarningGivesBackAnUnusedModelAtOnceWithoutAnAlert() {
+        let d = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 1; $0.idleSeconds = 60 })
+        #expect(d.unload == .now(.memoryIdle))
+        #expect(!d.memoryAlert)
+        #expect(!d.cancelBackground)
+        // Even a warning that lasts: an unused model goes, no alert.
+        let lasting = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 300; $0.idleSeconds = 120 })
+        #expect(lasting.unload == .now(.memoryIdle))
+        #expect(!lasting.memoryAlert)
+        // A critical spike not yet held 5 s: an unused model goes quietly too.
+        #expect(Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 2; $0.idleSeconds = 90 }).unload == .now(.memoryIdle))
+    }
+
+    @Test func aWarningKeepsAModelThatIsInUse() {
+        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 1; $0.idleSeconds = 59 }).unload == .none)
+        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.idleSeconds = 600; $0.answering = true }).unload == .none)
+        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.idleSeconds = 600; $0.backgroundBusy = true }).unload == .none)
+        #expect(Guardrails.decide(calm { $0.memory = .normal; $0.idleSeconds = 600 }).unload == .none)
+        #expect(Guardrails.decide(calm { $0.memory = .warning; $0.idleSeconds = 600; $0.memoryGuard = false }).unload == .none)
+        // In use under a lasting warning: the alert, as before.
+        let d = Guardrails.decide(calm { $0.memory = .warning; $0.memorySeconds = 60; $0.idleSeconds = 20 })
+        #expect(d.memoryAlert && d.unload == .none)
     }
 
     @Test func pressureClears() {
@@ -149,7 +173,7 @@ struct GuardPowerTests {
 struct GuardNoWindowTests {
     @Test func unloadsFiveMinutesAfterLastUse() {
         #expect(Guardrails.decide(calm { $0.windowVisible = false; $0.idleSeconds = 299 }).unload == .none)
-        #expect(Guardrails.decide(calm { $0.windowVisible = false; $0.idleSeconds = 300 }).unload == .now(memory: false))
+        #expect(Guardrails.decide(calm { $0.windowVisible = false; $0.idleSeconds = 300 }).unload == .now(.noWindow))
     }
 
     @Test func withAWindowTheSettingGoverns() {
@@ -167,7 +191,7 @@ struct GuardNoWindowTests {
         let start = calm { $0.windowVisible = false; $0.idleSeconds = 0 }
         #expect(Guardrails.mayPreload(start))
         // ...and leaves memory five minutes after it was loaded if nobody used it.
-        #expect(Guardrails.decide(calm { $0.windowVisible = false; $0.idleSeconds = 301 }).unload == .now(memory: false))
+        #expect(Guardrails.decide(calm { $0.windowVisible = false; $0.idleSeconds = 301 }).unload == .now(.noWindow))
     }
 
     @Test func noLaunchLoadWhenTheMacIsStruggling() {
@@ -198,7 +222,7 @@ struct GuardAnyMacTests {
         #expect(large.model.file.size > 10_000_000_000)
         #expect(small.footprintBytes <= ModelFit.budget(ramBytes: 8 << 30, gpuWorkingSetBytes: nil))
         // The only numbers are times and a charge, read against macOS's own signals.
-        #expect(Guardrails.criticalSeconds == 5 && Guardrails.warningSeconds == 45)
+        #expect(Guardrails.criticalSeconds == 5 && Guardrails.warningSeconds == 45 && Guardrails.memoryIdleSeconds == 60)
         #expect(Guardrails.noWindowIdleSeconds == 300 && Guardrails.lowBatteryPercent == 15)
     }
 

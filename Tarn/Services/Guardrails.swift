@@ -65,10 +65,19 @@ struct GuardSignals: Equatable {
 }
 
 struct GuardDecision: Equatable {
+    enum Why: String, Equatable {
+        /// Memory critical: tell the person once.
+        case memoryCritical
+        /// Memory is getting short and the model sat unused: give it back quietly.
+        case memoryIdle
+        /// No window and unused for 5 minutes: quietly.
+        case noWindow
+    }
+
     enum Unload: Equatable {
         case none
-        /// Let go of the model now. `memory` says why: memory (tell the person) or idle (quietly).
-        case now(memory: Bool)
+        /// Let go of the model now (it loads again on next use).
+        case now(Why)
         /// Let the answer being written finish, then let go of the model.
         case afterAnswer
     }
@@ -89,6 +98,8 @@ enum Guardrails {
     static let criticalSeconds = 5.0
     /// Memory warning for this long: the alert, and background work waits. (As the alert always did.)
     static let warningSeconds = 45.0
+    /// Under a memory warning, a model unused this long is given back at once.
+    static let memoryIdleSeconds = 60.0
     /// With no window, the model leaves memory this long after its last use, whatever the idle setting.
     static let noWindowIdleSeconds = 300.0
     /// Below this charge on battery, background batch work waits.
@@ -100,7 +111,11 @@ enum Guardrails {
             if s.memory == .critical, s.memorySeconds >= criticalSeconds {
                 d.cancelBackground = true
                 d.pause = .memory
-                if s.modelLoaded { d.unload = s.answering ? .afterAnswer : .now(memory: true) }
+                if s.modelLoaded { d.unload = s.answering ? .afterAnswer : .now(.memoryCritical) }
+            } else if s.memory >= .warning, s.modelLoaded, !s.answering, !s.backgroundBusy, s.idleSeconds >= memoryIdleSeconds {
+                // Memory is getting short and the model isn't in use: give it back now, without an
+                // alert. It loads again ahead of the next question (typing, ⌥⌘, the quick bar).
+                d.unload = .now(.memoryIdle)
             } else if s.memory >= .warning, s.memorySeconds >= warningSeconds {
                 d.memoryAlert = true
                 d.pause = .memory
@@ -112,7 +127,7 @@ enum Guardrails {
         if s.onBattery, let p = s.batteryPercent, p < lowBatteryPercent { d.pause = d.pause ?? .battery }
         if s.lowPower { d.pause = d.pause ?? .lowPower }
         if d.unload == .none, s.modelLoaded, !s.windowVisible, !s.answering, !s.backgroundBusy, s.idleSeconds >= noWindowIdleSeconds {
-            d.unload = .now(memory: false)
+            d.unload = .now(.noWindow)
         }
         return d
     }
