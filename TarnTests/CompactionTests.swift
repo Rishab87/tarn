@@ -281,6 +281,23 @@ struct CompactionPromptTests {
     }
 }
 
+@Suite("Time notes copied into answers")
+struct TimeNoteEchoTests {
+    @Test func copiedNotesAreRemoved() {
+        #expect(Prompt.removeTimeNotes("La capitale est Canberra.\n\n[sent Tue, 1 Dec at 3:38\u{202F}PM]") == "La capitale est Canberra.")
+        #expect(Prompt.removeTimeNotes("Thanks! [sent …]") == "Thanks!")
+        #expect(Prompt.removeTimeNotes("Done.\n\n**[sent Tue, 1 Dec at 15:38]**") == "Done.")
+        #expect(Prompt.removeTimeNotes("It is 3:38 PM. [sent Tue, 1 Dec at 3:38 PM]: more") == "It is 3:38 PM. more")
+        #expect(Prompt.removeTimeNotes(Prompt.timeNote(Message(id: "u", role: .user, createdAt: Date()))) == "")
+    }
+
+    @Test func ordinaryTextIsLeftAlone() {
+        for t in ["words = [sent for sent in sentences]", "I [sent] it yesterday", "See [sent items](https://x)", "No notes here", "[sent 12 emails]"] {
+            #expect(Prompt.removeTimeNotes(t) == t)
+        }
+    }
+}
+
 @Suite("Summarizing long chats: storage and edits")
 struct CompactionStorageTests {
     @Test func oldChatWithoutTheFieldStillLoads() throws {

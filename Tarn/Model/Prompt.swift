@@ -22,7 +22,9 @@ enum Prompt {
         var lines = [
             "You are Tarn, a helpful assistant that runs entirely on the user’s Mac. Conversations stay on this computer.",
             "Today is \(date).",
-            "Each user message ends with a [sent …] note saying when it was sent; the newest one is the current time. Never mention or copy these notes unless the user asks about the time or date.",
+            // Wording tried on the 2B, 4B and 9B: without "this Mac’s clock" the 9B often said it had
+            // no clock; an example note in this line made the 2B copy it into answers.
+            "Each user message ends with a [sent …] note: the time on this Mac’s clock when it was sent. The newest note is the current local time, so use it when the user asks the time or date. Never add these notes to your replies or mention them otherwise.",
             "Be warm, clear and to the point. Use Markdown when it helps: short paragraphs, lists, tables, code blocks. Match the user’s language.",
             "If you are not sure about something, say so. Never invent facts, quotes, links or numbers.",
         ]
@@ -63,6 +65,16 @@ enum Prompt {
     /// only from the message's own time, so the text of a message never changes on later turns.
     static func timeNote(_ m: Message) -> String {
         "[sent \(m.createdAt.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))]"
+    }
+
+    /// A time note copied into an answer: "[sent Tue, 1 Dec at 3:38 PM]", "**[sent …]**:". Small
+    /// models do this now and then (the 2B in about one rewrite or short answer in six), and no
+    /// wording stopped it. Only the note's shape matches, so code like `[sent for sent in s]` stays.
+    private static let copiedNote = /[ \t]*\n*[ \t]*\**\[sent (?:…|\.\.\.|[^\]\n]{0,40}\d{1,2}[:.]\d{2}[^\]\n]{0,20})\]\**:?/
+
+    static func removeTimeNotes(_ text: String) -> String {
+        guard text.contains("[sent ") else { return text }
+        return text.replacing(copiedNote, with: "")
     }
 
     static func userContent(_ m: Message, attachmentChars: Int) -> String {

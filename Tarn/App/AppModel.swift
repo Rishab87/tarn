@@ -1026,7 +1026,8 @@ final class AppModel {
                     else { m.blocks.append(.thinking(text: th, ms: elapsed)) }
                 }
                 if !t.isEmpty {
-                    if case .text(let old) = m.blocks.last { m.blocks[m.blocks.count - 1] = .text(old + t) } else { m.blocks.append(.text(t)) }
+                    if case .text(let old) = m.blocks.last { m.blocks[m.blocks.count - 1] = .text(Prompt.removeTimeNotes(old + t)) }
+                    else { m.blocks.append(.text(Prompt.removeTimeNotes(t))) }
                 }
             }
         }
