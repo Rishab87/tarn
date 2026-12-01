@@ -76,7 +76,16 @@ enum Fmt {
     }
 
     static func greeting(name: String?) -> String {
-        let h = Calendar.current.component(.hour, from: Date())
+        var h = Calendar.current.component(.hour, from: Date())
+        #if DEBUG
+        // -TarnScene dawn|day|dusk|night (screenshots, demo recordings): the greeting matches the sky.
+        switch UserDefaults.standard.string(forKey: "TarnScene")?.lowercased() {
+        case "dawn": h = 7
+        case "day": h = 13
+        case "dusk", "night": h = 19
+        default: break
+        }
+        #endif
         let part = h < 5 ? "Up late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
         if let name, !name.isEmpty { return "\(part), \(name)" }
         return part

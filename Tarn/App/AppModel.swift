@@ -2039,6 +2039,61 @@ final class AppModel {
         try? await Task.sleep(for: .seconds(2))
     }
 
+    /// The feature video's chat scenes (ScreenAskController.runFeatureDemo), with the made-up
+    /// Calendar and Reminders (-TarnFakeLocalApps YES): each request is typed into the box,
+    /// sent, the real card is left on screen, then allowed once as a click on Allow once would.
+    ///   calendar: "Add dentist next Thursday at 3", then "What's on tomorrow?"
+    ///   reminders: "Remind me to call mum tomorrow at 6"
+    ///   connectors: the one-time card offering Calendar, Reminders and Notes, for a few seconds
+    func demoChatScene(_ scene: String, mark: @escaping (String) -> Void) async -> Bool {
+        if scene == "connectors" {
+            mark("card")
+            localApps.introOpen = true
+            try? await Task.sleep(for: .seconds(4.0))
+            localApps.introOpen = false
+            mark("card-closed")
+            try? await Task.sleep(for: .seconds(1.0))
+            return true
+        }
+        let steps = scene == "calendar" ? ["Add dentist next Thursday at 3", "What's on tomorrow?"] : ["Remind me to call mum tomorrow at 6"]
+        for (i, text) in steps.enumerated() {
+            let n = i + 1
+            mark("type\(n)")
+            await demoType(text)
+            mark("send\(n)")
+            drafts[currentId ?? "new"] = ""
+            guard send(text, attachments: []) else { tourLog("ERROR SEND \(text)"); return false }
+            try? await Task.sleep(for: .milliseconds(400))
+            let end = Date().addingTimeInterval(240)
+            var carded = false, first = false
+            while Date() < end, isAnswering(currentId) {
+                if !first, let last = current?.messages.last, last.role == .assistant, !last.visibleText.isEmpty { first = true; mark("first\(n)") }
+                if !approvals.isEmpty, !carded {
+                    carded = true
+                    mark("card\(n)")
+                    for m in current?.messages ?? [] {
+                        for case .tool(let t) in m.blocks where t.status == .awaitingApproval {
+                            tourLog("CARD \(t.approval?.title ?? t.name) | \(t.approval?.detail.replacingOccurrences(of: "\n", with: " / ") ?? "")")
+                        }
+                    }
+                    try? await Task.sleep(for: .seconds(3.4))
+                    mark("allow\(n)")
+                    for k in approvals.keys { approve(k, .once) }
+                }
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+            mark("done\(n)")
+            if let last = current?.messages.last {
+                for m in current?.messages.suffix(2) ?? [] {
+                    for case .tool(let t) in m.blocks { tourLog("TOOL \(t.name) \(t.args.prefix(200)) -> \((t.result ?? "-").prefix(300).replacingOccurrences(of: "\n", with: " / "))") }
+                }
+                tourLog("TEXT chat\(n) \(last.visibleText.replacingOccurrences(of: "\n", with: " ⏎ "))")
+            }
+            try? await Task.sleep(for: .seconds(n == steps.count ? 3.5 : 1.5))
+        }
+        return true
+    }
+
     private func runDemo(_ mode: String) async {
         update { $0.theme = .light }
         try? await Task.sleep(for: .seconds(1.5))

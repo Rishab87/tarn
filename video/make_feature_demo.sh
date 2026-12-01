@@ -20,10 +20,15 @@ set -u
 ROOT=${0:A:h:h}
 V=$ROOT/video
 APP=$ROOT/build/DerivedData/Build/Products/Debug/Tarn.app
-MODELS=${TARN_MODELS_DIR:-$HOME/Library/Application Support/Tarn/models}
+# A models folder of our own: the newer 9B build (no "faster version" banner) and the image add-on
+# from Tarn's own models folder, both linked, never copied or changed.
+SRC_MODELS="$HOME/Library/Application Support/Tarn/models"
+MTP_9B=${MTP_9B:-}
+MODELS=${TARN_MODELS_DIR:-${TMPDIR:-/tmp}/tarn-video-models}
+FILES_ROOT=${FILES_ROOT:-/private/tmp/tarn-demo}    # the sample "Downloads" folder: a plain path on screen
 MUSIC=${MUSIC:-$V/music/in-dreamland.m4a}
 LOCK=${LOCK:-}
-ALL=(sky-night sky-dawn sky-day sky-dusk circle write quick files menubar)
+ALL=(sky-night sky-dawn sky-day sky-dusk circle write quick calendar reminders connectors files menubar)
 MODE=${1:-take}; shift 2>/dev/null
 TAKES=(${@:-$ALL})
 
@@ -59,7 +64,20 @@ if [[ $MODE == render ]]; then render; exit $?; fi
 # MARK: checks
 command -v ffmpeg >/dev/null || { say "ffmpeg missing"; exit 1; }
 [[ -x $APP/Contents/MacOS/Tarn ]] || { say "Debug build missing"; exit 1; }
-[[ -f $MODELS/qwen3.5-9b.gguf && -f $MODELS/qwen3.5-9b.mmproj.gguf ]] || { say "model missing in $MODELS"; exit 1; }
+if [[ -n $MTP_9B ]]; then
+  mkdir -p $MODELS
+  ln -sfn "$MTP_9B" $MODELS/qwen3.5-9b.gguf
+  ln -sfn "$SRC_MODELS/qwen3.5-9b.mmproj.gguf" $MODELS/qwen3.5-9b.mmproj.gguf
+fi
+[[ -f $MODELS/qwen3.5-9b.gguf && -f $MODELS/qwen3.5-9b.mmproj.gguf ]] || { say "model missing in $MODELS (set MTP_9B to the newer 9B file)"; exit 1; }
+MODELS_JSON=$(python3 - "$ROOT/Tarn/Resources/catalog.json" <<'PY2'
+import json, sys
+c = json.load(open(sys.argv[1])); ms = c["models"] if isinstance(c, dict) else c
+m = next(x for x in ms if x["id"] == "qwen3.5-9b")
+print(json.dumps([{"id": m["id"], "fileName": "qwen3.5-9b.gguf", "sha256": m["file"]["sha256"], "size": m["file"]["size"],
+                   "installedAt": "2026-11-03T15:04:58Z", "visionFileName": "qwen3.5-9b.mmproj.gguf", "mtpHeads": True}]))
+PY2
+)
 for tool in stage make_feature_props; do
   [[ -x $tool && $tool -nt $tool.swift ]] || swiftc -O -o $tool $tool.swift || { say "couldn't build $tool"; exit 1; }
 done
@@ -130,12 +148,18 @@ one_take() {
   local P=$V/.feature-profile-$name
   rm -rf $P; mkdir -p $P footage
   print '{"onboarded": true, "theme": "pixel", "webSearch": false, "memoryEnabled": false, "screenAsk": false, "screenAskDefaultApplied": true, "screenAskIntroShown": true, "screenRecordingAsked": true, "quickBar": true, "menuBarIcon": true, "autoUpdate": false}' > $P/settings.json
-  print '[{"id":"qwen3.5-9b","fileName":"qwen3.5-9b.gguf","sha256":"03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8","size":5680522464,"installedAt":"2026-11-03T15:04:58Z","visionFileName":"qwen3.5-9b.mmproj.gguf"}]' > $P/models.json
-  local args=(-TarnDemo features -TarnFeatureScene $scene -TarnScene $phase -TarnTheme pixel -TarnOffline YES -ApplePersistenceIgnoreState YES)
-  [[ $scene == (sky|menubar) ]] && args+=(-TarnNoPreload YES)
+  print -r -- "$MODELS_JSON" > $P/models.json
+  # Calendar and Reminders on, against made-up stores; their one-time card counts as seen.
+  print '{"calendar": true, "reminders": true, "notes": false, "offered": true}' > $P/local-apps.json
+  # -TarnSpeedUp on: faster answers on, and no speed timing of its own during a take.
+  # -TarnFakeLocalApps YES: made-up Calendar, Reminders and Notes, never the real ones.
+  local args=(-TarnDemo features -TarnFeatureScene $scene -TarnScene $phase -TarnTheme pixel -TarnOffline YES
+              -ApplePersistenceIgnoreState YES -TarnSpeedUp on -TarnFakeLocalApps YES)
+  [[ $scene == (sky|menubar|connectors) ]] && args+=(-TarnNoPreload YES)
   if [[ $scene == files ]]; then
-    ./make_feature_props props >/dev/null
-    args+=(-TarnFeatureFolder $V/props/Downloads -TarnFeatureFind "find my flight ticket")
+    rm -rf $FILES_ROOT; mkdir -p $FILES_ROOT
+    ./make_feature_props $FILES_ROOT >/dev/null
+    args+=(-TarnFeatureFolder $FILES_ROOT/Downloads)
   fi
   [[ $scene == quick ]] && args+=(-TarnFeatureClip "$(<props/notes.txt)")
 
