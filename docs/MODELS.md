@@ -125,7 +125,24 @@ What is not done: detecting PC hardware, the reserve a PC should keep for its sy
 
 - `-c <fit>` and `-np 1`.
 - `-ctk q8_0 -ctv q8_0`: halves the KV cache.
-- `--cache-ram 256`: the default is 8 GiB of RAM for old prompts.
+- `--cache-ram 256`: the default is 8 GiB of RAM for old prompts. It is too small to keep a chat's saved state while another prompt runs, so nothing between turns sends a prompt of its own where it can be avoided (below).
+
+## Keeping the chat in the engine between turns
+
+With one slot (`-np 1`), any request with a prompt of its own pushes the chat out, and the next turn reads the whole chat again. Measured on the M5 with the same four-turn chat (tokens read on turns 2, 3 and 4; Debug `-TarnScript`, the engine's own `prompt_n`):
+
+| | 2B | 4B | 9B |
+|---|---|---|---|
+| before | 373, 315, 199 | 1,876, 2,147, 2,385 | 1,776, 215 + 2,066, 2,241 |
+| after | 39, 319, 179 | 39, 242, 281 | 39, 240, 39 |
+
+- The title is one more turn of the chat itself (same system text, tools and history; thinking off; `tool_choice: none`), so it reads the answer and its instruction (about 260–300 tokens) instead of evicting the chat.
+- The memory check is one more turn of the chat on the 9B and up (reply started with `[`, no tool). On the 4B it keeps its own prompt: as a turn it called tools or missed facts (5 of 7 against 7 of 7 on fresh messages), so after a check the 4B reads the chat again. The 2B runs no check.
+- Facts saved from a chat stay out of that chat's own system prompt (the chat already holds them), so saving one doesn't change the start of the prompt.
+- The memory section of the system prompt depends only on the saved memories, in a fixed order, not on the message being answered.
+- The other option, a cache big enough to hold the chat while the check runs, was measured and not taken. A saved state (with its checkpoints) is about 1.1 × the KV bytes per token × its tokens plus a fixed part: Qwen3.5 4B and 9B 176 MiB at 1,494 tokens, 328 at 7,660, 462 at 15,714, 730 at 31,819; the 2B 67, 125, 175, 276. Holding a chat and the check together would need about 450 MiB at 8k, 600 at 16k and 900 at 32k for the 4B or 9B, and moved the 16 GB M5's lighter pick off the 4B.
+- Turns after a turn that used no title or check still re-read the previous answer (a few hundred tokens): the template drops the empty thinking block the model wrote, and these hybrid models can only rewind to a checkpoint.
+- Not measured: models above the 9B. They use the 9B's rules (continuation for both).
 - `--sleep-idle-seconds -1`: llama-server's own idle sleep is off. Measured on a 16 GB M-series Mac, the sleep left the 9B's and the 2B's wired memory in place (free memory 30% → 31%), while stopping the process gave it back (29% → 64%). Tarn applies the idle setting by stopping the process instead (`Tarn/Services/Guardrails.swift`), and loads the model again on the first keystroke, the quick bar or ⌥⌘.
 - Tarn lets go of the model by itself in three cases only (`Tarn/Services/Guardrails.swift`): the idle setting with a window; with no window, 5 minutes or 30 times the model's load time after its last use (at most an hour), since a model that is slow to bring back costs more to guess wrong about (a 9B loads in about 2 s and keeps 5 minutes; a model near 100 GB, about a minute, gets 30); and when memory has been critical for at least 15 seconds and macOS reports 5% or less of memory free (`kern.memorystatus_level`), after any answer in progress. A memory warning alone never takes the model: background machine work waits after 45 s of warning, stops at once after 5 s of critical, and the low-memory alert offers the choice. Both figures are a time and a share of the Mac's memory, never an amount, so they read the same on an 8 GB and a 64 GB Mac. Heat is not watched. The load-time scaling and the critical rule are unit-tested only: no model that slow fits the Mac this was written on, and the critical case was checked with simulated signals (`-TarnSimMemory critical -TarnSimFreePercent 4`), not a Mac pushed out of memory.
 - `--reasoning-format deepseek`.
