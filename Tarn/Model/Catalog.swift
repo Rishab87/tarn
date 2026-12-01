@@ -6,7 +6,15 @@ enum Catalog {
     static let all: [CatalogModel] = {
         guard let url = Bundle.main.url(forResource: "catalog", withExtension: "json"),
               let data = try? Data(contentsOf: url),
-              let models = try? JSONDecoder().decode([CatalogModel].self, from: data) else { return [] }
+              var models = try? JSONDecoder().decode([CatalogModel].self, from: data) else { return [] }
+        #if DEBUG
+        // -TarnCatalogMTP qwen3.5-2b: treat that model's file as one with faster-answer heads (using
+        // the 4B's memory figures), so this Mac's timing can be run on a model the catalog leaves off.
+        if let id = UserDefaults.standard.string(forKey: "TarnCatalogMTP"), let donor = models.first(where: { $0.mtp != nil })?.mtp,
+           let i = models.firstIndex(where: { $0.id == id && $0.mtp == nil }) {
+            models[i].mtp = donor
+        }
+        #endif
         return models
     }()
 

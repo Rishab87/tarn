@@ -432,7 +432,9 @@ final class AppModel {
         let previous = installed.first { $0.id == model.id }
         if isUpdate {
             // The new file is downloaded and its hash checked. The engine lets go of the old one,
-            // the new one takes its name, and only then is the old one gone (ModelSwap).
+            // the new one takes its name, and only then is the old one gone (ModelSwap). An answer
+            // being written finishes first.
+            while answeringForeground { try? await Task.sleep(for: .milliseconds(500)) }
             if engineState.modelId == model.id { await engine.stop() }
             finalName = "\(model.id).gguf"
             do {
@@ -1576,6 +1578,10 @@ final class AppModel {
         }
         if let mode = d.string(forKey: "TarnMeasure") {
             Task { await runMeasure(mode) }
+            return
+        }
+        if let mode = d.string(forKey: "TarnFasterFlow") {
+            Task { await debugFasterFlow(mode) }
             return
         }
         if let path = d.string(forKey: "TarnScript") {

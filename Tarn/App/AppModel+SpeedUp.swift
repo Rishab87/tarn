@@ -235,3 +235,85 @@ extension AppModel {
         #endif
     }
 }
+
+#if DEBUG
+extension AppModel {
+    /// -TarnFasterFlow yes|notnow: plays the offer of the faster build against a throwaway profile
+    /// (TARN_DATA_DIR, with -TarnModelSource for the file and -TarnOffline), logging each step to
+    /// tour.log, then quits. "yes" loads the old file, accepts, asks a question while the download
+    /// runs, and follows the check, the swap and the delete.
+    func debugFasterFlow(_ mode: String) async {
+        func log(_ s: String) { speedLog("FLOW " + s) }
+        func files() -> String {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: Paths.models.path))?.sorted() ?? []
+            return names.map { n in
+                let a = try? FileManager.default.attributesOfItem(atPath: Paths.models.appendingPathComponent(n).path)
+                return "\(n)(\((a?[.size] as? Int64) ?? -1))"
+            }.joined(separator: " ")
+        }
+        func quit() async { try? await Task.sleep(for: .seconds(1)); NSApp.terminate(nil) }
+        try? await Task.sleep(for: .seconds(1))
+        log("installed=\(installed.map { "\($0.id) sha=\($0.sha256.prefix(12)) heads=\($0.mtpHeads.map(String.init) ?? "nil")" })")
+        log("offers=\(updates.map { "\($0.modelId):\($0.kind.rawValue):\($0.sizeBytes)" }) settingsLine=\(installed.first.map { fasterBuildAvailable($0.id) } ?? false)")
+        guard let u = updates.first(where: { $0.kind == .faster }) else { log("no offer"); await quit(); return }
+        if mode == "notnow" {
+            declineFasterBuild(u.modelId)
+            let saved = JSONFile.read(AppSettings.self, from: Paths.settings)?.fasterBuildDeclined ?? []
+            log("not now: saved=\(saved) offersNow=\(fasterOffers().count) settingsLine=\(fasterBuildAvailable(u.modelId))")
+            await quit()
+            return
+        }
+        do { try await ensureEngine() } catch { log("old file did not load: \(error)") }
+        log("before: engine=\(engineState) file=\(engine.currentConfig?.modelPath.lastPathComponent ?? "-") draft=\(engine.currentConfig?.draftTokens.map(String.init) ?? "off") files=\(files())")
+        applyUpdate(u)
+        if case .failed(_, let msg, _) = download {
+            log("refused: \(msg) files=\(files())")
+            await quit()
+            return
+        }
+        newChat()
+        _ = send("Say hello in five words.", attachments: [])
+        var last = ""
+        var answered = false
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < 900 {
+            let state: String
+            switch download {
+            case .idle: state = "idle"
+            case .downloading: state = "downloading"
+            case .paused: state = "paused"
+            case .verifying: state = "verifying"
+            case .failed(_, let m, _): state = "failed(\(m))"
+            }
+            let line = "download=\(state) engine=\(engineState) file=\(engine.currentConfig?.modelPath.lastPathComponent ?? "-") files=\(files())"
+            if line != last { log(String(format: "t=%.1fs ", Date().timeIntervalSince(t0)) + line); last = line }
+            if !answered, let m = current?.messages.last, m.role == .assistant, m.status == .done || m.status == .error {
+                answered = true
+                log("answer during download=\(state): \(m.status?.rawValue ?? "?") \(m.visibleText.prefix(80)) error=\(m.error ?? "-")")
+            }
+            if case .failed = download { break }
+            if download == .idle, installed.first(where: { $0.id == u.modelId })?.sha256 == u.sha256, answered { break }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        let ready = await waitForReady(120)
+        log("engine reloaded=\(ready) engine=\(engineState) file=\(engine.currentConfig?.modelPath.lastPathComponent ?? "-")")
+        if let m = installed.first(where: { $0.id == u.modelId }) {
+            let url = Paths.models.appendingPathComponent(m.fileName)
+            let sha = (try? await Task.detached { try Downloader.sha256(of: url) }.value) ?? "?"
+            log("after: record sha=\(m.sha256.prefix(12)) heads=\(m.mtpHeads.map(String.init) ?? "nil") vision=\(m.visionFileName ?? "-") file sha on disk=\(sha.prefix(12)) matchesCatalog=\(sha == Catalog.model(m.id)?.file.sha256)")
+        }
+        let saved = JSONFile.read([InstalledModel].self, from: Paths.modelsState)?.first { $0.id == u.modelId }
+        log("models.json sha=\(saved?.sha256.prefix(12) ?? "-") heads=\(saved?.mtpHeads.map(String.init) ?? "nil") offersNow=\(updates.filter { $0.kind == .faster }.count) engine=\(engineState) draft=\(engine.currentConfig?.draftTokens.map(String.init) ?? "off") files=\(files())")
+        await quit()
+    }
+
+    private func waitForReady(_ seconds: Double) async -> Bool {
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < seconds {
+            if case .ready = engineState { return true }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return false
+    }
+}
+#endif
