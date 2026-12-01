@@ -83,17 +83,18 @@ enum LocalToolText {
         let typed = ctx.chat.messages.filter { $0.role == .user }.suffix(3).map(\.text).joined(separator: " ")
         let unsaid = unsaidTimeWords(when, typed: typed)
         if !unsaid.isEmpty {
-            throw ToolFailure("Nothing was saved. The user didn’t say “\(unsaid.joined(separator: " "))”. Pass the time in the user’s own words, or ask them when.")
+            throw ToolFailure("Not saved, so don’t say it was. The user didn’t say “\(unsaid.joined(separator: " "))”. Call again with only the time words the user wrote, or ask the user when.")
         }
         switch When.moment(when, now: sentAt(ctx), calendar: calendar) {
-        case .unclear(let why): throw ToolFailure("Nothing was saved. " + why)
+        case .unclear(let why): throw ToolFailure("Not saved, so don’t say it was. " + why)
         case .ok(let m): return m
         }
     }
 
     private static let numberWords = ["one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
                                       "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "fifteen": "15", "twenty": "20", "thirty": "30"]
-    private static let checked: Set<String> = ["today", "tomorrow", "tonight", "yesterday", "next", "this", "last", "coming", "week", "weekend",
+    /// "today" is left out: with no day, a time is today anyway.
+    private static let checked: Set<String> = ["tomorrow", "tonight", "yesterday", "next", "this", "last", "coming", "week", "weekend",
                                                "month", "morning", "afternoon", "evening", "night", "noon", "midday", "midnight", "lunch", "lunchtime", "fortnight"]
 
     /// The words in `when` that decide the time, as Tarn compares them: weekdays and months by
@@ -346,7 +347,8 @@ struct ReminderAddTool: PreparingTool {
         let p = try LocalToolText.prepared(args)
         guard case .reminder(let r, let list) = p.kind else { throw ToolFailure("Nothing was written.") }
         try store.add(r)
-        let when = p.card.detail.split(separator: "\n").first(where: { $0.hasPrefix("When: ") }).map { ", " + $0.dropFirst(6) } ?? ""
+        let when = p.card.detail.split(separator: "\n").first(where: { $0.hasPrefix("When: ") }).map { ", " + $0.dropFirst(6) }
+            ?? ", with no date or time, so it won’t alert"
         return "Added “\(r.title)” to Reminders (\(list))\(when)."
     }
 }
