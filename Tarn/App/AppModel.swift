@@ -1558,6 +1558,8 @@ final class AppModel {
         if let mode = d.string(forKey: "TarnDemo") {
             if mode == "screen", let ask = screenAsk {
                 Task { await ask.runScreenDemo(model: self, log: { [weak self] in self?.tourLog($0) }, mark: { [weak self] in self?.mark($0) }) }
+            } else if mode == "features", let ask = screenAsk {
+                Task { await ask.runFeatureDemo(model: self, log: { [weak self] in self?.tourLog($0) }, mark: { [weak self] in self?.mark($0) }) }
             } else {
                 Task { await runDemo(mode) }
             }

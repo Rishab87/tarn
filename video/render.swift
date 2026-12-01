@@ -191,6 +191,10 @@ func drawSegment(_ ctx: CGContext, _ seg: Seg, local: Double) {
             ctx.textPosition = CGPoint(x: W / 2 - lineWidth(l) / 2, y: H * 0.64)
             CTLineDraw(l, ctx)
         }
+        // A soft shadow keeps the small lines readable over the bright water.
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: 10, color: CGColor(gray: 0, alpha: 0.75))
+        defer { ctx.restoreGState() }
         for (i, text) in lines.dropFirst().enumerated() {
             let k = smooth(clamp((local - 0.8 - Double(i) * 0.25) / 1.2))
             let l = i == 0 ? makeLine(text, serif(40), ink(k * 0.9)) : makeLine(text, sans(22, .regular), ink(k * 0.62))

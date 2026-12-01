@@ -7,6 +7,8 @@
 //   stage still-hidden <pid …>         prints those of the PIDs whose apps are still hidden
 //   stage locked                       exits 0 if the Mac's screen is locked
 //   stage can-record                   exits 0 if this terminal has Screen Recording (never prompts)
+//   stage intruders <owner …>          prints other apps' windows or banners on screen (empty if none)
+//   stage asleep                       exits 0 if the main display is asleep
 // Build: swiftc -O -o video/stage video/stage.swift
 import AppKit
 
@@ -20,6 +22,7 @@ case "hide":
     var asked: [pid_t] = []
     for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isHidden {
         if let id = app.bundleIdentifier, keep.contains(id) { continue }
+        if let name = app.localizedName, keep.contains(name) { continue }
         // hide() returns false even when the app does hide (measured on macOS 27), and cached
         // isHidden values don't update without a run loop. So report every app asked: the
         // restore unhides all of them (unhiding a visible app does nothing).
@@ -59,6 +62,24 @@ case "still-hidden":
 case "locked":
     let d = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
     exit((d["CGSSessionScreenIsLocked"] as? Int ?? 0) == 1 ? 0 : 1)
+case "intruders":
+    // Windows that must not be in a take: any other app's ordinary window (layers 0-19, that is
+    // normal, floating and modal), and any notification banner. Status items and menus are fine.
+    let allowed = Set(rest)
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    var bad: [String] = []
+    for w in list {
+        let owner = w[kCGWindowOwnerName as String] as? String ?? "?"
+        let layer = w[kCGWindowLayer as String] as? Int ?? 0
+        let alpha = w[kCGWindowAlpha as String] as? Double ?? 1
+        guard alpha > 0.01, !allowed.contains(owner) else { continue }
+        let banner = owner.hasPrefix("Notification") && layer >= 0
+        if banner || (0..<20).contains(layer) { bad.append("\(owner)(\(layer))") }
+    }
+    print(bad.joined(separator: " "))
+case "asleep":
+    // exits 0 if the main display is asleep (a take needs it awake)
+    exit(CGDisplayIsAsleep(CGMainDisplayID()) != 0 ? 0 : 1)
 case "can-record":
     exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
 default:
