@@ -142,6 +142,8 @@ final class EventKitReminderStore: ReminderStore, @unchecked Sendable {
         guard let r = s.calendarItem(withIdentifier: id) as? EKReminder, !r.isCompleted else {
             throw ToolFailure("That reminder is no longer open.")
         }
+        // Debug test runs may only tick off what they added themselves.
+        if let only = kit.testListId, r.calendar?.calendarIdentifier != only { throw ToolFailure("Test run: only reminders in the test list can be ticked off.") }
         r.isCompleted = true
         try s.save(r, commit: true)
     }

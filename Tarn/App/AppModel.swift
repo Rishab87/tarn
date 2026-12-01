@@ -1573,6 +1573,23 @@ final class AppModel {
             Task { await runMeasure(mode) }
             return
         }
+        // -TarnRealLocalTest YES: the real Calendar and Reminders, writing only into a "Tarn test"
+        // calendar and list that are deleted before quitting (RealLocalTest).
+        if RealLocalTest.active, let path = d.string(forKey: "TarnScript") {
+            Task {
+                guard await RealLocalTest.setUp(localApps, log: tourLog) else {
+                    tourLog("DONE")
+                    NSApp.terminate(nil)
+                    return
+                }
+                debugBeforeQuit = { [weak self] in
+                    guard let self else { return }
+                    await RealLocalTest.cleanUp(self.localApps, log: self.tourLog)
+                }
+                await runScript(path)
+            }
+            return
+        }
         if let path = d.string(forKey: "TarnScript") {
             Task { await runScript(path) }
             return
@@ -1716,11 +1733,14 @@ final class AppModel {
     }
 
     /// Scripted runs (-TarnScript): each tool call with its arguments, the card and the result.
+    @ObservationIgnored private var debugBeforeQuit: (() async -> Void)?
+
     private func debugToolLog(_ name: String, _ args: String?, _ card: ApprovalRequest?, _ result: String?) {
         guard UserDefaults.standard.string(forKey: "TarnScript") != nil else { return }
         if let args { tourLog("TOOL \(name) \(args.replacingOccurrences(of: "\n", with: " "))") }
         if let card { tourLog("CARDTEXT \(card.title) | \(card.detail.replacingOccurrences(of: "\n", with: " | ")) | onlyOnce=\(card.onlyOnce == true)") }
-        if let result { tourLog("RESULT \(result.replacingOccurrences(of: "\n", with: " | ").prefix(700))") }
+        // Real calendar data never goes into the log: the first line only ("Events for … (3):").
+        if let result { tourLog("RESULT \((RealLocalTest.active ? String(result.prefix { $0 != "\n" }) : result.replacingOccurrences(of: "\n", with: " | ")).prefix(700))") }
     }
 
     private func tourLog(_ s: String) {
@@ -1846,7 +1866,8 @@ final class AppModel {
                 let tools = m.blocks.compactMap { if case .tool(let t) = $0 { "\(t.name):\(t.status.rawValue)" } else { nil } }
                 let thought = m.blocks.contains { if case .thinking = $0 { true } else { false } }
                 tourLog("ANSWER model=\(m.modelId ?? "-") status=\(m.status?.rawValue ?? "?") tools=\(tools) thinking=\(thought) ms=\(m.ms ?? -1) error=\(m.error ?? "-")")
-                tourLog("TEXT \(m.visibleText.replacingOccurrences(of: "\n", with: " ").prefix(500))")
+                // Real calendar data never goes into the log: only how long the answer was.
+                tourLog(RealLocalTest.active ? "TEXT [real data, \(m.visibleText.count) characters]" : "TEXT \(m.visibleText.replacingOccurrences(of: "\n", with: " ").prefix(500))")
                 tourLog(String(format: "AFTER %.1fs saved=%@", Date().timeIntervalSince(t0), (m.memorySaved ?? []).description))
             }
             if let name = step.intoFolder, let id = currentId {
@@ -1860,6 +1881,7 @@ final class AppModel {
         }
         tourLog("MEMORIES \(memories.map(\.text))")
         if let c = current { tourLog("CHAT messages=\(c.messages.count) summarizedThrough=\((c.compactedThrough ?? -1) + 1)") }
+        await debugBeforeQuit?()
         tourLog("DONE")
         try? await Task.sleep(for: .seconds(1))
         NSApp.terminate(nil)

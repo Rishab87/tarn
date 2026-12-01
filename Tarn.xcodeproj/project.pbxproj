@@ -97,6 +97,7 @@
 		E6C02DF503AC7239BB8F04B4 /* ScreenAskController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D140052CAF1709E463EAC27 /* ScreenAskController.swift */; };
 		E8111386683963415F9C6DD7 /* BuiltInConnectors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EBFB6515BD59B9408E7B51F /* BuiltInConnectors.swift */; };
 		EC88683D4AC5BC0EAC799FC0 /* LLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 037EBE2822261A00B49EE34E /* LLM.swift */; };
+		ED6FC347A2A3EF3A04CBE536 /* RealLocalTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8693C70A09302FCABFA0C349 /* RealLocalTest.swift */; };
 		F4948B5B66A7992302270176 /* Water.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B32ADD76C98F56254AC0426 /* Water.swift */; };
 		F95C732D8BA4929BFDEE9DE0 /* Guardrails.swift in Sources */ = {isa = PBXBuildFile; fileRef = C19FAB653997EDA7DF1DC7C1 /* Guardrails.swift */; };
 		FD96E66A4D8931E8814A1051 /* EventKitStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84203DF51415907B217A54AF /* EventKitStores.swift */; };
@@ -178,6 +179,7 @@
 		80E7DC45B8CB281C3F84B8B6 /* Skills.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Skills.swift; sourceTree = "<group>"; };
 		8286CA08D3312B638D74DC64 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
 		84203DF51415907B217A54AF /* EventKitStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventKitStores.swift; sourceTree = "<group>"; };
+		8693C70A09302FCABFA0C349 /* RealLocalTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealLocalTest.swift; sourceTree = "<group>"; };
 		89E4EBD17C865D6C410D268B /* GuardrailsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuardrailsTests.swift; sourceTree = "<group>"; };
 		8C2CA2940C18B5C15C74D194 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		8DF548AC67FE92F9ED30B7EA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -361,6 +363,7 @@
 			children = (
 				4C089F592A6B602FBDD05BAD /* AppModel.swift */,
 				D6433C4D4D8A1572A025F29A /* MenuBar.swift */,
+				8693C70A09302FCABFA0C349 /* RealLocalTest.swift */,
 				2D140052CAF1709E463EAC27 /* ScreenAskController.swift */,
 				494B0C6CB1AA4B65D83EC24A /* ScreenRecordingAsk.swift */,
 				6CB445F322662A7BE507B107 /* TarnApp.swift */,
@@ -658,6 +661,7 @@
 				82DADDFF94AAD397C8448293 /* Pixel.swift in Sources */,
 				9E6C13A5F3BCC3CAF96DC53E /* PracticeStep.swift in Sources */,
 				46FBF9AAF784601A63A19489 /* Prompt.swift in Sources */,
+				ED6FC347A2A3EF3A04CBE536 /* RealLocalTest.swift in Sources */,
 				21BF11600AF5B1D728DA6D4C /* ScreenAct.swift in Sources */,
 				E4904FA8BF817D7F0149F89F /* ScreenAsk.swift in Sources */,
 				E6C02DF503AC7239BB8F04B4 /* ScreenAskController.swift in Sources */,
