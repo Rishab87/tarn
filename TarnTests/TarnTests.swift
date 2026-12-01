@@ -470,6 +470,34 @@ struct MemoryTests {
         #expect(Prompt.system(chat: chat, settings: settings, toolNames: tools, skills: [], memories: more, now: t0) == after)
     }
 
+    /// Facts saved from this chat are already in it: the system prompt stays the same when the
+    /// memory check or `remember` saves one, and they come back once summarized away.
+    @Test func factsSavedInThisChatDontChangeItsSystemPrompt() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let before = [MemoryItem(id: "m0", text: "Has a dog named Bruno.", createdAt: t0)]
+        var settings = AppSettings()
+        settings.memoryEnabled = true
+        var chat = Chat(id: "c", title: "New chat", createdAt: t0, updatedAt: t0)
+        chat.messages = [Message(id: "u0", role: .user, createdAt: t0, text: "I'm a nurse in Pune. Any tips for night shifts?"),
+                         Message(id: "a0", role: .assistant, createdAt: t0, blocks: [.text("Sure.")], status: .done)]
+        let turn1 = Prompt.system(chat: chat, settings: settings, toolNames: ["remember"], skills: [], memories: before, now: t0)
+        // The memory check saved two facts after the first answer; the model saved one with remember in the next.
+        chat.messages[1].memorySaved = ["Is a nurse in Pune.", "Works night shifts."]
+        var a1 = Message(id: "a1", role: .assistant, createdAt: t0, status: .done)
+        a1.blocks = [.tool(ToolBlock(id: "t", name: "remember", label: "", args: #"{"fact":"Has a cat named Mochi."}"#, status: .done, result: "Saved to memory.")), .text("Noted.")]
+        chat.messages += [Message(id: "u1", role: .user, createdAt: t0, text: "Also I have a cat, Mochi."), a1]
+        let after = before + ["Is a nurse in Pune.", "Works night shifts.", "Has a cat named Mochi."].enumerated().map {
+            MemoryItem(id: "n\($0.offset)", text: $0.element, createdAt: t0.addingTimeInterval(Double($0.offset + 1)))
+        }
+        #expect(Prompt.system(chat: chat, settings: settings, toolNames: ["remember"], skills: [], memories: after, now: t0) == turn1)
+        // Another chat sees them.
+        let other = Chat(id: "d", title: "New chat", createdAt: t0, updatedAt: t0)
+        #expect(Prompt.system(chat: other, settings: settings, toolNames: ["remember"], skills: [], memories: after, now: t0).contains("- Has a cat named Mochi."))
+        // Summarized away: back in the prompt (which changes then anyway, for the summary).
+        chat.compaction = ChatCompaction(summary: "The user is a nurse in Pune.", throughId: "a1", createdAt: t0)
+        #expect(Prompt.system(chat: chat, settings: settings, toolNames: ["remember"], skills: [], memories: after, now: t0).contains("- Works night shifts."))
+    }
+
     @Test func searchesPastChats() {
         var a = Chat(id: "a1", title: "Goa trip", createdAt: Date(), updatedAt: Date())
         a.messages = [Message(id: "m", role: .user, createdAt: Date(), text: "Book a beach shack in Goa for December")]
