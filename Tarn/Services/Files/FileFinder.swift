@@ -191,10 +191,14 @@ struct FileFinder {
         }.joined(separator: "\n")
     }
 
+    /// The reply's shape is described, not shown with a filled-in example: with a real-looking
+    /// example ("Air India e-ticket, Delhi to Bengaluru") the 9B copied it into the note for a
+    /// different ticket in 3 runs of 8, and the 4B answered [] every time; described, none of the
+    /// 2B, 4B or 9B copied anything in 8 runs each (measured 1 Dec 2026).
     static func pickInstruction(_ question: String) -> String {
         """
         Someone asked: "\(question.prefix(300))". Below are files from their Mac, numbered. Pick the ones that best answer the request, best first, at most 3.
-        Reply with JSON only, like [{"n": 2, "why": "Air India e-ticket, Delhi to Bengaluru, 14 Dec"}]. "why" is one short line saying what the file is. Reply [] if none fits.
+        Reply with a JSON list only, in this shape: [{"n": <file number>, "why": "<at most 10 words>"}]. Each "why" says what that file is, using only words from that file's own line below. Reply [] if none fits.
         """
     }
 
