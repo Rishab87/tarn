@@ -565,6 +565,7 @@ final class AppModel {
         s.windowVisible = hasVisibleWindow
         if case .ready = engineState { s.modelLoaded = !unloading }
         s.idleSeconds = engine.idleSeconds
+        s.loadSeconds = engine.lastLoadSeconds
         s.idleLimitSeconds = settings.idleUnloadMinutes > 0 ? Double(settings.idleUnloadMinutes * 60) : nil
         s.memoryGuard = settings.memoryGuard
         return s

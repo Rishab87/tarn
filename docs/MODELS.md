@@ -127,6 +127,7 @@ What is not done: detecting PC hardware, the reserve a PC should keep for its sy
 - `-ctk q8_0 -ctv q8_0`: halves the KV cache.
 - `--cache-ram 256`: the default is 8 GiB of RAM for old prompts.
 - `--sleep-idle-seconds -1`: llama-server's own idle sleep is off. Measured on a 16 GB M-series Mac, the sleep left the 9B's and the 2B's wired memory in place (free memory 30% → 31%), while stopping the process gave it back (29% → 64%). Tarn applies the idle setting by stopping the process instead (`Tarn/Services/Guardrails.swift`), and loads the model again on the first keystroke, the quick bar or ⌥⌘.
+- The two by-itself unloads scale with how long the model took to load, since that is what a wrong guess costs: under a memory warning an unused model is let go after 60 seconds or 10 times its load time (at most 15 minutes), and with no window after 5 minutes or 30 times its load time (at most an hour). A 9B (about 2 s to load) keeps 60 seconds and 5 minutes; a model near 100 GB (about a minute) gets 10 and 30 minutes. Memory critical never waits. The scaling is unit-tested only: no model that slow fits the Mac it was written on.
 - `--reasoning-format deepseek`.
 - `chat_template_kwargs.enable_thinking` is sent on every request, because the default varies between GGUF uploads.
 - Sampling follows Qwen's guidance:

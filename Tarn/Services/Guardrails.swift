@@ -64,6 +64,9 @@ struct GuardSignals: Equatable {
     var idleLimitSeconds: Double? = nil
     /// Settings → "Warn me when my Mac is low on memory". The memory rules sit under it.
     var memoryGuard = true
+    /// How long the loaded model took to load, in seconds; 0 when not measured. A model that is
+    /// slow to bring back has to sit unused for longer before Tarn lets go of it by itself.
+    var loadSeconds: Double = 0
 }
 
 struct GuardDecision: Equatable {
@@ -109,6 +112,18 @@ enum Guardrails {
     /// Below this charge on battery, background batch work waits.
     static let lowBatteryPercent = 15
 
+    /// The two "unused for a while" rules scale with how long the model takes to load, because
+    /// that is what a wrong guess costs the person. A 9B loads in about 2 seconds, so it keeps the
+    /// plain 60 seconds and 5 minutes; a model near 100 GB takes about a minute (measured rate:
+    /// about 2 GB a second), so it gets 10 and 30 minutes. Memory critical never waits for either.
+    static func memoryIdleLimit(loadSeconds: Double) -> Double {
+        min(max(memoryIdleSeconds, 10 * loadSeconds), 15 * 60)
+    }
+
+    static func noWindowIdleLimit(loadSeconds: Double) -> Double {
+        min(max(noWindowIdleSeconds, 30 * loadSeconds), 60 * 60)
+    }
+
     static func decide(_ s: GuardSignals) -> GuardDecision {
         var d = GuardDecision()
         if s.memoryGuard {
@@ -116,7 +131,7 @@ enum Guardrails {
                 d.cancelBackground = true
                 d.pause = .memory
                 if s.modelLoaded { d.unload = s.answering ? .afterAnswer : .now(.memoryCritical) }
-            } else if s.memory >= .warning, s.modelLoaded, !s.answering, !s.backgroundBusy, s.idleSeconds >= memoryIdleSeconds {
+            } else if s.memory >= .warning, s.modelLoaded, !s.answering, !s.backgroundBusy, s.idleSeconds >= memoryIdleLimit(loadSeconds: s.loadSeconds) {
                 // Memory is getting short and the model isn't in use: give it back now, without an
                 // alert. It loads again ahead of the next question (typing, ⌥⌘, the quick bar).
                 d.unload = .now(.memoryIdle)
@@ -135,7 +150,8 @@ enum Guardrails {
         // Idle: the setting with a window; with none, 5 minutes at most whatever the setting says.
         // Tarn stops the AI's process rather than letting llama-server sleep inside it: measured,
         // the sleep left the model's wired memory in place.
-        let limit = s.windowVisible ? s.idleLimitSeconds : min(s.idleLimitSeconds ?? noWindowIdleSeconds, noWindowIdleSeconds)
+        let noWindow = noWindowIdleLimit(loadSeconds: s.loadSeconds)
+        let limit = s.windowVisible ? s.idleLimitSeconds : min(s.idleLimitSeconds ?? noWindow, noWindow)
         if d.unload == .none, let limit, s.modelLoaded, !s.answering, !s.backgroundBusy, s.idleSeconds >= limit {
             d.unload = .now(s.windowVisible ? .idle : .noWindow)
         }

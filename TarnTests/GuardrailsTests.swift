@@ -260,3 +260,43 @@ struct GuardAnyMacTests {
         #expect(abs(Double(nine.kvBytesPerToken * 32768) / 1e9 - 0.57) < 0.01)
     }
 }
+
+@Suite("Guardrails: models that are slow to load")
+struct GuardLoadTimeTests {
+    @Test func aQuickModelKeepsThePlainLimits() {
+        // The 9B loads in about 2.4 s here; unmeasured counts as quick too.
+        for load in [0.0, 1.0, 2.4, 6.0] {
+            #expect(Guardrails.memoryIdleLimit(loadSeconds: load) == 60)
+            #expect(Guardrails.noWindowIdleLimit(loadSeconds: load) == 300)
+        }
+    }
+
+    @Test func aSlowModelWaitsLongerBeforeItIsLetGo() {
+        // About a minute to load (a file near 100 GB): 10 minutes under a memory warning, 30 with no window.
+        #expect(Guardrails.memoryIdleLimit(loadSeconds: 60) == 600)
+        #expect(Guardrails.noWindowIdleLimit(loadSeconds: 60) == 1800)
+        let warned = calm { $0.memory = .warning; $0.memorySeconds = 20; $0.loadSeconds = 60; $0.idleSeconds = 599 }
+        #expect(Guardrails.decide(warned).unload == .none)
+        var later = warned; later.idleSeconds = 600
+        #expect(Guardrails.decide(later).unload == .now(.memoryIdle))
+        let hidden = calm { $0.windowVisible = false; $0.loadSeconds = 60; $0.idleSeconds = 1799 }
+        #expect(Guardrails.decide(hidden).unload == .none)
+        var hiddenLater = hidden; hiddenLater.idleSeconds = 1800
+        #expect(Guardrails.decide(hiddenLater).unload == .now(.noWindow))
+    }
+
+    @Test func theLimitsAreCapped() {
+        #expect(Guardrails.memoryIdleLimit(loadSeconds: 600) == 900)
+        #expect(Guardrails.noWindowIdleLimit(loadSeconds: 600) == 3600)
+    }
+
+    @Test func aShorterIdleSettingStillWinsWithNoWindow() {
+        let d = Guardrails.decide(calm { $0.windowVisible = false; $0.loadSeconds = 60; $0.idleLimitSeconds = 300; $0.idleSeconds = 300 })
+        #expect(d.unload == .now(.noWindow))
+    }
+
+    @Test func memoryCriticalNeverWaitsForASlowModel() {
+        let d = Guardrails.decide(calm { $0.memory = .critical; $0.memorySeconds = 5; $0.loadSeconds = 120; $0.idleSeconds = 1 })
+        #expect(d.unload == .now(.memoryCritical))
+    }
+}

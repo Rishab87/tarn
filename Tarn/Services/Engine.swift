@@ -29,6 +29,8 @@ final class Engine {
     private(set) var apiKey = ""
     private var lastActive = Date()
     private var stopping = false
+    /// How long the last load took, from starting the engine to its first healthy answer; 0 before any load.
+    private(set) var lastLoadSeconds: Double = 0
 
     var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
 
@@ -95,6 +97,7 @@ final class Engine {
         port = try Self.freePort()
         apiKey = Self.randomKey()
         state = .starting(modelId: cfg.modelId)
+        let began = Date()
 
         let p = Process()
         // A small zsh watchdog runs llama-server and kills it within a second if Tarn goes away
@@ -136,6 +139,7 @@ final class Engine {
                 throw EngineError.exited(reason)
             }
             if await healthy() {
+                lastLoadSeconds = Date().timeIntervalSince(began)
                 markActive()
                 state = .ready(modelId: cfg.modelId, contextTokens: cfg.contextTokens)
                 return
