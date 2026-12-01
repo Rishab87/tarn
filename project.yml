@@ -166,3 +166,7 @@ schemes:
       targets: [TarnTests]
       environmentVariables:
         TARN_DATA_DIR: $(TARGET_TEMP_DIR)/tarn-test-data
+      # Debug hook: keeps the test host's window off-screen, so a test run never opens in front of the person.
+      commandLineArguments:
+        "-TarnOffScreen YES": true
+        "-ApplePersistenceIgnoreState YES": true
