@@ -558,6 +558,10 @@ final class AppModel {
             unloading = false
             #if DEBUG
             guardLog("UNLOADED engine=\(engineState)")
+            if guardMonitor.simulation.active, UserDefaults.standard.bool(forKey: "TarnSimQuit"), UserDefaults.standard.string(forKey: "TarnSimThenAsk") == nil {
+                try? await Task.sleep(for: .seconds(4))
+                NSApp.terminate(nil)
+            }
             #endif
         }
         if memory, !memoryEpisodeTold {
@@ -1358,22 +1362,23 @@ final class AppModel {
     /// Test hooks for scripted runs (Debug builds only):
     ///   -TarnAutoSend "question" [-TarnAutoFolder /path]  sends one message once the model is ready.
     ///   -TarnTour YES  walks every screen and asks scripts/dev/tour.sh to screenshot each one.
-    ///   -TarnScript steps.json [-TarnOffScreen YES]  plays chat steps, logging answers and any approval card.
+    ///   -TarnScript steps.json  plays chat steps, logging answers and any approval card.
+    ///   -TarnOffScreen YES  parks every window off-screen (any Debug run).
     private func debugAutomation() {
         let d = UserDefaults.standard
         if d.bool(forKey: "TarnTour") {
             Task { await runTour() }
             return
         }
-        if let path = d.string(forKey: "TarnScript") {
-            // -TarnOffScreen YES parks the windows off-screen so a test run doesn't get in the way
-            // of whoever is using the Mac (screenshots by window id still work).
-            if d.bool(forKey: "TarnOffScreen") {
-                NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { note in
-                    guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000, !(w is NSPanel) else { return }
-                    w.setFrameOrigin(NSPoint(x: -12000, y: 200))
-                }
+        // -TarnOffScreen YES parks the windows off-screen so a test run doesn't get in the way
+        // of whoever is using the Mac (screenshots by window id still work).
+        if d.bool(forKey: "TarnOffScreen") {
+            NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { note in
+                guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000, !(w is NSPanel) else { return }
+                w.setFrameOrigin(NSPoint(x: -12000, y: 200))
             }
+        }
+        if let path = d.string(forKey: "TarnScript") {
             Task { await runScript(path) }
             return
         }
@@ -1403,6 +1408,7 @@ final class AppModel {
     ///   -TarnSimBattery 10 (on battery at 10%)  -TarnSimLowPower YES  -TarnSimNoWindow YES
     ///   -TarnSimAt 3        apply them this many seconds after the model is first ready (else at launch)
     ///   -TarnSimThenAsk "q" after the guardrails unload the model, ask this and log the time to the first word
+    ///   -TarnSimQuit YES    quit once the model is unloaded (or the -TarnSimThenAsk answer is done)
     /// Each decision is logged to tour.log as a GUARD line; nothing is shown or notified.
     private func debugSimulateSignals() {
         let d = UserDefaults.standard
@@ -1446,6 +1452,10 @@ final class AppModel {
                 guardLog(String(format: "FIRST-WORD %.1fs ok=%@ engine=%@", Date().timeIntervalSince(t0), ok.description, "\(engineState)"))
                 _ = await waitUntil(300) { !isAnswering(currentId) }
                 guardLog("ASK-DONE")
+                if d.bool(forKey: "TarnSimQuit") {
+                    try? await Task.sleep(for: .seconds(2))
+                    NSApp.terminate(nil)
+                }
             }
         }
     }
