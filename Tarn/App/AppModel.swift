@@ -65,6 +65,8 @@ final class AppModel {
     @ObservationIgnored private(set) var screenAsk: ScreenAskController?
     /// Tidy, Find and the watched folders (Tarn/Services/Files).
     @ObservationIgnored private(set) var files: FilesController?
+    /// Calendar, Reminders and Notes on this Mac (Tarn/Services/LocalApps). Off until turned on.
+    @ObservationIgnored let localApps = LocalApps(file: Paths.data.appendingPathComponent("local-apps.json"))
     /// "Pause ⌥⌘" in the menu bar: stops listening until "Resume ⌥⌘" or the next launch, without
     /// touching the saved switch.
     var screenAskPaused = false
@@ -83,6 +85,8 @@ final class AppModel {
     func boot() async {
         guard !booted else { return }
         settings = JSONFile.read(AppSettings.self, from: Paths.settings) ?? AppSettings()
+        // Reads the switches and, for those on, what macOS already said. Never asks macOS.
+        localApps.load(onboarded: settings.onboarded)
         let switchedOn = settings.turnScreenAskOnOnce()
         if switchedOn { saveSettings() }
         let access = ScreenRecordingAccess.shared
@@ -916,6 +920,7 @@ final class AppModel {
                 }
             }))
         }
+        tools += localApps.tools()
         for c in connectors where c.enabled {
             guard let conn = connections[c.id] else { continue }
             tools += conn.tools.map { ConnectorTool(connection: conn, toolName: $0.name, toolDescription: $0.description, toolSchema: $0.schema) }
@@ -1274,6 +1279,20 @@ final class AppModel {
             return save(block)
         }
         guard let ctx else { return }
+        // Calendar, Reminders and Notes work out exactly what they will write before the card.
+        if let p = tool as? PreparingTool {
+            do { args = try await p.prepare(args, ctx) } catch {
+                block.status = .error
+                block.result = (error as? ToolFailure)?.message ?? "The tool failed: \(error.localizedDescription)"
+                #if DEBUG
+                debugToolLog(call.name, call.args, nil, block.result)
+                #endif
+                return save(block)
+            }
+        }
+        #if DEBUG
+        debugToolLog(call.name, call.args, tool.approval(args, ctx), nil)
+        #endif
         // A card that asks every time can't be waved through for the whole chat.
         if let request = tool.approval(args, ctx), request.mustAsk(allowedInChat: allowedInChat[chatId]?.contains(tool.name) ?? false) {
             block.status = .awaitingApproval
@@ -1306,6 +1325,9 @@ final class AppModel {
             block.status = .error
             block.result = (error as? ToolFailure)?.message ?? "The tool failed: \(error.localizedDescription)"
         }
+        #if DEBUG
+        debugToolLog(call.name, nil, nil, "\(block.status.rawValue): \(block.result ?? "")")
+        #endif
         save(block)
     }
 
@@ -1691,6 +1713,14 @@ final class AppModel {
         let battery = s.onBattery ? "\(s.batteryPercent.map(String.init) ?? "?")%" : "plugged"
         let line = "GUARD memory=\(s.memory)\(s.memory == .normal ? "" : s.memorySeconds >= Guardrails.criticalSeconds ? "(held)" : "(new)") heat=\(Guardrails.heatName(s.heat)) battery=\(battery) lowPower=\(s.lowPower) answering=\(s.answering) window=\(s.windowVisible) loaded=\(s.modelLoaded) -> pause=\(d.pause?.rawValue ?? "-") cancel=\(d.cancelBackground) unload=\(d.unload) alert=\(d.memoryAlert) hot=\(d.sayHot)"
         if line != lastGuardLine { lastGuardLine = line; guardLog(line) }
+    }
+
+    /// Scripted runs (-TarnScript): each tool call with its arguments, the card and the result.
+    private func debugToolLog(_ name: String, _ args: String?, _ card: ApprovalRequest?, _ result: String?) {
+        guard UserDefaults.standard.string(forKey: "TarnScript") != nil else { return }
+        if let args { tourLog("TOOL \(name) \(args.replacingOccurrences(of: "\n", with: " "))") }
+        if let card { tourLog("CARDTEXT \(card.title) | \(card.detail.replacingOccurrences(of: "\n", with: " | ")) | onlyOnce=\(card.onlyOnce == true)") }
+        if let result { tourLog("RESULT \(result.replacingOccurrences(of: "\n", with: " | ").prefix(700))") }
     }
 
     private func tourLog(_ s: String) {

@@ -276,6 +276,7 @@ private struct ConnectorsPane: View {
 
     var body: some View {
         Form {
+            BuiltInConnectorsSection()
             Section {
                 ForEach(model.connectors) { c in ConnectorRow(config: c) }
                 if model.connectors.isEmpty { Text("No connectors yet.").foregroundStyle(.secondary) }
