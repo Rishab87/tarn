@@ -58,6 +58,14 @@ final class AppModel {
     @ObservationIgnored private var saveTimers: [String: Date] = [:]
     /// Hold ⌥⌘ to ask about the screen (Settings → General). Created at boot.
     @ObservationIgnored private(set) var screenAsk: ScreenAskController?
+    /// "Pause ⌥⌘" in the menu bar: stops listening until "Resume ⌥⌘" or the next launch, without
+    /// touching the saved switch.
+    var screenAskPaused = false
+    /// SwiftUI's window actions, kept from the first window so the menu bar icon can bring the main
+    /// window and Settings back after every window is closed (AppKit has no other way to open a
+    /// SwiftUI scene).
+    @ObservationIgnored var openWindowAction: OpenWindowAction?
+    @ObservationIgnored var openSettingsAction: OpenSettingsAction?
 
     static let maxToolRounds = 24
 
@@ -66,6 +74,7 @@ final class AppModel {
     func boot() async {
         guard !booted else { return }
         settings = JSONFile.read(AppSettings.self, from: Paths.settings) ?? AppSettings()
+        if settings.turnScreenAskOnOnce() { saveSettings() }
         applyTheme()
         var hw = await HardwareInfo.detect()
         #if DEBUG
@@ -98,7 +107,7 @@ final class AppModel {
         booted = true
         let ask = ScreenAskController(model: self)
         screenAsk = ask
-        if settings.onboarded { ask.apply(enabled: settings.screenAsk) }
+        if settings.onboarded { ask.apply(enabled: screenAskListening) }
 
         for c in connectors where c.enabled { connect(c) }
         if settings.onboarded {
@@ -124,8 +133,26 @@ final class AppModel {
         if before.theme != settings.theme { applyTheme() }
         if before.autoUpdate != settings.autoUpdate { updater.setAuto(settings.autoUpdate) }
         if before.idleUnloadMinutes != settings.idleUnloadMinutes, case .ready = engineState { Task { try? await ensureEngine() } }
-        if before.screenAsk != settings.screenAsk { screenAsk?.apply(enabled: settings.screenAsk) }
+        if before.screenAsk != settings.screenAsk {
+            // Turning the switch on again also ends a pause, so "on" always means listening.
+            if settings.screenAsk { screenAskPaused = false }
+            screenAsk?.apply(enabled: screenAskListening)
+        }
     }
+
+    /// True while ⌥⌘ should be answered: switched on, past onboarding, and not paused.
+    var screenAskListening: Bool { settings.screenAsk && settings.onboarded && !screenAskPaused }
+
+    /// Pause ⌥⌘ / Resume ⌥⌘ from the menu bar. Resuming when the switch is off turns it on.
+    func setScreenAskPaused(_ paused: Bool) {
+        screenAskPaused = paused
+        if !paused, !settings.screenAsk { update { $0.screenAsk = true } }
+        screenAsk?.apply(enabled: screenAskListening)
+    }
+
+    /// Whether Tarn keeps running after its last window closes: ⌥⌘ and the quick bar shortcut
+    /// only work while it runs. Never during onboarding, so closing that window still quits.
+    var worksWithoutWindow: Bool { settings.onboarded && (settings.screenAsk || settings.quickBar) }
 
     /// Debug runs with -TarnOffline YES skip the launch-time model update check (no network).
     static var offline: Bool {
@@ -151,6 +178,8 @@ final class AppModel {
 
     func finishOnboarding() {
         update { $0.onboarded = true }
+        // ⌥⌘ starts listening now, not only after the next launch.
+        screenAsk?.apply(enabled: screenAskListening)
         updater.start(autoUpdate: settings.autoUpdate)
         Task { await checkModelUpdates() }
         if activeModelId != nil { Task { try? await ensureEngine() } }

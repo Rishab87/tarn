@@ -57,9 +57,15 @@ struct AppSettings: Codable, Equatable {
     var memoryGuard = true
     /// Remember facts about the user across chats (stored only on this Mac).
     var memoryEnabled = true
-    /// Hold ⌥⌘ anywhere to circle part of the screen and ask about it. Off until the user turns
-    /// it on, because macOS asks for Screen Recording (the rule: on by default only if nothing is asked).
-    var screenAsk = false
+    /// Hold ⌥⌘ anywhere to circle part of the screen and ask about it. On by default: watching
+    /// for ⌥⌘ needs no permission, and macOS's one Screen Recording question is asked only after
+    /// the person does something (the onboarding practice step, this switch, or their first ⌥⌘),
+    /// never by Tarn at launch.
+    var screenAsk = true
+    /// Set once `turnScreenAskOnOnce` has run. Versions up to 0.2.1 saved `"screenAsk": false` for
+    /// everyone who never touched the switch, so the new default alone would reach nobody who
+    /// already had Tarn. After the one-time switch-on the saved value is respected.
+    var screenAskDefaultApplied = false
     /// After Tarn writes something for another app, press ⌘V there itself (TextDelivery). macOS
     /// requires the Accessibility permission for that, so it is off until the person turns it on.
     var pasteForMe = false
@@ -93,6 +99,7 @@ struct AppSettings: Codable, Equatable {
         memoryGuard = (try? c.decode(Bool.self, forKey: .memoryGuard)) ?? d.memoryGuard
         memoryEnabled = (try? c.decode(Bool.self, forKey: .memoryEnabled)) ?? d.memoryEnabled
         screenAsk = (try? c.decode(Bool.self, forKey: .screenAsk)) ?? d.screenAsk
+        screenAskDefaultApplied = (try? c.decode(Bool.self, forKey: .screenAskDefaultApplied)) ?? d.screenAskDefaultApplied
         pasteForMe = (try? c.decode(Bool.self, forKey: .pasteForMe)) ?? d.pasteForMe
         quickBar = (try? c.decode(Bool.self, forKey: .quickBar)) ?? d.quickBar
         quickBarShortcut = (try? c.decode(String.self, forKey: .quickBarShortcut)) ?? d.quickBarShortcut
@@ -102,6 +109,17 @@ struct AppSettings: Codable, Equatable {
         var w = (try? c.decode(WaterStats.self, forKey: .water)) ?? d.water
         if w.answers < 0 || !w.ml.isFinite || w.ml < 0 { w = WaterStats() }
         water = w
+    }
+
+    /// The one-time step that brings "Ask about your screen" to people who installed Tarn when it
+    /// was off by default: turns it on and marks that it did, so a later "off" stays off. Returns
+    /// true when it changed something that needs saving.
+    @discardableResult
+    mutating func turnScreenAskOnOnce() -> Bool {
+        guard !screenAskDefaultApplied else { return false }
+        screenAskDefaultApplied = true
+        screenAsk = true
+        return true
     }
 }
 
