@@ -109,6 +109,16 @@ The 4B and 9B entries point at unsloth's `-MTP-GGUF` builds of the same models (
 
 Settings → AI Model shows one line under the model when it is on: "Faster answers: on". Nothing otherwise.
 
+What the app's own timing chose on the development Mac (M5 Air, 16 GB, no fan, on battery, nothing compiling, one model at a time; tokens a second for the fixed ordinary answer at 32K context):
+
+| Model | Off | On | Chosen |
+|---|---|---|---|
+| Qwen3.5 9B MTP | 21.7, 22.1 | 26.0, 25.5 | on (+18%) |
+| Qwen3.5 4B MTP | 33.8, 35.0 | 38.5, 38.6 | on (+12%) |
+| Qwen3.5 2B MTP (run with a Debug override; the catalog leaves the 2B off) | 73.4, 72.7 | 62.4, 62.5 | off (−14%) |
+
+Not measured here, so the timing is what protects them: other chips, the 35B-A3B and bigger models (no MTP entry), and Macs where MTP is slower (unit-tested with a pretend Mac, `SpeedCheckTests`).
+
 Extra memory with MTP on (llama.cpp's buffer report: the draft's KV at 4,096 bytes a token, its recurrent state and bigger compute buffers; macOS's process footprint grows by less, 0.28 to 0.39 GB, so the catalog keeps the larger figure):
 
 | Model | 8K | 16K | 32K |
