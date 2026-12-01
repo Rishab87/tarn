@@ -54,9 +54,9 @@ extension Notification.Name {
 private struct EmptyChatView: View {
     @Environment(AppModel.self) private var model
 
+    /// Three at most, in a quiet weight: the screen should stay calm, not look like a menu.
     private let suggestions: [(symbol: String, label: String, prompt: String, attach: Bool)] = [
         ("doc.text", "Summarize a document", "Summarize this document. Start with the three most important points.", true),
-        ("calendar", "Plan my week", "Help me plan my week. Here’s what I need to get done:\n", false),
         ("envelope", "Write an email", "Write a short, friendly email to ", false),
         ("lightbulb", "Explain something simply", "Explain this to me like I’m new to it: ", false),
     ]
@@ -80,7 +80,7 @@ private struct EmptyChatView: View {
                     Button {
                         NotificationCenter.default.post(name: .tarnSeed, object: (s.prompt, s.attach))
                     } label: {
-                        Label(s.label, systemImage: s.symbol)
+                        Label(s.label, systemImage: s.symbol).fontWeight(.regular)
                     }
                     .buttonStyle(.glass)
                     .controlSize(.large)
