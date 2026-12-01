@@ -107,7 +107,12 @@ enum MemoryExtraction {
     /// The memory check as a turn of the chat. The reply is started with "[" (`prefill`) and no
     /// tool may be called: without that the 4B and 9B called `remember`, wrote the call as text or
     /// answered the person instead.
-    static let instruction = """
+    static func instruction(alreadySaved: [String] = []) -> String {
+        let saved = alreadySaved.isEmpty ? "" : "Already saved from this conversation (don't repeat these):\n" + alreadySaved.map { "- \($0)" }.joined(separator: "\n") + "\n\n"
+        return instructionHead + saved + instructionTail
+    }
+
+    private static let instructionHead = """
     (Note from the app, not the user: this is not part of the conversation, so don't answer the user and don't call any tool. The app saves facts to memory itself. Look only at the user's last message above and list lasting facts about the user that would help in future, unrelated conversations. Users often mention these in passing while asking for something else, so look inside requests and questions too.
 
     Worth saving: name, city or country, job, studies and exams, family members, partners and pets (with their names), health conditions, allergies and diet, hobbies and skills they are learning, things they own that they ask about (car, phone), language and style preferences, long-running goals and projects.
@@ -124,7 +129,9 @@ enum MemoryExtraction {
     []
     User: Please call me Sam, and I'm studying for my CA finals in May.
     ["Prefers to be called Sam.", "Is studying for CA finals in May."]
+    """ + "\n\n"
 
+    private static let instructionTail = """
     Reply with only a JSON array of short third-person sentences, one fact each, or [] if there is nothing new.)
     """
     static let prefill = "["

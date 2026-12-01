@@ -432,7 +432,10 @@ struct MemoryTests {
         // Which models ask as a turn of the chat: the 9B and up; the 4B keeps its own prompt.
         #expect(Catalog.model("qwen3.5-9b").map { $0.quality >= MemoryExtraction.continuationQuality } == true)
         #expect(Catalog.model("qwen3.5-4b").map { $0.quality >= MemoryExtraction.continuationQuality } == false)
-        #expect(MemoryExtraction.instruction.contains("don't call any tool") && MemoryExtraction.prefill == "[")
+        #expect(MemoryExtraction.instruction().contains("don't call any tool") && MemoryExtraction.prefill == "[")
+        #expect(!MemoryExtraction.instruction().contains("Already saved"))
+        let told = MemoryExtraction.instruction(alreadySaved: ["Has a new puppy."])
+        #expect(told.contains("Already saved from this conversation (don't repeat these):\n- Has a new puppy.\n\nReply with only a JSON array"))
     }
 
     @Test func memoriesComeInAFixedOrder() {

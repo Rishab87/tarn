@@ -1176,7 +1176,10 @@ final class AppModel {
         guard !usedTool, quality >= 40, MemoryExtraction.worthChecking(user.text) else { return }
         let reply: String?
         if quality >= MemoryExtraction.continuationQuality {
-            reply = await continueChat(chatId, instruction: MemoryExtraction.instruction, prefill: MemoryExtraction.prefill,
+            // Facts saved earlier in this chat are left out of its system prompt (Prompt.savedInChat), so the check is told them here.
+            let here = Prompt.savedInChat(chat)
+            reply = await continueChat(chatId, instruction: MemoryExtraction.instruction(alreadySaved: memories.map(\.text).filter { here.contains($0) }),
+                                       prefill: MemoryExtraction.prefill,
                                        maxTokens: 160, temperature: 0.1, label: "memory").map { MemoryExtraction.prefill + $0 }
         } else {
             reply = await ownPromptMemoryCheck(id: id, userText: user.text)
