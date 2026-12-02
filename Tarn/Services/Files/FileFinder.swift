@@ -1,3 +1,6 @@
+// Switched off since 1 December 2026: macOS's own search covers finding files, so nothing in Tarn
+// calls this finder (Tidy still uses its `Ask` type). Kept, with its unit tests, so Find can come
+// back.
 import Foundation
 
 /// Turns a question in plain words ("where's my flight ticket", "the tax PDF from last year")

@@ -1,3 +1,5 @@
+// Since 1 December 2026 nothing shows this notice outside the Debug preview: naming new
+// screenshots, its only user, was switched off with Find (it ran in Find's watched folders).
 import AppKit
 import SwiftUI
 

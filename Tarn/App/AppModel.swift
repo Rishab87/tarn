@@ -63,11 +63,17 @@ final class AppModel {
     @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var approvals: [String: (chatId: String, resume: CheckedContinuation<ApprovalDecision, Never>)] = [:]
     @ObservationIgnored private var allowedInChat: [String: Set<String>] = [:]
+    /// Tells the person about a waiting card while Tarn is in the background (ApprovalAlerts).
+    @ObservationIgnored private(set) var approvalAlerts: ApprovalAlerts?
+    /// Cards waiting with no notification permission: the menu bar icon shows a mark.
+    var cardsWaitingMark = 0
+    /// Bumped to scroll the open chat down to its waiting card.
+    var revealCardRequest = 0
     @ObservationIgnored private var memoryQuietUntil = Date.distantPast
     @ObservationIgnored private var saveTimers: [String: Date] = [:]
     /// Hold ⌥⌘ to ask about the screen (Settings → General). Created at boot.
     @ObservationIgnored private(set) var screenAsk: ScreenAskController?
-    /// Tidy, Find and the watched folders (Tarn/Services/Files).
+    /// Tidy (Tarn/Services/Files). Find was switched off on 1 December 2026.
     @ObservationIgnored private(set) var files: FilesController?
     /// Calendar, Reminders and Notes on this Mac (Tarn/Services/LocalApps). Off until turned on.
     @ObservationIgnored let localApps = LocalApps(file: Paths.data.appendingPathComponent("local-apps.json"))
@@ -89,6 +95,7 @@ final class AppModel {
     func boot() async {
         guard !booted else { return }
         settings = JSONFile.read(AppSettings.self, from: Paths.settings) ?? AppSettings()
+        startApprovalAlerts()
         // Reads the switches and, for those on, what macOS already said. Never asks macOS.
         localApps.load(onboarded: settings.onboarded)
         let switchedOn = settings.turnScreenAskOnOnce()
@@ -135,7 +142,6 @@ final class AppModel {
         connectors = JSONFile.read([ConnectorConfig].self, from: Paths.connectors) ?? []
         engine.onChange = { [weak self] s in
             self?.engineState = s
-            self?.files?.engineChanged(s)
         }
         memory.onPressure = { [weak self] _ in self?.guardMonitor.memoryChanged() }
         memory.start()
@@ -236,7 +242,7 @@ final class AppModel {
         }
     }
 
-    /// Opens the Files window: tidy a folder, or find a file in plain words.
+    /// Opens the Tidy window.
     func showFilesWindow() { files?.show() }
 
     func finishOnboarding() {
@@ -609,7 +615,6 @@ final class AppModel {
         if s.memory == .normal { memoryEpisodeTold = false }
         if backgroundPause != d.pause {
             backgroundPause = d.pause
-            if d.pause == nil { files?.resumeBackground() }
         }
         if d.cancelBackground { files?.stopBackgroundForMemory() }
         switch d.unload {
@@ -921,6 +926,77 @@ final class AppModel {
         a.resume.resume(returning: decision)
     }
 
+    /// A card is waiting for this answer (internal for tests and ApprovalAlerts).
+    func isAwaitingApproval(_ blockId: String) -> Bool { approvals[blockId] != nil }
+
+    // MARK: Cards while Tarn is in the background
+
+    /// Tarn is the app in front and its chat window can be seen: a card needs no notification.
+    var inFrontForCards: Bool {
+        NSApp.isActive && !NSApp.isHidden
+            && NSApp.windows.contains { Self.isMainWindow($0) && $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) }
+    }
+
+    /// Scripted runs and the test host use a fake notification centre that only logs: they never
+    /// ask macOS for permission or show anything (ApprovalAlerts).
+    static var fakeAlerts: Bool {
+        #if DEBUG
+        let d = UserDefaults.standard
+        return d.bool(forKey: "TarnOffScreen") || d.string(forKey: "TarnFakeNotify") != nil
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        false
+        #endif
+    }
+
+    private func startApprovalAlerts() {
+        guard approvalAlerts == nil else { return }
+        let notifier: ApprovalNotifier
+        let attention: AttentionSignals
+        var reveal: (String) -> Void = { [weak self] chatId in self?.revealCard(chatId) }
+        #if DEBUG
+        if Self.fakeAlerts {
+            let fake = LoggingApprovalNotifier.fromLaunchArguments { [weak self] in self?.tourLog($0) }
+            let dock = LoggingAttention { [weak self] in self?.tourLog($0) }
+            debugNotifier = fake
+            debugAttention = dock
+            notifier = fake
+            attention = dock
+            // Never brings Tarn in front of whoever is using the Mac: opens the chat and logs.
+            reveal = { [weak self] chatId in
+                self?.openChat(chatId)
+                self?.tourLog("REVEAL \(chatId)")
+            }
+        } else {
+            notifier = SystemApprovalNotifier()
+            attention = SystemAttention { [weak self] n in self?.cardsWaitingMark = n }
+        }
+        #else
+        notifier = SystemApprovalNotifier()
+        attention = SystemAttention { [weak self] n in self?.cardsWaitingMark = n }
+        #endif
+        let alerts = ApprovalAlerts(notifier: notifier, attention: attention,
+                                    appInFront: { [weak self] in self?.inFrontForCards ?? false },
+                                    isWaiting: { [weak self] id in self?.isAwaitingApproval(id) ?? false },
+                                    approveOnce: { [weak self] id in self?.approve(id, .once) },
+                                    reveal: reveal)
+        #if DEBUG
+        alerts.log = { [weak self] in self?.tourLog($0) }
+        #endif
+        alerts.start()
+        approvalAlerts = alerts
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.approvalAlerts?.appBecameActive() }
+        }
+    }
+
+    /// Show in a notification: Tarn comes forward at the chat, scrolled down to the card.
+    func revealCard(_ chatId: String) {
+        openChat(chatId)
+        showMainWindow()
+        revealCardRequest += 1
+    }
+
     // MARK: Agent loop
 
     /// The person's names, kept out of web searches and addresses (WebPrivacy.knownNames).
@@ -941,12 +1017,12 @@ final class AppModel {
         return terms
     }
 
-    private func availableTools(_ chat: Chat) -> [Tool] {
+    /// The tools a chat offers the model (internal for tests).
+    func availableTools(_ chat: Chat) -> [Tool] {
         var tools: [Tool] = []
         if settings.webSearch { tools += [WebSearchTool(), FetchPageTool()] }
         if chat.folder != nil { tools += [ListFilesTool(), ReadFileTool(), SearchFilesTool(), WriteFileTool(), EditFileTool(), RunCommandTool()] }
         if !Skills.enabled().isEmpty { tools.append(UseSkillTool()) }
-        if let files, files.hasIndex { tools.append(FindFilesTool(search: { [weak files] q, limit in await files?.search(q, limit: limit) ?? [] })) }
         if settings.memoryEnabled {
             tools.append(RememberTool(save: { [weak self] fact in await self?.rememberFact(fact) ?? "Memory is unavailable." }))
             tools.append(ForgetTool(forget: { [weak self] what in await self?.forgetFacts(what) ?? "Memory is unavailable." }))
@@ -1360,8 +1436,13 @@ final class AppModel {
             let auto = false
             #endif
             let decision: ApprovalDecision = auto ? .once : await withCheckedContinuation { c in
-                if Task.isCancelled { c.resume(returning: .deny) } else { approvals[blockId] = (chatId, c) }
+                if Task.isCancelled { c.resume(returning: .deny) } else {
+                    approvals[blockId] = (chatId, c)
+                    // Tarn in the background: a notification (or the Dock) says the work waits.
+                    approvalAlerts?.cardWaiting(blockId: blockId, chatId: chatId, request: request)
+                }
             }
+            approvalAlerts?.answered(blockId)
             block.approval = nil
             if decision == .deny {
                 block.status = .denied
@@ -1646,6 +1727,10 @@ final class AppModel {
     ///     status line to PNGs (TranscriptRender), then quits. No model needed.
     private func debugAutomation() {
         let d = UserDefaults.standard
+        if let folder = d.string(forKey: "TarnApprovalCheck") {
+            Task { await runApprovalCheck(folder) }
+            return
+        }
         if d.bool(forKey: "TarnTour") {
             Task { await runTour() }
             return
@@ -1838,6 +1923,86 @@ final class AppModel {
 
     /// Scripted runs (-TarnScript): each tool call with its arguments, the card and the result.
     @ObservationIgnored private var debugBeforeQuit: (() async -> Void)?
+    /// The fake notification centre and Dock of scripted runs (ApprovalAlerts).
+    @ObservationIgnored var debugNotifier: LoggingApprovalNotifier?
+    @ObservationIgnored var debugAttention: LoggingAttention?
+
+    /// -TarnApprovalCheck <folder> (with -TarnOffScreen YES): cards waiting while Tarn is in the
+    /// background, answered through the fake notification centre, through the real runTool path.
+    /// With -TarnFakeNotify allowed: two cards, Allow on one, the same Allow again, Show, a card
+    /// stopped and its old Allow, a long command. Without it (never asked, not granted): the Dock
+    /// and menu bar fallback. Logs CHECK lines to tour.log, then quits.
+    private func runApprovalCheck(_ folder: String) async {
+        try? await Task.sleep(for: .seconds(1))
+        guard let fake = debugNotifier, let dock = debugAttention else {
+            tourLog("ERROR no fake notification centre")
+            NSApp.terminate(nil)
+            return
+        }
+        let c = createChat()
+        mutate(c.id) { $0.folder = folder }
+        let messageId = newId()
+        mutate(c.id) { $0.messages.append(Message(id: messageId, role: .assistant, createdAt: Date(), status: .streaming)) }
+        guard let chat = store.chats[c.id] else { return }
+        let tools = availableTools(chat)
+        tourLog("TOOLS \(tools.map(\.name).joined(separator: " "))")
+        func call(_ id: String, _ name: String, _ args: [String: Any]) -> Task<Void, Never> {
+            let json = (try? JSONSerialization.data(withJSONObject: args)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            return Task { await self.runTool(chatId: c.id, messageId: messageId, tools: tools, call: (id, name, json)) }
+        }
+        func status(_ id: String) -> String {
+            store.chats[c.id]?.messages.last?.blocks.compactMap { b -> String? in
+                if case .tool(let t) = b, t.id == id { return t.status.rawValue } else { return nil }
+            }.first ?? "none"
+        }
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: URL(fileURLWithPath: folder).appendingPathComponent(name).path) }
+        tourLog("CHECK start active=\(NSApp.isActive) inFront=\(inFrontForCards) asked=\(fake.asked)")
+        if fake.state != .allowed {
+            let a = call("call_f", "write_file", ["path": "f.txt", "content": "fallback"])
+            _ = await waitUntil(10) { dock.count == 1 }
+            tourLog("CHECK fallback asked=\(fake.asked) posted=\(fake.posted.count) bounces=\(dock.bounces) waiting=\(dock.count) mark=\(cardsWaitingMark)")
+            approve("call_f", .once)
+            await a.value
+            tourLog("CHECK fallback after allow in chat: f=\(status("call_f")) exists=\(exists("f.txt")) waiting=\(dock.count) stopped=\(dock.stopped)")
+            tourLog("DONE")
+            NSApp.terminate(nil)
+            return
+        }
+        let a = call("call_a", "write_file", ["path": "a.txt", "content": "hello"])
+        _ = await waitUntil(10) { fake.posted.count >= 1 }
+        let b = call("call_b", "write_file", ["path": "b.txt", "content": "world"])
+        _ = await waitUntil(10) { fake.posted.count >= 2 }
+        guard fake.posted.count >= 2 else { tourLog("ERROR posted=\(fake.posted.count)"); NSApp.terminate(nil); return }
+        let noteA = fake.posted[0], noteB = fake.posted[1]
+        tourLog("CHECK posted=\(fake.posted.count) allowA=\(noteA.canAllow) a=\(status("call_a")) b=\(status("call_b"))")
+        fake.answer(noteA, .allow)
+        await a.value
+        tourLog("CHECK after Allow on A: a=\(status("call_a")) aExists=\(exists("a.txt")) b=\(status("call_b")) bExists=\(exists("b.txt")) active=\(NSApp.isActive)")
+        fake.answer(noteA, .allow)
+        tourLog("CHECK after A's Allow again: b=\(status("call_b")) bExists=\(exists("b.txt"))")
+        fake.answer(noteB, .show)
+        tourLog("CHECK after Show on B: b=\(status("call_b")) open=\(currentId == c.id)")
+        stop(c.id)
+        await b.value
+        fake.answer(noteB, .allow)
+        try? await Task.sleep(for: .milliseconds(300))
+        tourLog("CHECK after stop and B's old Allow: b=\(status("call_b")) bExists=\(exists("b.txt")) withdrawn=\(fake.withdrawn.joined(separator: ","))")
+        let long = (1...8).map { "echo line \($0)" }.joined(separator: "\n")
+        let r = call("call_c", "run_command", ["command": long])
+        _ = await waitUntil(10) { fake.posted.count >= 3 }
+        if fake.posted.count >= 3 {
+            let noteC = fake.posted[2]
+            tourLog("CHECK long command allow=\(noteC.canAllow) body=\(noteC.body.replacingOccurrences(of: "\n", with: " / "))")
+            fake.answer(noteC, .allow)
+            try? await Task.sleep(for: .milliseconds(300))
+            tourLog("CHECK after Allow sent to a Show-only note: c=\(status("call_c"))")
+        }
+        approve("call_c", .deny)
+        await r.value
+        tourLog("CHECK end c=\(status("call_c")) active=\(NSApp.isActive)")
+        tourLog("DONE")
+        NSApp.terminate(nil)
+    }
 
     private func debugToolLog(_ name: String, _ args: String?, _ card: ApprovalRequest?, _ result: String?) {
         guard UserDefaults.standard.string(forKey: "TarnScript") != nil else { return }

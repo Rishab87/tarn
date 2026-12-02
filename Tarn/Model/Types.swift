@@ -83,9 +83,11 @@ struct AppSettings: Codable, Equatable {
     var quickBarShortcut = "option+space"
     /// A small icon in the menu bar while Tarn is running.
     var menuBarIcon = true
-    /// Folders Tarn keeps searchable, as paths. Empty until the person adds one.
+    /// Folders Tarn kept searchable, as paths. Unused since Find was switched off (1 Dec 2026);
+    /// kept so settings saved by earlier versions still read.
     var watchedFolders: [String] = []
-    /// Rename new screenshots and downloads in the watched folders by what is in them.
+    /// Rename new screenshots in the watched folders by what is in them. Unused since Find was
+    /// switched off (1 Dec 2026): it ran only in Find's watched folders.
     var autoRename = false
     var water = WaterStats()
     /// Models whose faster build the person turned down ("Not now"). Not offered again; Settings

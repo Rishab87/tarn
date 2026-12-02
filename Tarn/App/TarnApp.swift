@@ -29,7 +29,6 @@ struct TarnApp: App {
             CommandGroup(after: .newItem) {
                 Button("Ask About Your Screen…") { Task { await model.screenAsk?.begin(.fresh) } }
                     .disabled(!model.booted || !model.settings.onboarded)
-                Button("Find a File…") { model.files?.show("find") }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(!model.booted)
                 Button("Tidy Files…") { model.files?.chooseAndTidy() }.disabled(!model.booted)
                 Divider()
                 Button("Back Up Chats…") { model.exportBackup() }.disabled(!model.booted)
@@ -48,7 +47,7 @@ struct TarnApp: App {
             }
         }
 
-        Window("Files", id: "files") {
+        Window("Tidy Files", id: "files") {
             FilesWindow()
                 .environment(model)
         }

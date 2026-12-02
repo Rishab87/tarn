@@ -108,16 +108,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func start() {
         guard let model else { return }
         withObservationTracking {
-            sync(show: model.settings.menuBarIcon, paused: model.screenAskPaused || !model.settings.screenAsk)
+            sync(show: model.settings.menuBarIcon, paused: model.screenAskPaused || !model.settings.screenAsk, waiting: model.cardsWaitingMark > 0)
         } onChange: { [weak self] in
             Task { @MainActor in self?.start() }
         }
     }
 
-    private func sync(show: Bool, paused: Bool) {
+    private var marked = false
+
+    private func sync(show: Bool, paused: Bool, waiting: Bool) {
         if show, item == nil {
             let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-            i.button?.image = Self.markImage()
+            i.button?.image = Self.markImage(waiting: waiting)
+            marked = waiting
             i.button?.toolTip = "Tarn"
             i.button?.setAccessibilityLabel("Tarn")
             i.menu = menu
@@ -128,6 +131,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         // A paused ⌥⌘ shows as a dimmed mark, so a glance tells whether holding it will work.
         item?.button?.appearsDisabled = paused
+        // A card waiting for an answer, with no notification permission: a dot beside the mark.
+        if let b = item?.button, waiting != marked {
+            b.image = Self.markImage(waiting: waiting)
+            b.toolTip = waiting ? "Tarn is waiting for your answer" : "Tarn"
+            marked = waiting
+        }
     }
 
     var isShown: Bool { item != nil }
@@ -189,7 +198,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     /// Tarn's mark (website/assets/mark.svg: a ridge above a lake) as an 18-point template image,
     /// so macOS tints it for light and dark menu bars.
-    static func markImage() -> NSImage {
+    static func markImage(waiting: Bool = false) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { rect in
             let s = rect.width / 32
@@ -209,6 +218,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             lake.curve(to: NSPoint(x: 26 * s, y: 23.5 * s), controlPoint1: NSPoint(x: 10 * s, y: 21.2 * s), controlPoint2: NSPoint(x: 22 * s, y: 21.2 * s))
             lake.curve(to: NSPoint(x: 6 * s, y: 23.5 * s), controlPoint1: NSPoint(x: 22 * s, y: 27 * s), controlPoint2: NSPoint(x: 10 * s, y: 27 * s))
             lake.fill()
+            if waiting { NSBezierPath(ovalIn: NSRect(x: 24 * s, y: 1 * s, width: 7 * s, height: 7 * s)).fill() }
             return true
         }
         image.isTemplate = true

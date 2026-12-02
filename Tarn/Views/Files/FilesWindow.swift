@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The Files window: find a file in plain words, or tidy a folder.
+/// The Tidy window: drop files or a folder, check the suggested names and folders, apply, undo.
+/// (It had a Find side too, switched off on 1 December 2026: macOS's own search covers it.)
 struct FilesWindow: View {
     @Environment(AppModel.self) private var model
 
@@ -14,176 +15,10 @@ struct FilesWindow: View {
 }
 
 private struct FilesContent: View {
-    @Environment(FilesController.self) private var files
-
     var body: some View {
-        @Bindable var files = files
-        Group {
-            if files.tab == "tidy" { TidyView() } else { FindView() }
-        }
-        .frame(minWidth: 720, minHeight: 460)
-        .navigationTitle("Files")
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Show", selection: $files.tab) {
-                    Text("Find").tag("find")
-                    Text("Tidy").tag("tidy")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 180)
-            }
-        }
-    }
-}
-
-// MARK: - Find
-
-private struct FindView: View {
-    @Environment(FilesController.self) private var files
-    @Environment(AppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        @Bindable var files = files
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Where’s my flight ticket?", text: $files.findText)
-                    .textFieldStyle(.plain)
-                    .font(.title3)
-                    .focused($focused)
-                    .onSubmit { files.find(files.findText) }
-                if files.findBusy { ProgressView().controlSize(.small) }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .glassEffect(.regular, in: .rect(cornerRadius: 14))
-            .padding([.horizontal, .top], 18)
-            .padding(.bottom, 8)
-
-            status.padding(.horizontal, 22).padding(.bottom, 6)
-
-            if files.results.isEmpty {
-                emptyState.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(files.results) { hit in
-                    FileResultRow(hit: hit)
-                }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
-            }
-        }
-        .onAppear { focused = true; files.openIndexIfWatching() }
-    }
-
-    @ViewBuilder private var status: some View {
-        HStack(spacing: 6) {
-            if files.watched.isEmpty {
-                Text("No folders are searchable yet.")
-                Button("Choose folders…") { model.settingsTab = "files"; openSettings() }.buttonStyle(.link)
-            } else {
-                let names = files.watched.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
-                Text("\(files.indexedCount.formatted()) files in \(names)")
-                if files.indexing != nil, files.queuedCount > 0 { Text("· reading \(files.queuedCount.formatted()) more…") }
-                if files.findDone, !files.results.isEmpty {
-                    Text(files.findUsedModel ? "· best matches first" : "· matched by words")
-                }
-            }
-            Spacer()
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-    }
-
-    @ViewBuilder private var emptyState: some View {
-        VStack(spacing: 8) {
-            if files.findDone {
-                Text("Nothing matched.").font(.title3)
-                Text("Try other words: what was in the file, who sent it, or roughly when.").foregroundStyle(.secondary)
-            } else if !files.watched.isEmpty {
-                Image(systemName: "text.magnifyingglass").font(.system(size: 34)).foregroundStyle(.tertiary)
-                Text("Ask for a file the way you’d ask a person.").font(.title3)
-                Text("“The tax PDF from last year”, “screenshot of the Discord settings”, “Acme invoice”.").foregroundStyle(.secondary)
-            } else {
-                Image(systemName: "folder.badge.plus").font(.system(size: 34)).foregroundStyle(.tertiary)
-                Text("Choose the folders to keep searchable").font(.title3)
-                Text("Tarn reads the files in them on this Mac, including the words in screenshots and PDFs.").foregroundStyle(.secondary)
-                Button("Choose folders…") { model.settingsTab = "files"; openSettings() }.buttonStyle(.link).padding(.top, 6)
-            }
-        }
-        .multilineTextAlignment(.center)
-        .padding(30)
-    }
-}
-
-private struct FileResultRow: View {
-    var hit: FileHit
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: hit.path)).resizable().frame(width: 32, height: 32)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(hit.name).lineLimit(1).truncationMode(.middle)
-                if let why = hit.why, !why.isEmpty {
-                    Text(why).font(.callout).foregroundStyle(Color.water)
-                }
-                if !hit.snippet.isEmpty {
-                    Text(Self.highlighted(hit.snippet)).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                }
-                Text(meta).font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
-            }
-            Spacer(minLength: 8)
-            Menu {
-                Button("Open") { NSWorkspace.shared.open(hit.url) }
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([hit.url]) }
-                Button("Copy Path") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(hit.path, forType: .string)
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .foregroundStyle(.secondary)
-            .help("More")
-        }
-        .padding(.vertical, 5)
-        .contentShape(.rect)
-        .help("Double-click to open")
-        .onTapGesture(count: 2) { NSWorkspace.shared.open(hit.url) }
-        .contextMenu {
-            Button("Open") { NSWorkspace.shared.open(hit.url) }
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([hit.url]) }
-        }
-    }
-
-    private var meta: String {
-        let folder = (hit.folder as NSString).abbreviatingWithTildeInPath
-        let date = hit.date.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? ""
-        return [folder, date, FolderAccess.size(hit.size)].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    /// The index marks matched words with « »; show them in bold instead.
-    static func highlighted(_ s: String) -> AttributedString {
-        var out = AttributedString()
-        var bold = false
-        var run = ""
-        func flush() {
-            var a = AttributedString(run)
-            if bold { a.inlinePresentationIntent = .stronglyEmphasized }
-            out += a
-            run = ""
-        }
-        for ch in s {
-            if ch == "«" || ch == "»" { flush(); bold = ch == "«" } else { run.append(ch) }
-        }
-        flush()
-        return out
+        TidyView()
+            .frame(minWidth: 720, minHeight: 460)
+            .navigationTitle("Tidy Files")
     }
 }
 

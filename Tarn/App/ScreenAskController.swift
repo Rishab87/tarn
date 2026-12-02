@@ -1859,7 +1859,6 @@ extension ScreenAskController {
     ///
     ///   -TarnFeatureScene sky|circle|write|quick|files|menubar|calendar|reminders|connectors
     ///   -TarnFeatureFolder /path     files: the messy folder
-    ///   -TarnFeatureFind "words"     files: a search after the tidy (none without it)
     ///   -TarnFeatureClip "text"      quick: the copied text
     func runFeatureDemo(model: AppModel, log: @escaping (String) -> Void, mark: @escaping (String) -> Void) async {
         let d = UserDefaults.standard
@@ -1932,14 +1931,7 @@ extension ScreenAskController {
             guard let files = model.files, let raw = d.string(forKey: "TarnFeatureFolder") else { return fail("FILES", "no folder") }
             let url = URL(fileURLWithPath: raw)
             folder = url
-            // The search needs the folder indexed first; a tidy alone doesn't.
-            if d.string(forKey: "TarnFeatureFind") != nil {
-                if let problem = files.addFolder(url) { log("INFO add folder: \(problem)") }
-                try? await Task.sleep(for: .seconds(1))
-                _ = await until(240) { files.indexIdle }
-                log("INFO indexed=\(files.indexedCount)")
-            }
-            files.show("tidy")
+            files.show()
             _ = await until(5) { NSApp.windows.contains { $0.identifier?.rawValue == "files" && $0.isVisible } }
             if let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "files" }) {
                 let v = main.visibleFrame
@@ -2029,28 +2021,6 @@ extension ScreenAskController {
             mark("undo")
             if let u = files.undoLastTidy() { log("UNDO restored=\(u.restored) missing=\(u.missing) message=\(files.tidyMessage ?? "-")") }
             try? await Task.sleep(for: .seconds(3.0))
-            // -TarnFeatureFind "words": then a search (left out when none is given).
-            guard let q = d.string(forKey: "TarnFeatureFind") else { break }
-            // The index notices the moves (FSEvents, then 3 s of quiet) before the search.
-            mark("reindex")
-            try? await Task.sleep(for: .seconds(4.5))
-            _ = await until(60) { files.indexIdle }
-            files.show("find")
-            try? await Task.sleep(for: .seconds(1.0))
-            mark("type")
-            files.findText = ""
-            for ch in q {
-                files.findText.append(ch)
-                try? await Task.sleep(for: .milliseconds(Int.random(in: 45...75)))
-            }
-            try? await Task.sleep(for: .seconds(0.4))
-            mark("search")
-            files.find(q)
-            try? await Task.sleep(for: .milliseconds(200))
-            _ = await until(60) { !files.findBusy }
-            mark("found")
-            for h in files.results.prefix(4) { log("HIT \(h.name) | \(h.why ?? "-")") }
-            try? await Task.sleep(for: .seconds(5.0))
         case "calendar", "reminders", "connectors":
             backdrop?.makeKeyAndOrderFront(nil)
             guard await model.demoChatScene(scene, mark: mark) else { board.restore(); return fail("CHAT", "the chat scene failed") }
