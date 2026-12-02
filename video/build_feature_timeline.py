@@ -204,31 +204,72 @@ q.caption(m["open"] - 0.2, m["panel"] + 1.4, "⌥Space, with notes copied")
 q.caption(m["pick"] - 0.3, m["first"] + 0.2, "Summarize")
 shots.append((q, 0.0))
 
-# 5. Files: tidy, apply, undo; then a search in plain words.
+# 5. Calendar, Reminders and Notes in the chat (made-up stores): the one-time card, then an
+# event added after its card is allowed once, tomorrow's events, and a reminder.
+def chat_frame(sh):
+    """The chat column in Tarn's window: right of the sidebar, below the toolbar."""
+    bx, by, bw, bh = sh.b["backdrop"]
+    x0, y0 = bx + 140, by + 52
+    w, h = bx + bw - x0, by + bh - y0
+    z = CHAT_ZOOM
+    fh = sh.SH / z
+    return ((x0 + w / 2) / sh.SW, min(by + bh - fh / 2, y0 + fh / 2 + (h - fh)) / sh.SH, z)
+
+
+CHAT_ZOOM = 1.32
+if (HERE / "footage/feat-connectors.marks").exists():
+    cc = Shot("connectors")
+    m = cc.m
+    cc.play(m["card"] - 0.2, m["card"] + 3.4)
+    cc.key(m["card"] - 0.2, sky_frame(cc))
+    cc.caption(m["card"] + 0.2, m["card"] + 3.2, "calendar, reminders and notes, built in")
+    shots.append((cc, 0.0))
+
+
+def chat_step(sh, n, caption=None, last=False):
+    m = sh.m
+    sh.play(m[f"type{n}"] - 0.3, m[f"send{n}"] + 0.3)
+    if f"card{n}" in m:
+        sh.wait(m[f"send{n}"] + 0.3, m[f"card{n}"] - 0.3)
+        sh.play(m[f"card{n}"] - 0.3, m[f"allow{n}"] + 0.6)
+        sh.wait(m[f"allow{n}"] + 0.6, m[f"done{n}"] - 0.8)
+        sh.caption(m[f"card{n}"], m[f"allow{n}"] + 0.4, "Allow once")
+    else:
+        sh.wait(m[f"send{n}"] + 0.3, m.get(f"first{n}", m[f"done{n}"]) - 0.2)
+    sh.play(sh.pieces[-1][1], m[f"done{n}"] + (2.6 if last else 1.0))
+    if caption:
+        sh.caption(m[f"type{n}"] - 0.2, m[f"send{n}"] + 0.6, caption)
+
+
+if (HERE / "footage/feat-calendar.marks").exists():
+    cal = Shot("calendar")
+    cal.key(cal.m["type1"] - 0.3, chat_frame(cal))
+    chat_step(cal, 1, "your calendar, from the chat")
+    chat_step(cal, 2, last=True)
+    shots.append((cal, 0.0))
+if (HERE / "footage/feat-reminders.marks").exists():
+    rem = Shot("reminders")
+    rem.key(rem.m["type1"] - 0.3, chat_frame(rem))
+    chat_step(rem, 1, "and reminders", last=True)
+    shots.append((rem, 0.0))
+
+# 6. Files: tidy a messy folder, apply, undo. The camera stays below the window's title bar.
 f = Shot("files")
 m, b = f.m, f.b
 f.play(m["plan"] - 0.8, m["plan"] + 0.6)
 f.wait(m["plan"] + 0.6, m["planned"])
 f.play(m["planned"], m["undo"] + 2.0)
 fx, fy, fw, fh = b["files"]
-top = f.frame((fx, fy, fw, 330), fill=0.97)     # the plan's rows, the search and its results
-whole = f.frame(b["files"], fill=0.94)          # the whole window: "Tidied 8 files." sits in the middle
-f.key(m["plan"] - 0.8, top)
-f.key(m["apply"] - 0.2, top)
-f.key(m["apply"] + 0.6, whole)
+TITLE = 44                                      # the title bar, where the window's tabs sit
+BH = fh - TITLE + 10
+body = ((fx + fw / 2) / f.SW, (fy + TITLE + BH / 2) / f.SH, f.SH / BH)
+f.key(m["plan"] - 0.8, body)
 f.caption(m["plan"] - 0.6, m["planned"], "tidy a messy folder")
 f.caption(m["apply"] - 0.2, m["apply"] + 1.6, "Apply")
 f.caption(m["undo"] - 0.2, m["undo"] + 1.6, "Undo")
 shots.append((f, 0.0))
-f2 = Shot("files")
-f2.play(m["type"] - 0.5, m["search"] + 0.3)
-f2.wait(m["search"] + 0.3, m["found"])
-f2.play(m["found"], m["found"] + 4.0)
-f2.key(m["type"] - 0.5, top)
-f2.caption(m["type"] - 0.3, m["search"] + 1.0, "search in plain words")
-shots.append((f2, 0.25))
 
-# 6. The menu bar icon and its menu.
+# 7. The menu bar icon and its menu.
 mb = Shot("menubar")
 m, b = mb.m, mb.b
 ix, iy, iw, ih = b["menuicon"]
