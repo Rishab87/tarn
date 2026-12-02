@@ -246,6 +246,9 @@ if (HERE / "footage/feat-calendar.marks").exists():
     cal.key(cal.m["type1"] - 0.3, chat_frame(cal))
     chat_step(cal, 1, "your calendar, from the chat")
     chat_step(cal, 2, last=True)
+    # The takes run with faster answers on; +18% is this Mac's own timing for the 9B (docs/MODELS.md).
+    if "first2" in cal.m:
+        cal.caption(cal.m["first2"] + 0.2, cal.m["done2"] + 2.2, "answers 18% faster on this mac")
     shots.append((cal, 0.0))
 if (HERE / "footage/feat-reminders.marks").exists():
     rem = Shot("reminders")

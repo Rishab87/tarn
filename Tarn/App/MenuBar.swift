@@ -161,15 +161,16 @@ struct MenuBarPanelView: View {
         .padding(6)
         .frame(width: MenuBarPanelView.width)
         .glassEffect(.regular, in: .rect(cornerRadius: 14))
-        .shadow(color: .black.opacity(0.22), radius: 10, y: 5)
-        // Clear room around the glass for that shadow (the window is this much bigger).
+        .shadow(color: .black.opacity(0.2), radius: 6, y: 3)
+        // Clear room around the glass for that shadow, with space to spare: a shadow cut off by
+        // the window's edge shows as a faint box (the window is this much bigger than the glass).
         .padding(MenuBarPanelView.margin)
         // The panel is often not the key window; its rows still draw as active.
         .environment(\.controlActiveState, .key)
     }
 
     static let width: CGFloat = 232
-    static let margin: CGFloat = 18
+    static let margin: CGFloat = 28
 }
 
 /// The small Tarn mark in the menu bar. It shows that Tarn is still running after its window
