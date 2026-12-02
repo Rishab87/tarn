@@ -200,6 +200,17 @@ With the setting on (or the quick bar), Tarn keeps running after its window clos
 works; the menu bar icon (Settings → General, on by default) shows it is running and offers Open
 Tarn and Quit. Continue in chat reopens the window.
 
+**The icon's menu on macOS 27.** macOS 27 does not open an ordinary `NSMenu` from the status
+item of an app with a Dock icon while another app is full screen: the icon highlights, AppKit
+calls `menuWillOpen`, and nothing shows (also reported by other developers in November 2026;
+their workaround, hiding the Dock icon, is not one Tarn can take). So on macOS 27 and later the
+menu is Tarn's own panel (`MenuBarPanel` in `Tarn/App/MenuBar.swift`): a non-activating panel
+that may join every Space and sit over full-screen windows, opened and closed through the status
+item's expanded-interface session (`NSStatusItemExpandedInterfaceDelegate`, new in macOS 27).
+It lists the same entries (`MenuBarMenu.entries`), closes on a click anywhere else or Escape,
+and hangs centred under the icon. Checked by hand on 2 December 2026 over a full-screen app:
+the panel opens, the old menu does not. macOS 26 keeps the ordinary menu.
+
 ### Letting go to cancel
 
 `OverlayExit` (pure). The overlay opened by ⌥⌘ watches the keys and the pointer 60 times a second
@@ -290,7 +301,10 @@ A batch item is `{"id", "image", "question", "select": [x, y, w, h], "scale", "f
   to show it as if ⌥, then ⌥⌘, were held, or after the hold counted (no real keyboard, and no
   capture is started).
 - `-TarnMenuBarList YES` prints the menu bar menu to stdout; `-TarnMenuBarOpen 5` opens the real
-  menu for 5 seconds; `-TarnMenuBarCloseWindows YES -TarnMenuBarAction openTarn` closes every
+  menu for 5 seconds (`-TarnMenuBarOpenAfter 8` waits first); `-TarnMenuBarLegacyToo YES` adds a
+  second icon, "old", with the ordinary `NSMenu`, to compare the two over a full-screen app
+  (Debug builds print `MENUBAR session-begin / panel shown / will-open / did-close` to stdout);
+  `-TarnMenuBarCloseWindows YES -TarnMenuBarAction openTarn` closes every
   window, then chooses an item (`ask`, `tidy`, `pauseScreen`, `resumeScreen`, `turnOnScreen`,
   `openTarn`, `settings`, `quit`); `-TarnMenuBarIconPNG path` writes the icon;
   `-TarnMenuBarQuitAfter 8` quits. `-TarnForgetWindowActions YES` starts as if no window had
