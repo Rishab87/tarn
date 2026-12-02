@@ -307,13 +307,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// The icon's place on screen: where the pointer is when it is in a menu bar (the icon is
     /// in every display's menu bar, and a click is what usually opens this), otherwise the
     /// status item's own window.
-    private func anchor() -> (rect: CGRect, screen: CGRect)? {
+    private func anchor(atIcon: Bool = false) -> (rect: CGRect, screen: CGRect)? {
         // The status item's window, when it really is at the top of a screen.
         var own: (rect: CGRect, screen: CGRect)?
         if let w = item?.button?.window, let s = NSScreen.screens.first(where: { $0.frame.intersects(w.frame) }),
            abs(w.frame.maxY - s.frame.maxY) < 2 {
             own = (w.frame, s.frame)
         }
+        // Opened from code (the video, Debug hooks): under the icon, wherever the pointer is.
+        if atIcon, let own { return own }
         let bar = max(NSStatusBar.system.thickness, own?.rect.height ?? 0)
         let mouse = NSEvent.mouseLocation
         if let own, own.rect.insetBy(dx: -2, dy: -2).contains(mouse) { return own }
@@ -326,8 +328,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         return (CGRect(x: s.frame.maxX - 240, y: s.frame.maxY - bar, width: 38, height: bar), s.frame)
     }
 
-    private func showPanel() {
-        guard let model, let place = anchor() else { return }
+    private func showPanel(atIcon: Bool = false) {
+        guard let model, let place = anchor(atIcon: atIcon) else { return }
         hidePanel()
         let entries = MenuBarMenu.entries(settings: model.settings, paused: model.screenAskPaused)
         let p = MenuBarPanel()
@@ -504,7 +506,7 @@ extension MenuBarController {
         guard let button = item?.button else { return }
         if #available(macOS 27.0, *) {
             // The panel itself; the click that starts macOS's session can't be made from code.
-            showPanel()
+            showPanel(atIcon: true)
             RunLoop.current.run(until: Date().addingTimeInterval(seconds))
             hidePanel()
             return
@@ -574,7 +576,7 @@ extension MenuBarController {
                 for _ in 0..<40 where (item?.button?.window?.frame.height ?? 0) == 0 { try? await Task.sleep(for: .milliseconds(100)) }
                 Self.say("MENU opening for \(open)s")
                 if #available(macOS 27.0, *) {
-                    showPanel()
+                    showPanel(atIcon: true)
                     try? await Task.sleep(for: .seconds(open))
                     hidePanel()
                 } else {
