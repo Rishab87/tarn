@@ -24,6 +24,8 @@ private final class Harness {
 
     init(_ state: AlertPermission, grant: Bool = false) {
         notifier = LoggingApprovalNotifier(state: state, grant: grant)
+        // What AppModel does at launch: without it nothing listens for a notification's answer.
+        alerts.start()
     }
 
     func wait(_ id: String, _ request: ApprovalRequest = ApprovalRequest(title: "Create notes.md?", detail: "# Notes\n- milk")) async {
@@ -211,6 +213,8 @@ struct ApprovalAlertsTests {
             let b = ApprovalAlerts.body(for: ApprovalRequest(title: title, detail: detail))
             #expect(b.complete, "\(title)")
         }
+        // A small edit fits once its blank separator line is left out; nothing else is dropped.
+        #expect(ApprovalAlerts.body(for: ApprovalRequest(title: "Edit todo.txt?", detail: "Replace:\na\n\nWith:\nb")).body == "Replace:\na\nWith:\nb")
     }
 }
 

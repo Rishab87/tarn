@@ -202,10 +202,13 @@ final class ApprovalAlerts {
     /// The notification's text for a card, and whether it is the card's whole detail. When it
     /// isn't (a long command, a file's new contents), the notification offers only Show.
     static func body(for request: ApprovalRequest) -> (body: String, complete: Bool) {
-        let detail = request.detail.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lines = detail.split(separator: "\n", omittingEmptySubsequences: false)
+        // Blank lines only separate the card's parts ("Replace: … With: …"); a notification has
+        // no room for them, and leaving them out hides nothing.
+        let lines = request.detail.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let detail = lines.joined(separator: "\n").trimmingCharacters(in: .whitespaces)
         if detail.count <= maxChars, lines.count <= maxLines { return (detail, true) }
-        let first = lines.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(String.init) ?? ""
+        let first = lines.first.map(String.init) ?? ""
         let short = first.count > 100 ? String(first.prefix(100)) + "…" : first + (lines.count > 1 ? " …" : "")
         return (short + "\nOpen Tarn to see all of it before you allow.", false)
     }

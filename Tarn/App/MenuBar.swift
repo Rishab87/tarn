@@ -145,7 +145,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         rebuild()
+        #if DEBUG
+        Self.say("MENUBAR needs-update items=\(menu.numberOfItems) active=\(NSApp.isActive)")
+        #endif
     }
+
+    #if DEBUG
+    // Whether macOS got as far as opening the menu: for the report that it stays shut when
+    // another app is full screen.
+    func menuWillOpen(_ menu: NSMenu) { Self.say("MENUBAR will-open items=\(menu.numberOfItems)") }
+    func menuDidClose(_ menu: NSMenu) { Self.say("MENUBAR did-close") }
+    #endif
 
     private func rebuild() {
         menu.removeAllItems()
@@ -277,6 +287,7 @@ extension AppModel {
 /// Debug hooks, so the menu bar icon can be checked and filmed without a hand on the mouse:
 ///   -TarnMenuBarList YES          prints the menu's items to stdout ("MENU title<TAB>keys<TAB>on|off").
 ///   -TarnMenuBarOpen 6            opens the menu for that many seconds, then closes it.
+///   -TarnMenuBarOpenAfter 8       waits that many seconds before opening it (time to put another app in front).
 ///   -TarnMenuBarCloseWindows YES  closes every window first (to test bringing the window back).
 ///   -TarnMenuBarAction openTarn   chooses that item (MenuBarMenu.Action) as a click would.
 ///   -TarnMenuBarQuitAfter 8       quits after that many seconds.
@@ -339,6 +350,8 @@ extension MenuBarController {
             }
             let open = d.double(forKey: "TarnMenuBarOpen")
             if open > 0, let button = item?.button {
+                let after = d.double(forKey: "TarnMenuBarOpenAfter")
+                if after > 0 { try? await Task.sleep(for: .seconds(after)) }
                 // The menu runs its own tracking loop; a timer in .common mode closes it.
                 let menu = self.menu
                 let t = Timer(timeInterval: open, repeats: false) { _ in
