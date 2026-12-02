@@ -19,7 +19,7 @@
 set -u
 ROOT=${0:A:h:h}
 V=$ROOT/video
-APP=$ROOT/build/DerivedData/Build/Products/Debug/Tarn.app
+APP=${APP:-$ROOT/build/DerivedData/Build/Products/Debug/Tarn.app}
 # A models folder of our own: the newer 9B build (no "faster version" banner) and the image add-on
 # from Tarn's own models folder, both linked, never copied or changed.
 SRC_MODELS="$HOME/Library/Application Support/Tarn/models"
