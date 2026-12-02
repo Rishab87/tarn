@@ -9,6 +9,8 @@
 //   stage can-record                   exits 0 if this terminal has Screen Recording (never prompts)
 //   stage intruders <owner …>          prints other apps' windows or banners on screen (empty if none)
 //   stage asleep                       exits 0 if the main display is asleep
+//   stage pointer [x y]                prints the pointer's place (points, top left), or moves it there
+//                                      (no click, no permission, and it doesn't count as someone touching the Mac)
 // Build: swiftc -O -o video/stage video/stage.swift
 import AppKit
 
@@ -56,6 +58,14 @@ case "window":
 case "running":
     let pids = NSRunningApplication.runningApplications(withBundleIdentifier: rest.first ?? "").map { String($0.processIdentifier) }
     print(pids.joined(separator: " "))
+case "pointer":
+    let xy = rest.compactMap { Double($0) }
+    if xy.count == 2 {
+        CGWarpMouseCursorPosition(CGPoint(x: xy[0], y: xy[1]))
+        CGAssociateMouseAndMouseCursorPosition(1)
+    } else if let e = CGEvent(source: nil) {
+        print(Int(e.location.x), Int(e.location.y))
+    }
 case "still-hidden":
     RunLoop.current.run(until: Date().addingTimeInterval(0.2))
     print(rest.compactMap { pid_t($0) }.filter { NSRunningApplication(processIdentifier: $0)?.isHidden == true }.map(String.init).joined(separator: " "))

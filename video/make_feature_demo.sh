@@ -88,7 +88,7 @@ SW=${SCREEN[1]:-1470}; SH=${SCREEN[2]:-956}
 say "screen ${SW}x${SH} points"
 
 # MARK: state that must be put back
-HIDDEN=""; TARN=""; REC=""; PROP=""; LOCKED=""
+HIDDEN=""; TARN=""; REC=""; PROP=""; LOCKED=""; POINTER0=""
 kill_tree() { local p=$1; for c in $(pgrep -P $p 2>/dev/null); do kill_tree $c; done; kill $p 2>/dev/null; }
 restore() {
   [[ -n $REC ]] && kill -0 $REC 2>/dev/null && { kill -INT $REC 2>/dev/null; wait $REC 2>/dev/null; }
@@ -165,6 +165,9 @@ one_take() {
 
   wait_ready || return 2
   take_lock || { say "lock busy"; return 2; }
+  # The pointer shows in the recording: park it in the menu bar's left end, outside every shot.
+  [[ -z $POINTER0 ]] && POINTER0=$(./stage pointer)
+  ./stage pointer 40 12
   others=$(pgrep -x llama-server)
   [[ -n $others ]] && { say "another llama-server is running ($others); not starting"; restore; return 2; }
   local t_begin=$SECONDS
@@ -248,4 +251,5 @@ for n in $TAKES; do
   (( rc != 0 )) && failed+=($n)
   sleep 3
 done
+[[ -n $POINTER0 ]] && ./stage pointer ${=POINTER0}
 say "finished; failed or skipped: ${failed:-none}"

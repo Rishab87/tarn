@@ -253,17 +253,14 @@ if (HERE / "footage/feat-reminders.marks").exists():
     chat_step(rem, 1, "and reminders", last=True)
     shots.append((rem, 0.0))
 
-# 6. Files: tidy a messy folder, apply, undo. The camera stays below the window's title bar.
+# 6. Files: tidy a messy folder, apply, undo.
 f = Shot("files")
 m, b = f.m, f.b
 f.play(m["plan"] - 0.8, m["plan"] + 0.6)
 f.wait(m["plan"] + 0.6, m["planned"])
 f.play(m["planned"], m["undo"] + 2.0)
 fx, fy, fw, fh = b["files"]
-TITLE = 44                                      # the title bar, where the window's tabs sit
-BH = fh - TITLE + 10
-body = ((fx + fw / 2) / f.SW, (fy + TITLE + BH / 2) / f.SH, f.SH / BH)
-f.key(m["plan"] - 0.8, body)
+f.key(m["plan"] - 0.8, f.frame(b["files"], fill=0.95))     # the whole Tidy window, nothing cut off
 f.caption(m["plan"] - 0.6, m["planned"], "tidy a messy folder")
 f.caption(m["apply"] - 0.2, m["apply"] + 1.6, "Apply")
 f.caption(m["undo"] - 0.2, m["undo"] + 1.6, "Undo")
