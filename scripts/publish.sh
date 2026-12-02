@@ -5,7 +5,11 @@
 # Installed copies of Tarn check the feed every time they open (Tarn/Services/System.swift) and
 # install the update when Tarn quits.
 #
-#   scripts/publish.sh "What's new, one line"
+#   scripts/publish.sh
+#
+# The release notes come from CHANGELOG.md: the section "# Tarn <version>" goes on the GitHub
+# release as it is and into the update feed as HTML. Write that section first, in full (every
+# change people can see, with the measured numbers); the script stops without it.
 #
 # Needs: a finished build/release (notarized, stapled), the update-signing key in this Mac's login
 # keychain (Sparkle's generate_keys made it; its public half is TARN_ED_PUBLIC_KEY in project.yml),
@@ -13,7 +17,6 @@
 
 set -euo pipefail
 
-NOTES=${1:?usage: scripts/publish.sh "What's new, one line"}
 REPO="Rishab87/tarn"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${RELEASE_OUT:-$ROOT/build/release}"
@@ -37,6 +40,11 @@ KEY=$(plutil -extract SUPublicEDKey raw "$APP/Contents/Info.plist" 2>/dev/null |
 MIN_OS=$(plutil -extract LSMinimumSystemVersion raw "$APP/Contents/Info.plist")
 TAG="v$VERSION-$BUILD"
 echo "Tarn $VERSION ($BUILD) -> $TAG"
+python3 "$ROOT/scripts/release_notes.py" "$VERSION" > "$OUT/notes.md" \
+  || die "CHANGELOG.md has no section '# Tarn $VERSION': write the full release notes there first"
+NOTES_HTML=$(python3 "$ROOT/scripts/release_notes.py" "$VERSION" --html)
+[[ $NOTES_HTML != *']]>'* ]] || die "the release notes contain ']]>', which the update feed can't hold"
+echo "release notes: $(grep -c '^## ' "$OUT/notes.md") sections, $(wc -l < "$OUT/notes.md" | tr -d ' ') lines"
 
 # The EdDSA signature Sparkle checks before installing (with Apple's code signature).
 SIGNATURE=$("$SPARKLE_BIN/sign_update" "$DMG")
@@ -50,7 +58,7 @@ cat > "$OUT/appcast.xml" <<EOF
     <item>
       <title>Tarn $VERSION ($BUILD)</title>
       <pubDate>$(LC_ALL=C date -R)</pubDate>
-      <description><![CDATA[<p>$NOTES</p>]]></description>
+      <description><![CDATA[$NOTES_HTML]]></description>
       <sparkle:version>$BUILD</sparkle:version>
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>$MIN_OS</sparkle:minimumSystemVersion>
@@ -62,7 +70,7 @@ EOF
 xmllint --noout "$OUT/appcast.xml" || die "appcast.xml is not valid XML"
 
 # The newest release is "latest", which is where installed apps look for appcast.xml.
-gh release create "$TAG" "$DMG" "$OUT/appcast.xml" --repo "$REPO" --title "Tarn $VERSION ($BUILD)" --notes "$NOTES" --latest
+gh release create "$TAG" "$DMG" "$OUT/appcast.xml" --repo "$REPO" --title "Tarn $VERSION ($BUILD)" --notes-file "$OUT/notes.md" --latest
 cp "$DMG" "$ROOT/website/download/Tarn.dmg"
 (cd "$ROOT/website" && npx --yes vercel@65.9.0 deploy --prod --yes >/dev/null)
 

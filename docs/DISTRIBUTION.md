@@ -39,7 +39,8 @@ Two commands, on the Mac that holds the Developer ID certificate and the update-
    - Notarizes and staples the app, then the DMG.
    - Checks it with Gatekeeper.
    - Apple's check usually takes minutes; a new account's first submissions can take hours.
-3. `scripts/publish.sh "What's new, in one line"`
+3. Write the release notes in `CHANGELOG.md` under `# Tarn <version>`: every change people can see, in sections, with the measured numbers. Then `scripts/publish.sh` (it stops if that section is missing).
+   - Puts those notes on the GitHub release and, as HTML, in the update feed.
    - Signs the DMG for Sparkle.
    - Writes `appcast.xml` and creates the GitHub release (`v<version>-<build>`) with the DMG and the feed.
    - Copies the DMG to the website and deploys it.
