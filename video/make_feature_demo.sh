@@ -46,7 +46,8 @@ render() {
     ffmpeg -v error -y -i $f -an -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart out/raw/$n.mp4 || return 1
   done
   python3 build_feature_timeline.py || return 1
-  [[ -d card ]] || node make_card.mjs || return 1
+  # The end card's backdrop: the pixel tarn at night, as the timeline asks for (without it the card is black).
+  [[ -d card-night ]] || node make_card.mjs night card-night || return 1
   [[ render -nt render.swift ]] || swiftc -O -o render render.swift || return 1
   ./render timeline-features.json out/features-silent.mp4 | tail -1
   local dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out/features-silent.mp4)

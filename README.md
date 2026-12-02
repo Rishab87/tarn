@@ -13,7 +13,11 @@ Tarn is a native macOS app that makes local AI simple for anyone. When you first
 - **Picks the right AI for your Mac.** It reads your chip and memory and installs the most capable model that still leaves half your RAM free. You choose between *Recommended* and *Lighter*, never a model name. See [docs/MODELS.md](docs/MODELS.md).
 - **Remembers you across chats.** It saves facts you share, like your name or preferences, and can search earlier conversations. Everything stays in a local file you can view and edit in Settings.
 - **Sees images.** Paste, drop or attach screenshots and photos. The vision add-on loads only when a chat has images, so text-only chats use less memory.
-- **Answers questions about your screen.** Hold ⌥⌘ in any app, circle something, and ask. See [Ask about your screen](#ask-about-your-screen).
+- **Answers questions about your screen, and acts on it.** Hold ⌥⌘ in any app, circle something, and ask, or pick Copy text, Summarize or Reply. The result is copied for you to paste. See [Ask about your screen](#ask-about-your-screen).
+- **Writes where you're typing.** Hold ⌥⌘ and click in a text box: Draft a reply, Fix, Continue, or say what to write.
+- **A quick bar on ⌥Space.** A small box from anywhere, for a question or for text you just copied.
+- **Tidies a messy folder.** Drop a folder or files on Tarn's Tidy window: it reads each file on your Mac and suggests a clear name and a folder. Nothing changes until you apply, and you can undo. See [docs/FILES.md](docs/FILES.md).
+- **Your calendar, reminders and notes.** Ask what's on tomorrow, or add an event or a reminder from the chat. On this Mac, with no account, and it never adds anything without asking first.
 - **Rewrites selected text in any app.** Select text, right-click, Services: *Tarn: Fix*, *Shorter*, *More formal*, *Friendlier* or *Translate* replaces it in place. No permission needed.
 - **Looks things up.** Searches the web through DuckDuckGo when it needs current information, and links its sources.
 - **Works in your folders.** Share a folder and it can read, search, write and run commands there. It asks before every change.
