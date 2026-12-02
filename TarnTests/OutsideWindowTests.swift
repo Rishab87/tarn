@@ -107,6 +107,23 @@ struct MenuBarTests {
         return s
     }
 
+    @Test func thePanelHangsUnderTheIconAndStaysOnScreen() {
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let size = CGSize(width: 232, height: 210)
+        // Under the icon, centred, a little below the menu bar.
+        let icon = CGRect(x: 1131, y: 923, width: 38, height: 33)
+        #expect(MenuBarPlacement.origin(anchor: icon, panel: size, screen: screen) == CGPoint(x: 1034, y: 707))
+        // An icon at the right edge: the panel is pushed back inside the screen.
+        let edge = CGRect(x: 1440, y: 923, width: 30, height: 33)
+        let pushed: CGFloat = 1470 - 8 - 232
+        #expect(MenuBarPlacement.origin(anchor: edge, panel: size, screen: screen).x == pushed)
+        // A second display to the left of the main one (negative x): still inside that display.
+        let left = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let far = CGRect(x: -1915, y: 1056, width: 30, height: 24)
+        let o = MenuBarPlacement.origin(anchor: far, panel: size, screen: left)
+        #expect(o == CGPoint(x: -1912, y: 840))
+    }
+
     @Test func theMenu() {
         let e = MenuBarMenu.entries(settings: onboarded(), paused: false)
         #expect(e.map(\.title) == ["Ask Tarn…", "Tidy files…", "Pause ⌥⌘", "", "Open Tarn", "Settings…", "", "Quit Tarn"])

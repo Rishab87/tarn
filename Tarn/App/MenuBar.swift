@@ -86,16 +86,107 @@ struct MenuBarShortcut: Equatable {
     }
 }
 
+/// Where the menu's panel goes: hanging under the icon, kept on the screen.
+enum MenuBarPlacement {
+    /// `anchor` is the icon in screen points (AppKit: y grows upwards). The panel is centred
+    /// under it and pushed sideways to stay `margin` inside the screen.
+    static func origin(anchor: CGRect, panel: CGSize, screen: CGRect, gap: CGFloat = 6, margin: CGFloat = 8) -> CGPoint {
+        var x = anchor.midX - panel.width / 2
+        x = max(min(x, screen.maxX - margin - panel.width), screen.minX + margin)
+        let y = max(anchor.minY - gap - panel.height, screen.minY + margin)
+        return CGPoint(x: x.rounded(), y: y.rounded())
+    }
+}
+
+/// Tarn's own menu under its menu bar icon (macOS 27 and later). A panel that doesn't bring Tarn
+/// forward and that may sit over another app's full-screen window, which is the point: macOS 27
+/// does not open the ordinary menu of an app with a Dock icon while another app is full screen.
+final class MenuBarPanel: NSPanel {
+    var onEscape: (() -> Void)?
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        level = .popUpMenu
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        isOpaque = false
+        backgroundColor = .clear
+        // The window's own shadow is a hard rectangle behind rounded glass; the view draws a soft one.
+        hasShadow = false
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        identifier = NSUserInterfaceItemIdentifier("tarn-menu-bar")
+        title = "Tarn menu"
+    }
+
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
+}
+
+/// The menu's rows: the same entries the ordinary menu has, in Tarn's glass look.
+struct MenuBarPanelView: View {
+    let entries: [MenuBarMenu.Entry]
+    let choose: (MenuBarMenu.Action) -> Void
+    @State private var hovered: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(entries.enumerated()), id: \.offset) { i, entry in
+                if entry.isSeparator {
+                    Divider().padding(.vertical, 4).padding(.horizontal, 9)
+                } else {
+                    Button {
+                        if let action = entry.action { choose(action) }
+                    } label: {
+                        HStack(spacing: 18) {
+                            Text(entry.title)
+                            Spacer(minLength: 0)
+                            if !entry.shortcut.isEmpty { Text(entry.shortcut).foregroundStyle(.secondary) }
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(hovered == i && entry.enabled ? Color.primary.opacity(0.1) : Color.clear))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!entry.enabled)
+                    .onHover { inside in
+                        if inside { hovered = i } else if hovered == i { hovered = nil }
+                    }
+                }
+            }
+        }
+        .font(.system(size: 13))
+        .padding(6)
+        .frame(width: MenuBarPanelView.width)
+        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+        .shadow(color: .black.opacity(0.22), radius: 10, y: 5)
+        // Clear room around the glass for that shadow (the window is this much bigger).
+        .padding(MenuBarPanelView.margin)
+        // The panel is often not the key window; its rows still draw as active.
+        .environment(\.controlActiveState, .key)
+    }
+
+    static let width: CGFloat = 232
+    static let margin: CGFloat = 18
+}
+
 /// The small Tarn mark in the menu bar. It shows that Tarn is still running after its window
 /// closes (⌥⌘ and the quick bar keep working then) and gives a way to bring it back or quit.
 ///
 /// An NSStatusItem rather than SwiftUI's MenuBarExtra: its menu can be opened and read by the
 /// Debug hooks below, and the icon can dim while ⌥⌘ is paused.
+///
+/// On macOS 27 and later the menu is Tarn's own panel (MenuBarPanel), shown through the status
+/// item's expanded-interface session; on macOS 26 it is an ordinary NSMenu.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     private weak var model: AppModel?
     private var item: NSStatusItem?
     private let menu = NSMenu()
+    private var panel: MenuBarPanel?
+    private var clickMonitors: [Any] = []
 
     init(model: AppModel) {
         self.model = model
@@ -123,9 +214,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             marked = waiting
             i.button?.toolTip = "Tarn"
             i.button?.setAccessibilityLabel("Tarn")
-            i.menu = menu
+            if #available(macOS 27.0, *) {
+                i.expandedInterfaceDelegate = self
+            } else {
+                i.menu = menu
+            }
             item = i
         } else if !show, let i = item {
+            hidePanel()
             NSStatusBar.system.removeStatusItem(i)
             item = nil
         }
@@ -204,6 +300,91 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
+    // MARK: The panel (macOS 27 and later)
+
+    var panelShown: Bool { panel != nil }
+
+    /// The icon's place on screen: where the pointer is when it is in a menu bar (the icon is
+    /// in every display's menu bar, and a click is what usually opens this), otherwise the
+    /// status item's own window.
+    private func anchor() -> (rect: CGRect, screen: CGRect)? {
+        // The status item's window, when it really is at the top of a screen.
+        var own: (rect: CGRect, screen: CGRect)?
+        if let w = item?.button?.window, let s = NSScreen.screens.first(where: { $0.frame.intersects(w.frame) }),
+           abs(w.frame.maxY - s.frame.maxY) < 2 {
+            own = (w.frame, s.frame)
+        }
+        let bar = max(NSStatusBar.system.thickness, own?.rect.height ?? 0)
+        let mouse = NSEvent.mouseLocation
+        if let own, own.rect.insetBy(dx: -2, dy: -2).contains(mouse) { return own }
+        if let s = NSScreen.screens.first(where: { $0.frame.contains(mouse) }), mouse.y >= s.frame.maxY - bar {
+            return (CGRect(x: mouse.x - 19, y: s.frame.maxY - bar, width: 38, height: bar), s.frame)
+        }
+        if let own { return own }
+        // No place known: the right end of the main screen's menu bar.
+        guard let s = NSScreen.main ?? NSScreen.screens.first else { return nil }
+        return (CGRect(x: s.frame.maxX - 240, y: s.frame.maxY - bar, width: 38, height: bar), s.frame)
+    }
+
+    private func showPanel() {
+        guard let model, let place = anchor() else { return }
+        hidePanel()
+        let entries = MenuBarMenu.entries(settings: model.settings, paused: model.screenAskPaused)
+        let p = MenuBarPanel()
+        let host = NSHostingView(rootView: MenuBarPanelView(entries: entries) { [weak self] action in
+            self?.endSession()
+            self?.perform(action)
+        })
+        p.contentView = host
+        // The window is the glass plus a clear margin; the glass is what gets placed.
+        let window = host.fittingSize, m = MenuBarPanelView.margin
+        let glass = CGSize(width: window.width - 2 * m, height: window.height - 2 * m)
+        let origin = MenuBarPlacement.origin(anchor: place.rect, panel: glass, screen: place.screen)
+        p.setContentSize(window)
+        p.setFrameOrigin(NSPoint(x: origin.x - m, y: origin.y - m))
+        p.onEscape = { [weak self] in self?.endSession() }
+        p.orderFrontRegardless()
+        p.makeKey()
+        panel = p
+        // A click anywhere else closes it. Clicks in a menu bar are left to macOS, which ends
+        // the session itself (closing here too would let the same click open it again).
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let bar = place.rect.height
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
+            MainActor.assumeIsolated {
+                let m = NSEvent.mouseLocation
+                if let s = NSScreen.screens.first(where: { $0.frame.contains(m) }), m.y >= s.frame.maxY - bar { return }
+                self?.endSession()
+            }
+        }) { clickMonitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            MainActor.assumeIsolated {
+                if let self, event.window !== self.panel { self.endSession() }
+            }
+            return event
+        }) { clickMonitors.append(l) }
+        #if DEBUG
+        Self.say("MENUBAR panel shown at \(NSStringFromRect(p.frame)) rows=\(entries.filter { !$0.isSeparator }.count) anchor=\(NSStringFromRect(place.rect)) icon-window=\(item?.button?.window.map { NSStringFromRect($0.frame) + " " + $0.className } ?? "none") button=\(item?.button.map { NSStringFromRect($0.convert($0.bounds, to: nil)) } ?? "none") mouse=\(NSStringFromPoint(NSEvent.mouseLocation))")
+        #endif
+    }
+
+    private func hidePanel() {
+        for m in clickMonitors { NSEvent.removeMonitor(m) }
+        clickMonitors = []
+        guard let p = panel else { return }
+        panel = nil
+        p.orderOut(nil)
+        #if DEBUG
+        Self.say("MENUBAR panel hidden")
+        #endif
+    }
+
+    /// Closes the panel and tells macOS the icon is no longer in use.
+    private func endSession() {
+        if #available(macOS 27.0, *) { item?.expandedInterfaceSession?.cancel() }
+        hidePanel()
+    }
+
     // MARK: The icon
 
     /// Tarn's mark (website/assets/mark.svg: a ridge above a lake) as an 18-point template image,
@@ -234,6 +415,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         image.isTemplate = true
         image.accessibilityDescription = "Tarn"
         return image
+    }
+}
+
+@available(macOS 27.0, *)
+extension MenuBarController: @preconcurrency NSStatusItemExpandedInterfaceDelegate {
+    func statusItem(_ statusItem: NSStatusItem, didBegin expandedInterfaceSession: NSStatusItemExpandedInterfaceSession) {
+        #if DEBUG
+        Self.say("MENUBAR session-begin active=\(NSApp.isActive)")
+        #endif
+        showPanel()
+    }
+
+    func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated: Bool) {
+        #if DEBUG
+        Self.say("MENUBAR session-end")
+        #endif
+        hidePanel()
     }
 }
 
@@ -288,6 +486,7 @@ extension AppModel {
 ///   -TarnMenuBarList YES          prints the menu's items to stdout ("MENU title<TAB>keys<TAB>on|off").
 ///   -TarnMenuBarOpen 6            opens the menu for that many seconds, then closes it.
 ///   -TarnMenuBarOpenAfter 8       waits that many seconds before opening it (time to put another app in front).
+///   -TarnMenuBarLegacyToo YES     adds a second icon, "old", with the ordinary NSMenu.
 ///   -TarnMenuBarCloseWindows YES  closes every window first (to test bringing the window back).
 ///   -TarnMenuBarAction openTarn   chooses that item (MenuBarMenu.Action) as a click would.
 ///   -TarnMenuBarQuitAfter 8       quits after that many seconds.
@@ -299,9 +498,17 @@ extension MenuBarController {
     /// Where the icon is on screen (AppKit points).
     var demoIconFrame: CGRect? { item?.button?.window?.frame }
 
-    /// Opens the real menu as a click on the icon would, and closes it after `seconds`.
+    /// Opens the real menu as a click on the icon would, and closes it after `seconds`
+    /// (returns once it has closed).
     func demoOpenMenu(seconds: Double) {
         guard let button = item?.button else { return }
+        if #available(macOS 27.0, *) {
+            // The panel itself; the click that starts macOS's session can't be made from code.
+            showPanel()
+            RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+            hidePanel()
+            return
+        }
         let menu = self.menu
         let t = Timer(timeInterval: seconds, repeats: false) { _ in
             MainActor.assumeIsolated { menu.cancelTracking() }
@@ -310,10 +517,21 @@ extension MenuBarController {
         button.performClick(nil)
     }
 
+    /// -TarnMenuBarLegacyToo YES: a second icon ("old") with the ordinary NSMenu, to compare
+    /// the two side by side while another app is full screen.
+    private static var legacyItem: NSStatusItem?
+    private func addLegacyItem() {
+        let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        i.button?.title = "old"
+        i.menu = menu
+        Self.legacyItem = i
+    }
+
     func debugAutomation() {
         let d = UserDefaults.standard
         Self.current = self
         guard let model else { return }
+        if d.bool(forKey: "TarnMenuBarLegacyToo") { addLegacyItem() }
         if d.bool(forKey: "TarnMenuBarList") {
             for e in MenuBarMenu.entries(settings: model.settings, paused: model.screenAskPaused) {
                 Self.say(e.isSeparator ? "MENU ---" : "MENU \(e.title)\t\(e.shortcut)\t\(e.enabled ? "on" : "off")")
@@ -349,17 +567,19 @@ extension MenuBarController {
                 Self.say("ACTION \(raw): main visible=\(model.hasVisibleMainWindow) paused=\(model.screenAskPaused) screenAsk=\(model.settings.screenAsk)")
             }
             let open = d.double(forKey: "TarnMenuBarOpen")
-            if open > 0, let button = item?.button {
+            if open > 0, item?.button != nil {
                 let after = d.double(forKey: "TarnMenuBarOpenAfter")
                 if after > 0 { try? await Task.sleep(for: .seconds(after)) }
-                // The menu runs its own tracking loop; a timer in .common mode closes it.
-                let menu = self.menu
-                let t = Timer(timeInterval: open, repeats: false) { _ in
-                    MainActor.assumeIsolated { menu.cancelTracking() }
-                }
-                RunLoop.main.add(t, forMode: .common)
+                // Just after launch the icon has no place yet.
+                for _ in 0..<40 where (item?.button?.window?.frame.height ?? 0) == 0 { try? await Task.sleep(for: .milliseconds(100)) }
                 Self.say("MENU opening for \(open)s")
-                button.performClick(nil)
+                if #available(macOS 27.0, *) {
+                    showPanel()
+                    try? await Task.sleep(for: .seconds(open))
+                    hidePanel()
+                } else {
+                    demoOpenMenu(seconds: open)
+                }
                 Self.say("MENU closed")
             }
             let quit = d.double(forKey: "TarnMenuBarQuitAfter")

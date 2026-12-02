@@ -30,7 +30,7 @@ extension FilesController {
         if !onScreen {
             // Park every Tarn window off-screen as it appears, and keep it there.
             NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { note in
-                guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000, !(w is NSPanel) else { return }
+                guard let w = note.object as? NSWindow, w.isVisible, w.frame.minX > -9000, !(w is NSPanel), !w.className.contains("StatusBar") else { return }
                 w.setFrameOrigin(NSPoint(x: -12000, y: 200))
             }
         }
