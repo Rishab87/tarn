@@ -2351,6 +2351,13 @@ extension ScreenAskController {
             }
         }
 
+        if typed, scene != "shelf" {
+            // What Tarn types goes to the app in front: that has to be the Demo Note window.
+            let note = NSWorkspace.shared.runningApplications.first { $0.localizedName == "Demo Note" }
+            note?.activate()
+            try? await Task.sleep(for: .seconds(0.6))
+            log("INFO front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "-")")
+        }
         // The recorder starts, then writes "go".
         log("WAIT-RECORDER")
         let ack = Paths.data.appendingPathComponent("tour.ack")
