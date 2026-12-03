@@ -119,9 +119,10 @@ close = ((b["shelf"][0] + b["shelf"][2] / 2) / s.SW, 0.27, 1.85)
 shelf = fit([
     piece(s, m["select"] - 0.1, m["select"] + 0.8, top, "drag files from anywhere"),
     piece(s, m["drag"] + 0.45, m["drop"] + 0.55, top, "the notch catches them", punch=1.04),
-    piece(s, m["pick"] - 0.1, m["pick"] + 0.9, close, "Rename & organize"),
-    piece(s, m["planned"] - 0.9, m["planned"] + 1.0, close, None, punch=1.04),
-    piece(s, m["apply"] - 0.1, m["apply"] + 1.9, top, "renamed, sorted, undoable"),
+    piece(s, m["pick"] - 0.1, m["pick"] + 0.9, close, "one click: Rename & organize"),
+    # The names arrive and are applied; then the folder itself, sorted.
+    piece(s, m["planned"] - 1.0, m["planned"] + 0.9, close, None, punch=1.04),
+    piece(s, m["planned"] + 0.9, m["planned"] + 2.8, top, "renamed and sorted, one Undo"),
 ], C4 - C3 + X)
 
 # MARK: the opening title (drawn) and the end card

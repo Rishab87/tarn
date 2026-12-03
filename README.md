@@ -16,7 +16,7 @@ Tarn is a native macOS app that makes local AI simple for anyone. When you first
 - **Answers questions about your screen, and acts on it.** Hold ⌥⌘ in any app, circle something, and ask, or pick Copy text, Summarize or Reply. The result is copied for you to paste. See [Ask about your screen](#ask-about-your-screen).
 - **Writes where you're typing.** Hold ⌥⌘ and click in a text box: Draft a reply, Fix, Continue, or say what to write.
 - **A quick bar on ⌥Space.** A small box from anywhere, for a question or for text you just copied.
-- **Types where you write.** Hold ⌥⌘ and click in any text box: Fix, Shorter or Continue go straight over your words, in Mail, Slack or a browser. ⌘Z takes it back. Needs macOS's Accessibility permission; without it Tarn copies and you paste. See [docs/OUTSIDE.md](docs/OUTSIDE.md).
+- **Types where you write.** Hold ⌥⌘ and click in any text box: Fix, Shorter or Continue go straight over your words, in Mail, Slack or a browser. ⌘Z takes it back. Needs macOS's Accessibility permission, which Tarn asks for; you never press ⌘V. See [docs/OUTSIDE.md](docs/OUTSIDE.md).
 - **Offers what fits.** Circle a message and Reply comes first; a table, Copy CSV; another language, Translate.
 - **Hold ⌃⌥ and talk.** Say it, let go: your Mac writes it down, Tarn takes out the ums, and the clean text is typed at your cursor.
 - **A drop shelf.** Start dragging files and a shelf slides out under the top of the screen: rename and organize them, summarize them, or pull a table out of them.

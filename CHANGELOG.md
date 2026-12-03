@@ -16,20 +16,20 @@ Hold **⌥⌘** and circle something, as before. The box now opens right at your
 
 - Tarn works this out on your Mac with Apple's text and document recognition, with no AI, in 0.3 to 0.44 seconds.
 - **Copy CSV** is new: a circled table lands on your clipboard as rows and columns, ready for Numbers or Excel. A 5 × 5 table took 34 milliseconds.
-- The box is smaller: options first, one line while Tarn writes, one line when it is done. It grows only when there is an answer to read.
+- The box is smaller: just the options at first, one line while Tarn writes, one line when it is done. Start typing to ask something else. It grows only when there is an answer to read.
 
 ## Tarn types where you write
 
-Hold ⌥⌘ and **click in any text box**. Fix, Shorter and More formal now go straight over your own words, and Continue and Draft a reply are typed at your cursor. No more ⌘V.
+Hold ⌥⌘ and **click in any text box**. Fix, Shorter and More formal now go straight over your own words, and Continue and Draft a reply are typed at your cursor. You never press ⌘V.
 
 - It works on what you selected, or on the whole box when nothing is selected. In a long document, only the paragraph at your cursor.
 - **⌘Z takes it back**, and the box has Undo. Shorter and More formal afterwards replace what Tarn typed.
 - Your clipboard is put back exactly as it was.
 - Fixing your own words is quick, because Tarn reads the exact text instead of a picture of it: 1.4 seconds, against 6.4 seconds before.
-- A reply to something you circled is typed too, when your cursor was in a text box.
+- A reply to something you circled is typed too. If your cursor was not in a text box, Tarn finds the message box in that window (in Mail it presses Reply), and if there is none it asks you to click where the reply goes and types it there.
 - Password fields are never read or typed into.
 
-This needs macOS's **Accessibility** permission. New installs are asked in onboarding; if you already use Tarn, you see a card once. Without it nothing changes: Tarn copies, and you paste. There is no switch to find: it works as soon as macOS allows it.
+This needs macOS's **Accessibility** permission. New installs are asked in onboarding; if you already use Tarn, you see a card once. If you skip it, Tarn asks again, right in the box, the first time it has something to type. There is no switch to find: it works as soon as macOS allows it.
 
 ## Hold to talk
 
@@ -47,7 +47,7 @@ Needs the **Microphone** permission, asked with Accessibility. It can be switche
 
 Start dragging files in Finder and **the notch grows into a drop zone**. Drop them on it and choose:
 
-- **Rename & organize**: Tidy, without opening its window. You see every new name before anything moves, and Undo puts it all back.
+- **Rename & organize**: one click. Tarn renames and sorts them, shows what changed, and one Undo puts everything back.
 - **Summarize**: what the files are, with the names, dates and amounts that matter.
 - **Extract table**: one table from all of them, copied as CSV, or saved beside them.
 
@@ -67,7 +67,7 @@ Everything above is on from the start. Settings → General has one folded **Sho
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 459 automated tests cover this release.
+- 462 automated tests cover this release.
 
 Needs macOS 26 or later on Apple silicon.
 
