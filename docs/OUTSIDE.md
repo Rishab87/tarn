@@ -1,0 +1,195 @@
+# Smart options, typing in place, hold to talk, the drop shelf
+
+Four things Tarn does inside other apps. All of it runs on this Mac.
+
+| | How | Needs |
+|---|---|---|
+| **Smart options** | Hold ⌥⌘, circle something or click in a text box: two or three options that fit it open right at the pointer | Screen Recording (as before) |
+| **Typing in place** | What Tarn writes goes into your app itself: at the cursor, or over your own text | Accessibility |
+| **Hold to talk** | Hold ⌃⌥, say it, let go: clean text is typed where the cursor is | Microphone (and Accessibility to type) |
+| **Drop shelf** | Start dragging files: a shelf slides out under the top of the screen. Drop them to rename and organize, summarize, or extract a table | Nothing |
+
+Without Accessibility everything still works as in 0.3.0: Tarn copies what it writes and you
+press ⌘V.
+
+## Smart options
+
+The box used to open with the same list every time. Now Tarn looks at what was circled first
+(`Sensing`, `Sense` in `Tarn/Model/Smart.swift`), with Apple's text and document recognition and
+a few plain rules. No AI runs for this.
+
+| What was circled | Offered first | How Tarn tells |
+|---|---|---|
+| A message | Reply, Summarize, Copy text | The app is Mail, Messages, Slack, WhatsApp and the like; or the window title says Gmail, Inbox…; or two "Name 10:02 AM" lines; or a greeting or sign-off plus something asked |
+| Another language | Translate first | The Mac's language recogniser, at least 4 words and 60% sure, and not a language the Mac is set to |
+| A table or a receipt | Copy CSV, Summarize, Copy text | Apple's document recognition finds rows and columns; or most lines end in an amount |
+| Code or an error | Explain first | Error words, or lines that look like code |
+| A label or a button (under 5 words) | Explain, Copy text | Word count |
+| A picture with nothing to read | Explain | No text found |
+| Anything else | Summarize when long (25 words or more), Explain when short | Word count |
+
+Never more than three; the rest are behind "…".
+
+At a click in a text box: **Fix, Shorter, Continue** when it holds writing; **Fix, Shorter, More
+formal** when part of it is selected; **Draft a reply** when it is empty.
+
+**Copy CSV** uses the table Apple's document recognition found: instant, and exact where the
+picture is clear. When there is no grid (a list of prices), the model reads the picture; it is
+asked for tab-separated rows and Tarn writes the CSV itself, because the model does not reliably
+quote a comma inside a cell (measured: 8 rows, 4 of them broken, before the change).
+
+**Where the box opens** (`PanelPlacement`): at the pointer, where the hand already is, growing
+away from the middle of what was circled. It shows three states in one piece of glass: the
+options; one line while Tarn writes ("Fixing…" and the words as they come); one line after
+("Replaced in Mail", Undo, Shorter, More formal), which leaves by itself after 7 seconds. It
+grows into the old conversation box only when there is an answer to read. The window is a fixed
+see-through canvas bigger than the box ever gets, so the box springs between sizes without the
+window resizing; clicks on the empty part reach whatever is underneath (checked on macOS 27 with
+`NSWindow.windowNumber(at:)`).
+
+Measured on an M5 MacBook Air (9B), seven fixture screens:
+
+| | |
+|---|---|
+| Reading what was circled before the box opens | 0.30 to 0.44 s (it waits 0.45 s at most) |
+| Copy CSV from a 5 × 5 table, and from an 8-row receipt | 32 to 34 ms |
+| Right options | 7 of 7 after two rule fixes (a dialog was taken for a message; a chat thread was missed) |
+
+## Typing in place
+
+`TextDelivery` (`Tarn/Services/Outside.swift`), `FocusedField` and `Keys`
+(`Tarn/Services/Typing.swift`).
+
+When ⌥⌘, ⌃⌥ or the quick bar is used, Tarn notes the app in front and, through Accessibility,
+the text field that has the keyboard: its text, the selection, and whether Tarn can move the
+selection. Then:
+
+| Action | Text it works on | Where the result goes |
+|---|---|---|
+| Fix, Shorter, More formal, Friendlier, Longer, Translate (at a click) | The selection; else everything in the field; else, in a document over 6,000 characters, the paragraph at the cursor | Over exactly that |
+| Continue | What is before the cursor | At the cursor, with a space when one is needed |
+| Draft a reply, a typed request | The window's picture and text, plus the field's exact words | At the cursor (over the selection, if any) |
+| Reply after a circle; anything written from the quick bar | As before | At the cursor, only when a text field had the keyboard; otherwise copied |
+| Translate, Copy CSV, Copy text after a circle | As before | Copied: they are for reading or pasting elsewhere |
+
+Rewrites of the person's own words send the model the exact text and no picture, so they are
+quick: **Fix took 1.4 s; the same request through the window's picture took 6.4 s** (9B, M5 Air).
+
+**How it types.** By pasting: the clipboard is borrowed (everything on it is kept, pictures and
+files too, and marked so clipboard managers skip Tarn's text), ⌘V is pressed, and the clipboard
+is put back unless something else was copied meanwhile. Pasting, not typing key by key, because
+typed line breaks would send a half-written message in Slack or WhatsApp, and autocorrect and
+text expanders would change the text. One paste is also one ⌘Z.
+
+- **Undo** presses ⌘Z in that app. **Shorter / More formal** afterwards undo and type the new
+  version the same way.
+- **It didn't land.** When the app reports its text and it has not changed after the paste (two
+  looks, 0.8 s), the text stays on the clipboard and the box says "Copied. Press ⌘V".
+- **One paragraph of a document** is replaced only when Tarn can select exactly that stretch
+  itself. It never guesses in someone's document.
+- **Apps that don't describe their text field** (some Electron apps until they are asked): Tarn
+  sets Electron's own `AXManualAccessibility` switch, and for a rewrite reads the text through
+  the clipboard instead (⌘C; with nothing selected ⌘A then ⌘C), which leaves it selected for
+  the result. More than 6,000 characters: it stops and asks for a selection.
+- **A click in a text box that didn't have the keyboard** is passed on to the app (one plain
+  click), only when Accessibility says the thing under it takes text. Never on a button or a link.
+- **Password fields** are never read or typed into.
+
+**Asking for Accessibility** (`Tarn/App/AccessAsk.swift`), the same row everywhere:
+
+- New people: an onboarding screen before the practice, "Type and talk in any app", with
+  Accessibility and Microphone. Skipping is fine.
+- People updating: one card over the main window, "New: Tarn types and listens", with the same
+  two rows (the way Calendar, Reminders and Notes were offered). It returns until it is answered.
+- Settings → General → In other apps: "Type for me" (on; the permission decides), with the row.
+- In the box, when something was copied that could have been typed: "Type it for me…".
+
+macOS shows its Accessibility dialog once; after that "Allow" opens Privacy & Security →
+Accessibility. It takes effect at once, with no restart.
+
+"Paste for me" (0.3.0, off by default) is replaced by "Type for me". The old saved switch is
+ignored.
+
+## Hold to talk
+
+`TalkController`, `SpeechListener` (`Tarn/Services/Listening.swift`), `TalkDetector`.
+
+- **Hold ⌃⌥** for a quarter of a second with nothing else pressed. A key pressed meanwhile is an
+  ordinary shortcut (⌃⌥→ in a window manager): nothing starts, or what was being said is dropped.
+  Watched by the same permission-free poll as ⌥⌘.
+- **Listening.** Apple's on-device recogniser (`SpeechAnalyzer`, new in macOS 26: the engine
+  behind macOS Dictation). The sound goes to it and nowhere else; nothing is recorded. It needs
+  the Microphone permission and no other (measured: Speech Recognition is not asked).
+- **Which microphone.** The Mac's chosen input, unless that is a Bluetooth headset and the Mac
+  has its own: a headset's microphone drops its sound to call quality and is slow to open.
+  Measured here: the first sound arrived 78 ms after opening the MacBook's microphone.
+- **Cleaning.** Tarn's model removes filler words and false starts and fixes grammar, keeping the
+  words and the language. Up to 8 plain words are typed as said, with no wait. An answer much
+  longer than what was said means the model answered instead of cleaning: then what was said is
+  typed as it is. "Clean up what I say" can be turned off.
+- **Typing.** At the cursor in the app in front (TextDelivery), with a space when one is needed;
+  in Tarn's own chat box, straight into it. Without Accessibility: copied.
+
+Measured (9B, M5 Air): 14 seconds of rambling (36 words) was written down in 0.4 s and typed,
+clean, 2.6 s after the keys came up. Said: "Um, so basically, I was thinking, like, we should
+probably move the meeting to Friday, uh, because you know, Sam is out on Thursday, and, um, also
+can you send me the deck before that?" Typed: "So, I was thinking we should probably move the
+meeting to Friday because Sam is out on Thursday. Also, can you send me the deck before that?"
+
+## The drop shelf
+
+`ShelfController`, `ShelfView`.
+
+- **Noticing the drag** needs no permission: macOS tells any app when the mouse is dragged, and
+  the drag clipboard says whether files are on it. Tarn asks that only in the first second and
+  a half of a drag, so text selections and window drags cost nothing.
+- The shelf slides out under the menu bar (under the notch), and goes back up if the files are
+  dropped somewhere else.
+- **Rename & organize** is Tidy itself (same reading, names, journal and Undo), shown in the
+  shelf. Nothing moves until Apply; "Check names…" opens the full Tidy window.
+- **Summarize** and **Extract table** read up to 40 files (text, and the words in pictures and
+  scanned PDFs), then ask the model once. The table is copied as CSV and can be saved beside
+  the files.
+
+Measured (9B, M5 Air, 8 mixed files): names in 7.4 s; summary in 12.1 s; table in 14.5 s.
+
+## Testing
+
+Debug hooks (see the top of `Tarn/App/OutsideDebug.swift`):
+
+```sh
+# Smart options on a fixture, then an action. Keys are logged, not pressed.
+… -TarnScreenAskOverlayFixture sheet.png -TarnScreenAskSelect "30,90,1160,245" \
+  -TarnSmartType fake -TarnScreenAskAction csv
+# A click in a text box holding this text, then Fix: logs KEY ⌘A, KEY ⌘V and what was typed.
+… -TarnScreenAskOverlayFixture desk.png -TarnScreenAskClick "600,478" -TarnScreenAskWrite fix \
+  -TarnSmartType fake -TarnSmartField "teh text"
+# Hold to talk with a sound file in place of the microphone ("mic" uses the real one).
+… -TarnTalk speech.aiff -TarnSmartType fake
+# The shelf: tidy (plans, applies, undoes), summarize or table.
+… -TarnShelf tidy -TarnShelfFiles /folder
+# What macOS allows this build, and the real-typing check (types into the Demo Note window).
+… -TarnAccessCheck YES
+… -TarnTypeCheck 3600
+```
+
+`-TarnAccessibility granted|missing` and `-TarnMicrophone granted|missing|refused` show the
+permission rows in that state. `-TarnOnboardingStep 4` opens the new onboarding screen;
+`-TarnTypeIntro YES` shows the one-time card.
+
+**What a script cannot check:** real keys in other apps need Accessibility, which only a person
+can allow. Debug builds are ad-hoc signed and look like a new app to macOS each time; a copy
+signed with the Developer ID identity is Tarn itself to macOS, so a grant given once holds.
+
+### By hand
+
+1. Allow Accessibility from the card. In TextEdit type a rough sentence, hold ⌥⌘, click at its
+   end, Fix: the sentence is replaced. ⌘Z brings the original back.
+2. Select two words, ⌥⌘-click, Shorter: only they change.
+3. In Slack or WhatsApp, with the cursor in the message box, circle a message, Reply: it is
+   typed, not sent.
+4. Circle a table in a web page, Copy CSV, paste into Numbers.
+5. Hold ⌃⌥, say a rambling sentence, let go: clean text at the cursor. Press ⌃⌥→: nothing.
+6. Drag three files from Finder: the shelf slides out; drop elsewhere: it leaves; drop on it,
+   Rename & organize, Apply, Undo.
+7. Turn Accessibility off again: everything says "Copied. Press ⌘V".

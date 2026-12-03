@@ -16,15 +16,19 @@ Tarn's own vision model on this Mac.
 
 ## Acting on it
 
-The box beside a circle has the field (Return on an empty field still asks "What is this?") and at
-most three one-click options, with the rest behind a small "…" menu:
+The box opens right at the pointer with the field (Return on an empty field still asks "What is
+this?") and at most three one-click options, with the rest behind a small "…" menu. Since
+December 2026 the options are picked for what was circled or clicked (a message, a table, another
+language, a text box with writing in it), and what Tarn writes is typed into your app when
+Accessibility is allowed: see [OUTSIDE.md](OUTSIDE.md), which also covers hold to talk and the
+drop shelf. The lists below are what is offered when nothing more specific fits:
 
 | Box | Beside the field | Behind "…" |
 |---|---|---|
-| After a circle | Copy text, Summarize, Reply | Explain, Table, Translate |
-| Write here (a click) | Draft a reply, Fix, Continue | Shorter, More formal |
+| After a circle | Summarize, Copy text, Explain | Reply, Translate, Copy CSV |
+| Write here (a click) | Fix, Shorter, Continue | More formal, Friendlier, Translate, Draft a reply |
 | Quick bar, with copied text | Fix, Reply, Summarize | Shorter, Translate |
-| After Tarn wrote something | Shorter, More formal, Copy again | Longer, Friendlier |
+| After Tarn wrote something | Shorter, More formal, Copy again (Undo when it was typed) | Longer, Friendlier |
 
 - **Copy text** reads the circled picture with Apple's text recognition and puts the words on the
   clipboard. No AI, so it is instant. The box shows how many words and the first lines.
@@ -32,8 +36,8 @@ most three one-click options, with the rest behind a small "…" menu:
 - **Reply, Table, Translate**, everything in write here, and any typed request that asks for text
   ("write a polite no", "turn this into a table") write text for another app. When the answer is
   complete it goes to the clipboard and the keyboard goes back to the app you were in
-  (`TextDelivery`): the box says "Copied. Press ⌘V where you want it.", or "Pasted" with Paste for
-  me. Questions ("what does this mean?") answer in the box. `ActIntent` decides, and says
+  (`TextDelivery`): the box says "Copied. Press ⌘V where you want it.", or, with Accessibility,
+  it is typed there ("Typed in Mail"). Questions ("what does this mean?") answer in the box. `ActIntent` decides, and says
   "question" when unsure, because answering in the box never touches the clipboard.
 - **Write here**: click without dragging (the pointer moves less than 4 points) where you are
   writing. Tarn reads the window under the click (CGWindowList, cropped from the frozen frame; a
@@ -44,9 +48,10 @@ most three one-click options, with the rest behind a small "…" menu:
   With text on the clipboard, the options work on that text ("Copied text · N words", a checkbox
   to stop using it). The shortcut again closes it. Registered with Carbon `RegisterEventHotKey`,
   which needs no permission; only while the quick bar is on.
-- **Paste for me** (Settings → Screen, off): Tarn presses ⌘V itself, then puts your clipboard back.
-  macOS requires Accessibility for that; Settings shows whether it is granted, checking every two
-  seconds. Everything works without it.
+- **Type for me** (Settings → General → In other apps, on): Tarn puts what it writes into your app
+  itself, then puts your clipboard back. macOS requires Accessibility for that, asked in
+  onboarding and once from a card after updating; everything works without it. It replaced
+  "Paste for me" (0.3.0). See [OUTSIDE.md](OUTSIDE.md).
 
 It's on by default; the switch is Settings → General → Screen → "Ask about your screen", and the
 menu bar icon can pause it until the next launch. There is also File → Ask About Your Screen… for
@@ -148,11 +153,13 @@ Measured on this Mac (macOS 27), from a process with no keyboard or accessibilit
 | Permission | Why | Asked when |
 |---|---|---|
 | **Screen Recording** | ScreenCaptureKit, to take the one frozen frame. The minimum macOS allows for another app's pixels. | Turning the setting on, or the first ⌥⌘ if it isn't granted yet |
-| **Accessibility** (optional) | Only for Paste for me: pressing ⌘V in another app. | Turning Paste for me on |
+| **Accessibility** (optional) | Typing what Tarn writes into another app, and reading the text field you are in. | The onboarding screen "Type and talk in any app", or the one-time card after updating |
+| **Microphone** (optional) | Hold ⌃⌥ to talk. | The same screen and card, or the first time ⌃⌥ is held |
 
-Nothing else: watching for ⌥⌘ and letting go of it needs no permission (polling, see above); the
-quick bar's shortcut is a Carbon hot key, which needs none; finding the window under a click reads
-only window bounds from CGWindowList. Without Paste for me, Tarn never posts events.
+Nothing else: watching for ⌥⌘ and ⌃⌥ needs no permission (polling, see above); the quick bar's
+shortcut is a Carbon hot key, which needs none; finding the window under a click reads only window
+bounds from CGWindowList; noticing a file drag (the drop shelf) reads the drag clipboard. Without
+Accessibility, Tarn never posts events.
 
 macOS has no callback for privacy changes, so while Screen Recording is missing Tarn checks every
 two seconds and updates the card by itself. The card (in Settings, and in the floating box if
@@ -297,7 +304,7 @@ A batch item is `{"id", "image", "question", "select": [x, y, w, h], "scale", "f
   macOS says. `-TarnScreenIntro YES` shows the one-time card as someone updating would see it
   (use an onboarded profile; an old settings file with `"screenAsk": false` and no
   `screenAskDefaultApplied` shows it for real).
-- `-TarnOnboardingStep 3` opens the practice screen; add `-TarnPracticeKeys option|held|fired`
+- `-TarnOnboardingStep 5` opens the practice screen (4 is "Type and talk in any app"); add `-TarnPracticeKeys option|held|fired`
   to show it as if ⌥, then ⌥⌘, were held, or after the hold counted (no real keyboard, and no
   capture is started).
 - `-TarnMenuBarList YES` prints the menu bar menu to stdout; `-TarnMenuBarOpen 5` opens the real

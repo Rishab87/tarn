@@ -1,3 +1,67 @@
+# Tarn 0.4.0 (12)
+
+Not released yet. Tarn now types into the app you are in, listens, and takes files you drag.
+
+## Options that fit what you circled
+
+Hold **⌥⌘** and circle something, as before. The box now opens right at your pointer with the two or three things that fit it, instead of the same list every time.
+
+| You circled | Offered first |
+|---|---|
+| A message (Mail, Slack, WhatsApp, a Gmail tab) | Reply |
+| Text in another language | Translate |
+| A table or a receipt | Copy CSV |
+| Code or an error | Explain |
+| A text box you clicked in | Fix, Shorter, Continue |
+
+- Tarn works this out on your Mac with Apple's text and document recognition, with no AI, in 0.3 to 0.44 seconds.
+- **Copy CSV** is new: a circled table lands on your clipboard as rows and columns, ready for Numbers or Excel. A 5 × 5 table took 34 milliseconds.
+- The box is smaller: options first, one line while Tarn writes, one line when it is done. It grows only when there is an answer to read.
+
+## Tarn types where you write
+
+Hold ⌥⌘ and **click in any text box**. Fix, Shorter and More formal now go straight over your own words, and Continue and Draft a reply are typed at your cursor. No more ⌘V.
+
+- It works on what you selected, or on the whole box when nothing is selected. In a long document, only the paragraph at your cursor.
+- **⌘Z takes it back**, and the box has Undo. Shorter and More formal afterwards replace what Tarn typed.
+- Your clipboard is put back exactly as it was.
+- Fixing your own words is quick, because Tarn reads the exact text instead of a picture of it: 1.4 seconds, against 6.4 seconds before.
+- A reply to something you circled is typed too, when your cursor was in a text box.
+- Password fields are never read or typed into.
+
+This needs macOS's **Accessibility** permission. New installs are asked in onboarding; if you already use Tarn, you see a card once. Without it nothing changes: Tarn copies, and you paste. "Type for me" replaces "Paste for me" in Settings → General.
+
+## Hold to talk
+
+Hold **⌃⌥** in any app, say what you mean, and let go. Your Mac writes it down, Tarn takes out the ums and false starts and fixes the grammar, and the clean text is typed at your cursor.
+
+- The speech is recognised on your Mac by Apple's own recogniser. The sound is never recorded and never leaves it.
+- 14 seconds of rambling was typed, clean, 2.6 seconds after letting go (9B, M5 MacBook Air).
+- A few plain words are typed as you said them, with no wait.
+- With a Bluetooth headset connected, Tarn listens with your Mac's own microphone, so your music keeps its quality.
+- ⌃⌥ with another key (a window manager's ⌃⌥→) does nothing.
+
+Needs the **Microphone** permission, asked with Accessibility. Turn it off in Settings → General.
+
+## A shelf for files you drag
+
+Start dragging files in Finder and a small shelf slides out under the top of your screen. Drop them on it and choose:
+
+- **Rename & organize**: Tidy, without opening its window. You see every new name before anything moves, and Undo puts it all back.
+- **Summarize**: what the files are, with the names, dates and amounts that matter.
+- **Extract table**: one table from all of them, copied as CSV, or saved beside them.
+
+Eight mixed files (PDFs, scans, screenshots, notes) were named in 7.4 seconds, summarized in 12 and turned into a table in 14.5. Noticing the drag needs no permission. Turn the shelf off in Settings → General.
+
+## Under the hood
+
+- Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
+- Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
+- The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
+- 457 automated tests cover this release.
+
+Needs macOS 26 or later on Apple silicon.
+
 # Tarn 0.3.0 (11)
 
 Released 2 December 2026. The biggest update so far: Tarn now works outside its own window, tidies files, knows your calendar, and answers faster.
