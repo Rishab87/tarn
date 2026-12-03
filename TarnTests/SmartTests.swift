@@ -30,6 +30,10 @@ struct SenseTests {
         #expect(Sense.options(s).primary.first == .action(.reply))
         // A browser tab on Gmail counts too.
         #expect(sense("the build is green again, shipping after lunch", title: "Inbox (3) - Gmail").message)
+        // A chat thread is recognised by its "Name 10:02 AM" lines, whatever the app.
+        #expect(sense("Marco Ruiz 10:02 AM\nhas anyone deployed the billing fix yet?\nAiko Tanaka 10:05 AM\nnot yet, CI is red").message)
+        // A dialog asking a question is not a message.
+        #expect(!sense("This connection is not private. The certificate for this server is invalid. Do you want to connect anyway? Your data may be at risk.").message)
         // The same words in a text editor are not a message.
         #expect(!sense("the build is green again, shipping after lunch unless someone objects", app: "com.apple.TextEdit").message)
     }
@@ -473,6 +477,17 @@ struct CSVTests {
 
     @Test func lineBreaksInsideACellBecomeSpaces() {
         #expect(CSV.cell("two\nlines") == "two lines")
+    }
+
+    @Test func tabbedRowsFromTheModelBecomeProperCSV() {
+        // The model is asked for tabs; a comma inside a cell is then quoted by Tarn, not left to it.
+        let answer = "File\tWhat\tAmount\na.pdf\tYoga classes (Mon, Wed)\t\nb.png\tCafe receipt\t10.50"
+        #expect(CSV.fromTabbedAnswer(answer) == "File,What,Amount\na.pdf,\"Yoga classes (Mon, Wed)\",\nb.png,Cafe receipt,10.50")
+        // A code block around it, and a lead-in line, are dropped.
+        #expect(CSV.fromTabbedAnswer("```\nA\tB\n1\t2\n```") == "A,B\n1,2")
+        #expect(CSV.fromTabbedAnswer("Here are the rows:\nA\tB\n1\t2") == "A,B\n1,2")
+        // It answered with commas after all: taken as it is.
+        #expect(CSV.fromTabbedAnswer("A,B\n1,2") == "A,B\n1,2")
     }
 
     @Test func theModelsAnswerIsCleaned() {

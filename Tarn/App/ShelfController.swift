@@ -235,7 +235,7 @@ final class ShelfController {
             guard !Task.isCancelled else { return }
             self.lastSeconds = Date().timeIntervalSince(t0)
             if action == .table {
-                let csv = CSV.fromAnswer(self.answer)
+                let csv = CSV.fromTabbedAnswer(self.answer)
                 self.answer = csv
                 self.tableRows = CSV.rowCount(csv)
                 self.copyAnswer()

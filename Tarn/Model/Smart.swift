@@ -120,17 +120,18 @@ enum Sense {
     static func isMessage(text: String, app: String?, title: String?) -> Bool {
         if let app, messagingApps.contains(app) { return true }
         if let t = title?.lowercased(), messagingTitles.contains(where: { t.contains($0) }) { return true }
-        // Anywhere else: it has to read like something written to the person.
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        // A chat thread anywhere: two or more "Name 10:02 AM" lines.
+        let stamps = lines.filter { $0.wholeMatch(of: /[\p{L}][\p{L} .'’-]{1,40}\s+\d{1,2}:\d{2}(\s?[AaPp][Mm])?/) != nil }.count
+        if stamps >= 2 { return true }
+        // Anywhere else it has to read like a letter: a greeting or a sign-off, and something
+        // asked of the reader. A dialog that asks "Do you want to…?" has neither, so it is not one.
         let lower = text.lowercased()
-        var cues = 0
-        let first = lower.split(separator: "\n").first.map(String.init) ?? ""
-        if first.wholeMatch(of: /\s*(hi|hey|hello|dear|good (morning|afternoon|evening))\b.*/) != nil { cues += 1 }
-        for phrase in ["let me know", "can you", "could you", "would you", "are you", "do you", "thanks", "thank you", "regards", "cheers", "sent from my"]
-        where lower.contains(phrase) {
-            cues += 1
-        }
-        if lower.contains("?") && (lower.contains(" you ") || lower.contains(" your ")) { cues += 1 }
-        return cues >= 2
+        let greeting = (lines.first?.lowercased() ?? "").wholeMatch(of: /(hi|hey|hello|dear|good (morning|afternoon|evening))\b.{0,40}/) != nil
+        let signOff = ["thanks", "thank you", "regards", "cheers", "sent from my", "best,", "sincerely"].contains { lower.contains($0) }
+        let asks = ["let me know", "can you", "could you", "would you", "could we", "can we", "are you", "do you", "please"].contains { lower.contains($0) }
+            || (lower.contains("?") && (lower.contains(" you ") || lower.contains(" your ")))
+        return (greeting && (signOff || asks)) || (signOff && asks)
     }
 
     /// A receipt or a list of prices: most lines end in an amount.
@@ -422,7 +423,7 @@ enum Dictated {
 
     static let instruction = """
         This is dictated speech, written down as it was said. Clean it into the text the speaker meant to write: \
-        remove filler words (um, uh, like, you know, basically), false starts and repeated words; fix grammar, \
+        remove filler words (um, uh, like, you know, basically, a leading "so" or "well"), false starts and repeated words; fix grammar, \
         capitals and punctuation. Keep their words, their meaning, their tone and their language. Do not answer it, \
         add to it, shorten it or make it formal. Reply with only the cleaned text.
         """
@@ -470,6 +471,18 @@ enum CSV {
         // "Here is the CSV:" before the rows.
         if lines.count > 1, let first = lines.first, !first.contains(","), first.hasSuffix(":") { return lines.dropFirst().joined(separator: "\n") }
         return lines.joined(separator: "\n")
+    }
+
+    /// The model is asked for tab-separated rows (it puts a tab between cells far more reliably
+    /// than it quotes a comma inside one) and Tarn writes the CSV itself. If the answer has no
+    /// tabs after all, it is taken as the CSV it claims to be.
+    static func fromTabbedAnswer(_ answer: String) -> String {
+        let t = DeliveredText.clean(answer)
+        var lines = t.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        if lines.count > 1, let first = lines.first, !first.contains("\t"), first.hasSuffix(":") { lines.removeFirst() }
+        let tabbed = lines.filter { $0.contains("\t") }.count
+        guard tabbed > 0, tabbed * 2 >= lines.count else { return fromAnswer(answer) }
+        return encode(lines.map { $0.components(separatedBy: "\t").map { $0.trimmingCharacters(in: .whitespaces) } })
     }
 
     static func rowCount(_ csv: String) -> Int { csv.split(separator: "\n", omittingEmptySubsequences: true).count }
@@ -522,10 +535,10 @@ enum Shelf {
         """
 
     static let tableInstruction = """
-        These are files the person dropped together. Make one CSV table from them: one row per file (or per line item \
-        when a file is a list), with the columns that fit what they are, such as date, name, what it is, and amount. \
-        The header row first; quote cells that contain commas. Use only what is in the text; leave a cell empty rather \
-        than guess. Reply with only the CSV.
+        These are files the person dropped together. Make one table from them: one row per file (or per line item \
+        when a file is a list), with the columns that fit what they are, such as file, date, what it is, and amount. \
+        Write it as tab-separated values: one row per line, cells separated by a single tab, the header row first. \
+        Use only what is in the text; leave a cell empty rather than guess. Reply with only the rows.
         """
 
     /// What the model reads: each file's name and the start of its text.

@@ -1839,6 +1839,9 @@ final class AppModel {
             }
             return
         }
+        if SmartDebug.accessCheck(log: tourLog) { return }
+        if let talk, talk.debugAutomation(model: self, log: tourLog) { return }
+        if let shelf, shelf.debugAutomation(model: self, log: tourLog) { return }
         if let ask = screenAsk, ask.debugAutomation(log: tourLog) { return }
         if let files, files.debugAutomation(log: tourLog) { return }
         guard let text = d.string(forKey: "TarnAutoSend"), settings.onboarded else { return }

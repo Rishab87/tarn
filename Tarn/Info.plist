@@ -50,6 +50,8 @@
 	<string>Tarn reads your calendar and adds the events you agree to, when you ask in a chat. It stays on your Mac.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 The Tarn contributors. MIT License.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Tarn listens while you hold ⌃⌥, to type what you say. The sound is turned into text on your Mac and is never recorded or sent anywhere.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Tarn reads your reminders, adds the ones you agree to and ticks them off when you ask. It stays on your Mac.</string>
 	<key>NSServices</key>
@@ -180,6 +182,8 @@
 			<string>translate</string>
 		</dict>
 	</array>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Tarn turns what you say into text on your Mac while you hold ⌃⌥. Nothing is sent anywhere.</string>
 	<key>SUFeedURL</key>
 	<string>$(TARN_FEED_URL)</string>
 	<key>SUPublicEDKey</key>

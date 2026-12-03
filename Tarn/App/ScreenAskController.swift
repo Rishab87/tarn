@@ -950,7 +950,7 @@ final class ScreenAskController {
         }
     }
 
-    static let csvInstruction = "Extract the rows shown here as CSV: one row per line, cells separated by commas, the header row first, and quote any cell that contains a comma. Keep every number exactly as shown. Reply with only the CSV."
+    static let csvInstruction = "Extract the rows shown here as tab-separated values: one row per line, cells separated by a single tab, the header row first. Keep every number exactly as shown. Reply with only the rows."
 
     /// Puts text on the clipboard for the app the person was in (TextDelivery). The box stops
     /// taking the keyboard first, so ⌘V lands in that app and not in Tarn's field.
@@ -1061,7 +1061,7 @@ final class ScreenAskController {
         // Text for another app goes over only when it is complete.
         if deliver, let m = session.messages.last(where: { $0.id == id }), m.status == .done {
             var text = DeliveredText.clean(m.visibleText)
-            if session.label(session.messages.last(where: { $0.id == question }) ?? m) == "Copy CSV" { text = CSV.fromAnswer(text) }
+            if session.label(session.messages.last(where: { $0.id == question }) ?? m) == "Copy CSV" { text = CSV.fromTabbedAnswer(text) }
             if text.isEmpty {
                 typing[id] = nil
             } else if let placement = typing[id] {
@@ -1197,6 +1197,10 @@ extension ScreenAskController {
             hideMain()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: hideMain)
         }
+        // Results stay up for a screenshot, and Tarn never clicks the real screen.
+        holdOpen = true
+        clicksForPerson = false
+        SmartDebug.fakeTypingIfAsked(log: log)
         if d.bool(forKey: "TarnScreenAskLook") {
             Task { await runLookSheet(log: log) }
             return true
@@ -1394,8 +1398,11 @@ extension ScreenAskController {
         }
         try? await Task.sleep(for: .seconds(1.6))
         selected(sel, in: frame, mode: .fresh)
+        _ = await until(3) { self.panel?.isVisible == true }
+        try? await Task.sleep(for: .seconds(0.7))
+        logOptions(log)
         if let name = d.string(forKey: "TarnScreenAskAction") {
-            try? await Task.sleep(for: .seconds(0.6))
+            await hold("options", log: log)
             await runAction(name, log: log)
             return
         }
@@ -1540,11 +1547,14 @@ extension ScreenAskController {
     private func logResult(_ tag: String, board: PasteboardBackup, log: (String) -> Void) {
         let a = session.messages.last
         let outcome = a.flatMap { deliveries[$0.id] }.map { $0 == .typed ? "typed" : "copied" } ?? "none"
+        if let e = a?.error { log("ERROR answer: \(e)") }
         log("RESULT \(tag) status=\(a?.status?.rawValue ?? "?") delivered=\(outcome) ttft=\(lastTiming?.firstTokenMs ?? -1)ms total=\(lastTiming?.totalMs ?? -1)ms read=\(lastTiming?.readMs ?? -1)ms/\(lastTiming?.readChars ?? 0)ch")
         log("TEXT \(tag) \(a?.visibleText.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "")")
-        if outcome != "none" {
+        if outcome == "typed", let last = TextDelivery.shared.last {
+            log("TYPED \(tag) placement=\(last.placement) \(last.text.replacingOccurrences(of: "\n", with: " ⏎ "))")
+        } else if outcome != "none" {
             board.noteOurs()
-            log("CLIPBOARD \(tag) \(NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
+            log("CLIPBOARD \(tag) \(TextDelivery.shared.board.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
         }
     }
 
@@ -1580,23 +1590,51 @@ extension ScreenAskController {
         defer { board.restore() }
         log("INFO action \(name) captures=\(session.captures.count) panel=\(panel.map { NSStringFromRect($0.frame) } ?? "-")")
         snapshot("panel-circled", log: log)
-        if name == "copy" {
-            copyText()
-            _ = await until(10) { self.copied != nil || self.notice != nil }
-            board.noteOurs()
-            log("COPIED words=\(copied?.words ?? 0) outcome=\(copied.map { $0.outcome == .typed ? "typed" : "copied" } ?? "-") notice=\(notice ?? "-")")
-            log("CLIPBOARD copy \(NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
-            try? await Task.sleep(for: .seconds(0.4))
+        if name == "copy" || name == "csv" {
+            let t0 = Date()
+            if name == "copy" { copyText() } else { copyCSV() }
+            _ = await until(10) { self.copied != nil || self.notice != nil || self.answering }
+            if answering {
+                // No grid found: the model reads the picture.
+                await waitForAnswer()
+                try? await Task.sleep(for: .seconds(0.3))
+                log("INFO csv by the model")
+                logResult(name, board: board, log: log)
+            } else {
+                board.noteOurs()
+                log("COPIED \(copied?.title ?? "-") in \(Int(Date().timeIntervalSince(t0) * 1000))ms notice=\(notice ?? "-")")
+                log("CLIPBOARD \(name) \(TextDelivery.shared.board.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
+            }
+            try? await Task.sleep(for: .seconds(0.6))
         } else {
             if let a = TextAction(rawValue: name) { send(.action(a)) } else { draft = name; submit() }
+            await holdWorking(log)
             await waitForAnswer()
             try? await Task.sleep(for: .seconds(0.3))
             logResult(name, board: board, log: log)
         }
+        log("INFO stage=\(stage) box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
         snapshot("panel-action-\(name)", log: log)
         await runFollowUp(board: board, log: log)
         await hold("panel", log: log)
         log("DONE")
+    }
+
+    /// What the box offers, and where it opened.
+    private func logOptions(_ log: (String) -> Void) {
+        let c = choices
+        if let s = sense {
+            log("SENSE readMs=\(senseMs) words=\(s.words) foreign=\(s.foreign ?? "-") table=\(s.table) message=\(s.message) code=\(s.code)")
+        }
+        log("OPTIONS \(c.primary.map(label).joined(separator: " | ")) … \(c.more.map(label).joined(separator: ", ")) stage=\(stage) anchor=\(anchor) box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
+    }
+
+    /// While the answer is being written for the person's app: one screenshot of the small line.
+    private func holdWorking(_ log: @escaping (String) -> Void) async {
+        guard UserDefaults.standard.double(forKey: "TarnScreenAskHold") > 0 else { return }
+        if await until(60, { self.stage == .working && !(self.session.messages.last?.visibleText.isEmpty ?? true) }) {
+            log("WINDOW working \(panel?.windowNumber ?? -1)")
+        }
     }
 
     /// A press and release at one spot, sent to the overlay window like a real click.
@@ -1624,15 +1662,19 @@ extension ScreenAskController {
             log("FAIL the click didn't open the write menu (overlay=\(overlay != nil), exit=\(lastOverlayExit ?? "-"))")
             return
         }
-        try? await Task.sleep(for: .seconds(0.5))
+        try? await Task.sleep(for: .seconds(0.7))
+        logOptions(log)
         log("INFO write region=\(lastWriteRegion.map { NSStringFromRect($0) } ?? "-") foundWindow=\(lastWriteFoundWindow) overlayExit=\(lastOverlayExit ?? "-") panel=\(panel.map { NSStringFromRect($0.frame) } ?? "-")")
         log("INFO picture=\(session.captures.first.map { Attachments.imageURL($0)?.path ?? "-" } ?? "none")")
         snapshot("write-menu", log: log)
         await hold("write-menu", log: log)
         let what = d.string(forKey: "TarnScreenAskWrite") ?? "reply"
         if let a = TextAction(rawValue: what) { send(.action(a)) } else { draft = what; submit() }
+        _ = await until(5) { self.answering || self.notice != nil }
+        await holdWorking(log)
         await waitForAnswer()
-        try? await Task.sleep(for: .seconds(0.3))
+        try? await Task.sleep(for: .seconds(0.6))
+        log("INFO stage=\(stage) notice=\(notice ?? "-") box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
         if let context = session.messages.first?.attachments?.first(where: { $0.kind == .text }) {
             log("CONTEXT \(context.text.replacingOccurrences(of: "\n", with: " ⏎ ").prefix(600))")
         }

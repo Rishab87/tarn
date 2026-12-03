@@ -37,6 +37,8 @@ struct TalkView: View {
         }
         .padding(.leading, 14).padding(.trailing, 18).padding(.vertical, 11)
         .frame(minWidth: 150)
+        // As wide as its words, up to the text's own limit.
+        .fixedSize()
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Glow.water.opacity(phase == .listening ? 0.55 : 0.3), lineWidth: 1))
         .shadow(color: .black.opacity(0.22), radius: 18, y: 8)

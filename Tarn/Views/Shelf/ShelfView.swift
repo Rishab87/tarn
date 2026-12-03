@@ -190,7 +190,7 @@ struct ShelfView: View {
         let changing = rows.filter(\.include)
         return VStack(alignment: .leading, spacing: 10) {
             header
-            names(changing, limit: 6)
+            names(changing, limit: 8)
             HStack(spacing: 10) {
                 Text("\(changing.count) of \(rows.count) will change")
                     .font(.system(size: 12.5)).foregroundStyle(.secondary).monospacedDigit()
