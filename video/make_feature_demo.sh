@@ -199,7 +199,9 @@ prop_for() {
 
 one_take() {
   local name=$1 scene=${SCENE[$1]} phase=${PHASE[$1]}
-  local P=$V/.feature-profile-$name
+  # PROFILE_ROOT: somewhere outside ~/Documents for the signed copy, which macOS would otherwise
+  # stop with "Tarn would like to access files in your Documents folder" (the take then hangs).
+  local P=${PROFILE_ROOT:-$V}/.feature-profile-$name
   rm -rf $P; mkdir -p $P footage
   print '{"onboarded": true, "theme": "pixel", "webSearch": false, "memoryEnabled": false, "screenAsk": false, "screenAskDefaultApplied": true, "screenAskIntroShown": true, "screenRecordingAsked": true, "quickBar": true, "menuBarIcon": true, "autoUpdate": false, "typeIntroShown": true, "talk": true, "shelf": true}' > $P/settings.json
   print -r -- "$MODELS_JSON" > $P/models.json
