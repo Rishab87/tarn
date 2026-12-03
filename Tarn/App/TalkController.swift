@@ -214,7 +214,16 @@ final class TalkController {
         }) {
             text = FieldScope.joined(text, after: before)
         }
-        let outcome = await delivery.deliver(text, type: model.typesForYou, placement: field?.hasSelection == true ? .overSelection : .atCaret)
+        guard TextDelivery.canType else {
+            // Tarn types what was said; it can't without the permission. Ask for it (the card with
+            // the Allow button), and keep the words on the clipboard so they aren't lost.
+            delivery.copy(text)
+            lastRun = Run(heard: heard, typed: text, cleaned: cleaned, outcome: .copied, listenMs: listenMs, cleanMs: cleanMs)
+            say("Allow Accessibility so Tarn can type what you say.", seconds: 4)
+            model.askToAllowTyping()
+            return
+        }
+        let outcome = await delivery.deliver(text, type: true, placement: field?.hasSelection == true ? .overSelection : .atCaret)
         lastRun = Run(heard: heard, typed: text, cleaned: cleaned, outcome: outcome, listenMs: listenMs, cleanMs: cleanMs)
         phase = outcome == .typed ? .typed(delivery.targetName) : .copied
         hideSoon(after: outcome == .typed ? 1.3 : 3.2)

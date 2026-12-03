@@ -227,6 +227,14 @@ final class AppModel {
         screenAsk?.applyTalk(enabled: settings.talk && settings.onboarded) { [weak talk] event in talk?.handle(event) }
     }
 
+    /// Something had to be typed and macOS doesn't allow it yet: the card with the Allow button
+    /// comes up over Tarn's window.
+    func askToAllowTyping() {
+        guard settings.onboarded, !TextDelivery.canType else { return }
+        typeIntroOpen = true
+        showMainWindow()
+    }
+
     /// The typing card was shown (or onboarding asked): never again.
     func markTypeIntroShown() {
         typeIntroOpen = false
@@ -1841,6 +1849,7 @@ final class AppModel {
         }
         if SmartDebug.accessCheck(log: tourLog) { return }
         if SmartDebug.typeCheck(model: self, log: tourLog) { return }
+        if SmartDebug.composerProbe(log: tourLog) { return }
         if let talk, talk.debugAutomation(model: self, log: tourLog) { return }
         if let shelf, shelf.debugAutomation(model: self, log: tourLog) { return }
         if let ask = screenAsk, ask.debugAutomation(log: tourLog) { return }

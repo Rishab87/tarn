@@ -241,7 +241,7 @@ struct AccessibilityRow: View {
                   line: access.granted ? "Allowed. Tarn types what it writes into the app you’re using."
                       : access.stuck ? "Still off for this Tarn. If its switch is already on, select Tarn in that list, remove it with –, then press Open Settings here and switch it on again."
                       : access.asked ? "Switch Tarn on under Privacy & Security → Accessibility. It works at once, with no restart."
-                      : "Lets Tarn type what it writes into the app you’re using, so you never press ⌘V.",
+                      : "Lets Tarn type what it writes straight into the app you’re using. Tarn needs it to work in other apps.",
                   granted: access.granted, button: access.buttonTitle) { access.allow() }
             .onAppear { access.startWatching() }
             .onDisappear { access.stopWatching() }
@@ -305,7 +305,7 @@ struct AccessStep: View {
             }
             .controlSize(.extraLarge)
             .keyboardShortcut(.defaultAction)
-            Text("Without them Tarn copies what it writes and you press ⌘V. Change this any time in Settings → General.")
+            Text("Tarn needs Accessibility to type into your apps. If you skip it, Tarn asks again the first time it has something to type.")
                 .font(.callout)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)

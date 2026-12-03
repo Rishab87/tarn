@@ -64,10 +64,20 @@ final class ScreenAskController {
     /// What the box is showing. It opens as two or three options right at the pointer, shrinks to
     /// one line while Tarn types into the person's app, and grows into a conversation only when
     /// there is an answer to read.
-    enum Stage: Equatable { case permissions, pills, working, done, box }
+    enum Stage: Equatable { case permissions, pills, working, place, done, box }
+
+    /// What Tarn is waiting for before it can type finished text itself: the Accessibility
+    /// permission, or a click from the person on the place the text goes. It never asks for ⌘V.
+    enum Awaiting: Equatable { case permission, click }
+    private(set) var awaiting: Awaiting?
+    /// The text that is waiting (shown in the box meanwhile).
+    var waitingText: String { pending?.text ?? "" }
+    /// The field under the options: shown once the person starts typing or asks for it.
+    var fieldOpen = false
 
     var stage: Stage {
         if showPermissions { return .permissions }
+        if awaiting != nil { return .place }
         if session.kind == .quick { return .box }
         if copied != nil { return .done }
         guard let last = session.messages.last else { return .pills }
@@ -185,6 +195,9 @@ final class ScreenAskController {
     @ObservationIgnored private var clickMonitor: Any?
     /// Where the box's fixed corner is on screen.
     @ObservationIgnored private var corner: CGPoint = .zero
+    /// Finished text Tarn has yet to type (see `Awaiting`).
+    @ObservationIgnored private var pending: (id: String, text: String, placement: Placement)?
+    @ObservationIgnored private var permissionTask: Task<Void, Never>?
     /// The copied text has gone into the quick bar's conversation once; later requests see it there.
     @ObservationIgnored private var clipSent = false
     /// Top edge of the panel, kept while it grows from short to tall.
@@ -498,6 +511,10 @@ final class ScreenAskController {
         tables = [:]
         sense = nil
         preparing = false
+        awaiting = nil
+        pending = nil
+        fieldOpen = false
+        permissionTask?.cancel()
         writeHasText = true
         writeHasSelection = false
         senseTask?.cancel()
@@ -714,7 +731,10 @@ final class ScreenAskController {
         guard clickMonitor == nil, !quietWindows else { return }
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.panel?.isVisible == true, !self.busy else { return }
+                guard let self, self.panel?.isVisible == true else { return }
+                // "Click where it should go": this click is the answer.
+                if self.awaiting == .click { self.typeAtClick(); return }
+                guard !self.busy, self.awaiting == nil else { return }
                 if self.stage == .pills || self.stage == .done { self.close() }
             }
         }
@@ -757,6 +777,7 @@ final class ScreenAskController {
 
     func close() {
         stopAnswer()
+        permissionTask?.cancel()
         dismissOverlay(reason: "close")
         panel?.orderOut(nil)
         panel?.alphaValue = 1
@@ -785,6 +806,7 @@ final class ScreenAskController {
         // At a click, rewriting or continuing the person's own words works from the exact text in
         // the box, not from a picture of it, and the result goes straight over it.
         if kind == .write, let a = request.action, a.rewritesOwnText || a == .continueWriting, model.typesForYou {
+            fieldOpen = false
             Task { await self.sendOnOwnText(a) }
             return
         }
@@ -816,18 +838,18 @@ final class ScreenAskController {
             context.append(Attachment(id: newId(), name: "Copied text", kind: .text, size: Int64(clip.utf8.count), text: ReadText.forModel(clip)))
         }
         let label = kind == .write ? (request.action.map(ActMenu.writeLabel) ?? request.label) : request.label
-        // Typed into the person's app: always at a click in a text box; after a circle or from the
-        // quick bar only when a text box had the keyboard, and only for something written to send
-        // (a translation or a table of what was circled is for reading, so it is copied).
+        // Text written to be sent (a reply, anything asked for at a click or in the quick bar) is
+        // typed into the person's app by Tarn itself, always: see `place`. A translation or a
+        // table of what was circled is for reading, so it is shown and copied.
         let field = TextDelivery.shared.field
-        let type: Bool = deliver && model.typesForYou && {
+        let type: Bool = deliver && model.settings.typeForMe && {
             switch kind {
-            case .write: true
-            case .ask: field != nil && (request.action == .reply || request.action == nil)
-            case .quick: field != nil
+            case .write, .quick: true
+            case .ask: request.action == .reply || request.action == nil
             }
         }()
         let placement: Placement = field?.hasSelection == true && kind != .ask ? .overSelection : .atCaret
+        fieldOpen = false
         ask(typed: typed, instruction: instruction, label: label, context: context, deliver: deliver, placement: type ? placement : nil)
     }
 
@@ -952,6 +974,71 @@ final class ScreenAskController {
 
     static let csvInstruction = "Extract the rows shown here as tab-separated values: one row per line, cells separated by a single tab, the header row first. Keep every number exactly as shown. Reply with only the rows."
 
+    /// Puts finished text into the person's app. Tarn types it itself, always: at the cursor when
+    /// a text box had the keyboard; else into the window's message box (found through
+    /// Accessibility, or opened with Reply in Mail); else it asks the person to click where the
+    /// text goes and types it there. Without the Accessibility permission it asks for that first,
+    /// and types once it is given. It never asks anyone to press ⌘V.
+    private func place(_ text: String, id: String, placement: Placement) async {
+        releaseKeyboard()
+        let delivery = TextDelivery.shared
+        pending = (id, text, placement)
+        guard TextDelivery.canType else {
+            waitForPermission()
+            return
+        }
+        var spot = placement
+        if session.kind != .write, delivery.field == nil, !retyping.contains(id) {
+            guard await delivery.findPlaceToType() else {
+                awaiting = .click
+                return
+            }
+            spot = .atCaret
+        }
+        let outcome = retyping.contains(id) ? await delivery.retype(text) : await delivery.deliver(text, type: true, placement: spot)
+        if outcome == .typed { typed(id) } else { awaiting = .click }
+    }
+
+    private func typed(_ id: String) {
+        awaiting = nil
+        pending = nil
+        permissionTask?.cancel()
+        deliveries[id] = .typed
+        dismissSoon(after: 7)
+    }
+
+    /// The Allow button in the box, while the permission is missing.
+    func allowTyping() { AccessibilityAccess.shared.allow() }
+
+    /// Checks every second until macOS allows Accessibility. The person is then coming back from
+    /// System Settings, so the text goes where they click next.
+    private func waitForPermission() {
+        awaiting = .permission
+        permissionTask?.cancel()
+        permissionTask = Task { [weak self] in
+            while !Task.isCancelled, !TextDelivery.canType { try? await Task.sleep(for: .seconds(1)) }
+            guard let self, !Task.isCancelled, self.awaiting == .permission else { return }
+            self.awaiting = .click
+        }
+    }
+
+    /// The person clicked somewhere while Tarn waits to be shown where the text goes: once the
+    /// click has landed, the text is typed there, unless the spot plainly can't take text.
+    private func typeAtClick() {
+        guard let p = pending else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(260))
+            let delivery = TextDelivery.shared
+            delivery.rememberFrontApp()
+            guard let target = delivery.target else { return }
+            let mouse = NSEvent.mouseLocation
+            let quartz = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mouse.y)
+            guard delivery.field != nil || !FocusedField.refusesText(at: quartz, pid: target.processIdentifier) else { return }
+            guard awaiting == .click, pending?.id == p.id else { return }
+            if await delivery.deliver(p.text, type: true, placement: .atCaret) == .typed { typed(p.id) }
+        }
+    }
+
     /// Puts text on the clipboard for the app the person was in (TextDelivery). The box stops
     /// taking the keyboard first, so ⌘V lands in that app and not in Tarn's field.
     private func hand(_ text: String) async -> TextDelivery.Outcome {
@@ -1066,10 +1153,7 @@ final class ScreenAskController {
                 typing[id] = nil
             } else if let placement = typing[id] {
                 if let before = joins[id] { text = FieldScope.joined(text, after: before) }
-                releaseKeyboard()
-                let outcome = retyping.contains(id) ? await TextDelivery.shared.retype(text) : await TextDelivery.shared.deliver(text, type: true, placement: placement)
-                deliveries[id] = outcome
-                if outcome == .typed { dismissSoon(after: 7) } else { typing[id] = nil }
+                await place(text, id: id, placement: placement)
             } else {
                 deliveries[id] = await hand(text)
             }

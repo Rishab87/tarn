@@ -37,6 +37,7 @@ struct AskPanelView: View {
     @Environment(ScreenAskController.self) private var ctl
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
+    @FocusState private var pillsFocused: Bool
     /// False for a frame each time the box opens, so it springs out from the pointer.
     @State private var shown = false
 
@@ -48,8 +49,8 @@ struct AskPanelView: View {
             .blur(radius: shown || reduceMotion ? 0 : 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
             .padding(PanelPlacement.margin)
-            .onAppear { focused = true }
-            .onChange(of: ctl.focusRequest) { focused = true }
+            .onAppear { if stage != .pills { focused = true } }
+            .onChange(of: ctl.focusRequest) { if ctl.stage != .pills || ctl.fieldOpen { focused = true } }
             .onChange(of: ctl.showCount, initial: true) { appear() }
             // The box gives the keyboard back to your app after it hands text over, so it is often not
             // the key window; inactive glass buttons would then look disabled exactly when they are
@@ -60,13 +61,14 @@ struct AskPanelView: View {
     /// The glass, around whichever stage is showing. Its size follows the contents, and the
     /// change between stages is one spring.
     private func surface(_ stage: ScreenAskController.Stage) -> some View {
-        let small = stage == .pills || stage == .working || stage == .done
+        let small = stage == .pills || stage == .working || stage == .done || stage == .place
         let radius: CGFloat = small ? 20 : 22
         return ZStack(alignment: alignment) {
             switch stage {
             case .permissions: permissions.frame(width: 400).transition(swap)
             case .pills: pills.transition(swap)
             case .working: working.transition(swap)
+            case .place: place.transition(swap)
             case .done: done.transition(swap)
             case .box: box.transition(swap)
             }
@@ -119,17 +121,81 @@ struct AskPanelView: View {
 
     // MARK: Stages
 
-    /// Right at the pointer: the options that fit what was circled or clicked, and the field.
+    /// Right at the pointer: the two or three options that fit what was circled or clicked, and
+    /// nothing else. Typing (or "Ask something else" behind "…") opens the field under them.
     private var pills: some View {
         let c = ctl.choices
+        let make = { (c: ActChoice) in Option(ctl.label(c), c.symbol) { ctl.choose(c) } }
+        let ask = Option(ctl.session.kind == .write ? "Say what to write…" : "Ask something else…", "text.cursor") { openField() }
+        let showField = ctl.fieldOpen || !ctl.draft.isEmpty
         return VStack(alignment: .leading, spacing: 8) {
-            options(c.primary, more: c.more, stagger: true)
+            options(c.primary.map(make), more: c.more.map(make) + [ask], stagger: true)
                 .disabled(ctl.busy)
             noticeLine.frame(maxWidth: 320, alignment: .leading)
-            input(placeholder: ctl.session.kind == .write ? "Or say what to write…" : "Or ask about it…")
+            if showField {
+                input(placeholder: ctl.session.kind == .write ? "Say what to write…" : "Ask about it…")
+                    .frame(minWidth: 300)
+                    .transition(.opacity.combined(with: .offset(y: -6)))
+            }
         }
-        .frame(minWidth: 300)
         .fixedSize()
+        // The box has the keyboard: a letter opens the field with that letter in it, and Return
+        // on its own asks "What is this?" as it always has.
+        .focusable(!showField)
+        .focusEffectDisabled()
+        .focused($pillsFocused)
+        .onKeyPress(phases: .down) { press in
+            guard !showField else { return .ignored }
+            if press.key == .escape { ctl.close(); return .handled }
+            if press.key == .return {
+                if ctl.session.kind == .ask { ctl.submit() }
+                return .handled
+            }
+            guard press.modifiers.isDisjoint(with: [.command, .control]), let first = press.characters.unicodeScalars.first,
+                  !CharacterSet.controlCharacters.contains(first), first.value < 0xF700 else { return .ignored }
+            ctl.draft += press.characters
+            openField()
+            return .handled
+        }
+        .onAppear { pillsFocused = !showField }
+        .onChange(of: ctl.showCount) { pillsFocused = !showField }
+        .animation(.spring(duration: 0.3, bounce: 0.15), value: showField)
+    }
+
+    private func openField() {
+        ctl.fieldOpen = true
+        DispatchQueue.main.async { focused = true }
+    }
+
+    /// Finished text that Tarn is about to type, waiting for one thing from the person: a click on
+    /// the place it goes, or the Accessibility permission. Never a ⌘V.
+    private var place: some View {
+        let permission = ctl.awaiting == .permission
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: permission ? "keyboard" : "cursorarrow.click.2")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.water)
+                    .symbolEffect(.pulse, isActive: !reduceMotion)
+                Text(permission ? "Allow Accessibility and Tarn types this for you." : "Click where it should go. Tarn types it there.")
+                    .font(.system(size: 13))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                if permission {
+                    Button(AccessibilityAccess.shared.buttonTitle) { ctl.allowTyping() }
+                        .buttonStyle(.glass)
+                }
+                Button { ctl.close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Close")
+            }
+            Text(ctl.waitingText)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 330, alignment: .leading)
     }
 
     /// While Tarn writes text that goes into the person's app: one quiet line, and the words as
@@ -424,7 +490,7 @@ struct AskPanelView: View {
         if let m = ctl.lastDelivered, let outcome = ctl.deliveries[m.id] {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Label(outcome == .typed ? typedLine(m) : "Copied. Press ⌘V where you want it.", systemImage: "checkmark")
+                    Label(outcome == .typed ? typedLine(m) : "Copied", systemImage: "checkmark")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)

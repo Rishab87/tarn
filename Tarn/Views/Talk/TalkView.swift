@@ -82,7 +82,7 @@ struct TalkView: View {
         case .typed(let app):
             Text(app.map { "Typed in \($0)" } ?? "Typed").font(.system(size: 14))
         case .copied:
-            Text("Copied. Press ⌘V where you want it.").font(.system(size: 14))
+            Text("Tarn couldn’t type there. It is on your clipboard.").font(.system(size: 14))
         case .note(let message):
             Text(message).font(.system(size: 14)).frame(maxWidth: 400, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         case .idle:

@@ -146,7 +146,7 @@ struct ShelfView: View {
                     }
                 }
             }
-            Text("Read on this Mac. Nothing is renamed until you say so, and you can undo it.")
+            Text("Read on this Mac. One Undo puts every file back.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -281,17 +281,34 @@ struct ShelfView: View {
         .animation(.spring(duration: 0.35, bounce: 0.2), value: rows.count)
     }
 
+    /// Done: what changed, and one Undo for all of it.
     private func tidied(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Tick()
-            Text(message).font(.system(size: 13.5)).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 12)
-            Button("Undo") { shelf.undoTidy() }.buttonStyle(.glass)
-            Button { shelf.close() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)) }
-                .buttonStyle(.borderless).accessibilityLabel("Close")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Tick()
+                Text(message).font(.system(size: 13.5)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
+                Button("Undo") { shelf.undoTidy() }.buttonStyle(.glass)
+                Button { shelf.close() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)) }
+                    .buttonStyle(.borderless).accessibilityLabel("Close")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(shelf.changes.prefix(8)) { change in
+                    HStack(spacing: 7) {
+                        Text(change.from)
+                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: 150, alignment: .leading)
+                        Image(systemName: "arrow.right").font(.system(size: 9)).foregroundStyle(.tertiary)
+                        Text(change.to).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }
+                }
+                if shelf.changes.count > 8 {
+                    Text("and \(shelf.changes.count - 8) more").font(.caption).foregroundStyle(.tertiary)
+                }
+            }
         }
-        .frame(minWidth: 330, maxWidth: 440)
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(width: 440)
     }
 
     @ViewBuilder

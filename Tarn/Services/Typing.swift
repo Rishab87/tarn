@@ -116,6 +116,79 @@ struct FocusedField {
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
 
+    /// One text box found in a window: what it is and where.
+    struct Candidate: Equatable {
+        var role: String
+        var subrole: String
+        var frame: CGRect
+        var hint: String
+    }
+
+    /// The message box among a window's text boxes: the place a reply goes. Wide, low in the
+    /// window, never a search or address field, never a password field, never the toolbar's.
+    static func messageBox(_ boxes: [Candidate], window: CGRect) -> CGRect? {
+        let usable = boxes.filter { c in
+            let hint = c.hint.lowercased()
+            if c.subrole == "AXSecureTextField" || c.subrole == "AXSearchField" { return false }
+            if ["search", "address", "url", "find", "filter"].contains(where: { hint.contains($0) }) { return false }
+            if c.frame.width < 140 || c.frame.height < 14 { return false }
+            // A one-line field in the top fifth of the window is a toolbar's (an address bar).
+            if c.role != "AXTextArea", c.frame.midY < window.minY + window.height * 0.2 { return false }
+            return true
+        }
+        return usable.max { a, b in score(a, window) < score(b, window) }?.frame
+    }
+
+    private static func score(_ c: Candidate, _ window: CGRect) -> CGFloat {
+        (c.frame.maxY - window.minY) + min(c.frame.width, 900) * 0.4 + (c.role == "AXTextArea" ? 150 : 0)
+    }
+
+    /// Where the message box of the front window of the app `pid` is on screen (Quartz
+    /// coordinates), looking through the window's parts for at most half a second.
+    static func composer(in pid: pid_t) -> CGPoint? {
+        guard AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        wakeAccessibility(app)
+        // The window in front; an app in the background may only say which windows it has.
+        let windows = AX.value(app, kAXWindowsAttribute) as? [AXUIElement]
+        guard let window = AX.element(app, kAXFocusedWindowAttribute) ?? AX.element(app, kAXMainWindowAttribute) ?? windows?.first,
+              let bounds = AX.frame(window) else { return nil }
+        var found: [Candidate] = []
+        var queue: [(AXUIElement, Int)] = [(window, 0)]
+        var seen = 0
+        let deadline = Date().addingTimeInterval(0.5)
+        while !queue.isEmpty, seen < 1200, Date() < deadline {
+            let (e, depth) = queue.removeFirst()
+            seen += 1
+            let role = AX.string(e, kAXRoleAttribute) ?? ""
+            if textRoles.contains(role) {
+                // Any text box counts (some apps only say a box is editable once it has the keyboard).
+                if let frame = AX.frame(e) {
+                    let hint = [kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXTitleAttribute].compactMap { AX.string(e, $0) }.joined(separator: " ")
+                    found.append(Candidate(role: role, subrole: AX.string(e, kAXSubroleAttribute) ?? "", frame: frame, hint: hint))
+                }
+                continue
+            }
+            guard depth < 16, let children = AX.value(e, kAXChildrenAttribute) as? [AXUIElement] else { continue }
+            for child in children.prefix(80) { queue.append((child, depth + 1)) }
+        }
+        return messageBox(found, window: bounds).map { CGPoint(x: $0.midX, y: $0.midY) }
+    }
+
+    /// True when Accessibility says the thing at a point is something text can't go into (a
+    /// button, a link, a picture, a menu). Unknown counts as "might take text".
+    static func refusesText(at point: CGPoint, pid: pid_t) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, let e = hit else { return false }
+        if AX.string(e, kAXSubroleAttribute) == "AXSecureTextField" { return true }
+        return ["AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXImage", "AXToolbar", "AXMenuButton"]
+            .contains(AX.string(e, kAXRoleAttribute) ?? "")
+    }
+
     /// True when the thing at a point on screen (Quartz coordinates) in the app `pid` takes text:
     /// only then is it safe for Tarn to click there for the person.
     static func takesText(at point: CGPoint, pid: pid_t) -> Bool {
@@ -192,7 +265,7 @@ struct ClipboardKeep {
 /// Key presses in the app in front, as the person would make them.
 @MainActor
 enum Keys {
-    static let a: CGKeyCode = 0, c: CGKeyCode = 8, v: CGKeyCode = 9, z: CGKeyCode = 6, w: CGKeyCode = 13, right: CGKeyCode = 124
+    static let a: CGKeyCode = 0, c: CGKeyCode = 8, v: CGKeyCode = 9, z: CGKeyCode = 6, w: CGKeyCode = 13, r: CGKeyCode = 15, right: CGKeyCode = 124
 
     /// What was pressed, for tests and scripted runs (no real key is pressed while this is set).
     static var recorder: ((String) -> Void)?
@@ -232,6 +305,7 @@ enum Keys {
         case v: "V"
         case z: "Z"
         case w: "W"
+        case r: "R"
         case right: "→"
         default: "key\(key)"
         }

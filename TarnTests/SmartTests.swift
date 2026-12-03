@@ -168,6 +168,33 @@ struct FieldScopeTests {
     }
 }
 
+@Suite("Finding where a reply goes")
+struct MessageBoxTests {
+    private let window = CGRect(x: 100, y: 50, width: 1000, height: 800)
+
+    @Test func theMessageBoxIsTheWideOneAtTheBottom() {
+        let search = FocusedField.Candidate(role: "AXTextField", subrole: "AXSearchField", frame: CGRect(x: 120, y: 60, width: 300, height: 28), hint: "Search")
+        let composer = FocusedField.Candidate(role: "AXTextArea", subrole: "", frame: CGRect(x: 380, y: 760, width: 700, height: 60), hint: "Message #general")
+        let nameField = FocusedField.Candidate(role: "AXTextField", subrole: "", frame: CGRect(x: 380, y: 300, width: 200, height: 24), hint: "Name")
+        #expect(FocusedField.messageBox([search, nameField, composer], window: window) == composer.frame)
+    }
+
+    @Test func aBrowsersAddressBarIsNeverTheReply() {
+        let address = FocusedField.Candidate(role: "AXTextField", subrole: "", frame: CGRect(x: 300, y: 70, width: 600, height: 30), hint: "Address and search bar")
+        // Nothing else to type in: Tarn asks the person to click where it goes instead.
+        #expect(FocusedField.messageBox([address], window: window) == nil)
+        // Even with no hint, a one-line field in the toolbar is not a message box.
+        let bare = FocusedField.Candidate(role: "AXTextField", subrole: "", frame: CGRect(x: 300, y: 70, width: 600, height: 30), hint: "")
+        #expect(FocusedField.messageBox([bare], window: window) == nil)
+    }
+
+    @Test func passwordsAndTinyFieldsAreSkipped() {
+        let password = FocusedField.Candidate(role: "AXTextField", subrole: "AXSecureTextField", frame: CGRect(x: 300, y: 500, width: 300, height: 28), hint: "")
+        let tiny = FocusedField.Candidate(role: "AXTextField", subrole: "", frame: CGRect(x: 300, y: 600, width: 60, height: 20), hint: "")
+        #expect(FocusedField.messageBox([password, tiny], window: window) == nil)
+    }
+}
+
 @Suite("Typing in place: keys and the clipboard")
 @MainActor
 struct TextDeliveryTests {

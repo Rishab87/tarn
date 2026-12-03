@@ -188,7 +188,18 @@ final class ShelfController {
         }
     }
 
+    /// One file's change, for the list after a tidy.
+    struct Change: Identifiable, Equatable {
+        var from: String
+        var to: String
+        var id: String { from }
+    }
+    /// What the last tidy did, shown with its Undo.
+    private(set) var changes: [Change] = []
+
     /// Rename and organize: Tidy's own reading and naming, shown here instead of in its window.
+    /// One click does it: when the names are ready they are applied, and the shelf shows what
+    /// changed with one Undo that puts everything back (Tidy's journal, which survives a restart).
     private func tidy() {
         guard let files else { return }
         files.planTidy(urls, window: false)
@@ -203,7 +214,17 @@ final class ShelfController {
             while files.tidyBusy, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(120)) }
             guard let self, !Task.isCancelled, self.phase == .naming else { return }
             self.lastSeconds = Date().timeIntervalSince(t0)
-            self.phase = files.plannedChanges == 0 ? .note("These already have clear names. Nothing to change.") : .plan
+            guard files.plannedChanges > 0 else {
+                self.phase = .note("These already have clear names. Nothing to change.")
+                files.closePlan()
+                return
+            }
+            self.changes = files.rows.filter(\.include).map {
+                Change(from: $0.source.lastPathComponent, to: ($0.folder.isEmpty ? "" : $0.folder + "/") + $0.proposedName)
+            }
+            let outcome = files.applyTidy()
+            self.phase = .tidied(files.tidyMessage ?? "Tidied \(outcome.moved) files.")
+            self.closeSoon(after: 14)
         }
     }
 

@@ -167,6 +167,31 @@ final class TextDelivery {
         return .typed
     }
 
+    /// Apps whose windows show a message with nowhere to write until Reply is pressed.
+    static let replyOpens: Set<String> = ["com.apple.mail", "com.microsoft.Outlook"]
+
+    /// No text box had the keyboard when Tarn was called (a message was circled in a window the
+    /// person was only reading). Finds the place a reply goes and puts the cursor there: the
+    /// window's message box, found through Accessibility and clicked once; in Mail, by pressing
+    /// Reply. False when there is no such place: then the person is asked to click where it goes.
+    func findPlaceToType() async -> Bool {
+        guard Self.canType, let target else { return false }
+        guard await bringForward(target) else { return false }
+        if let spot = FocusedField.composer(in: target.processIdentifier) {
+            Keys.click(at: spot)
+            try? await Task.sleep(for: .milliseconds(220))
+            refreshField()
+            return true
+        }
+        if Self.replyOpens.contains(target.bundleIdentifier ?? "") {
+            Keys.press(Keys.r)
+            try? await Task.sleep(for: .milliseconds(1100))
+            refreshField()
+            return field != nil
+        }
+        return false
+    }
+
     /// The person's app comes forward (it usually still is) and gets a moment to take the
     /// keyboard before any key is pressed.
     /// False when that app did not come to the front: then Tarn presses nothing, because keys go

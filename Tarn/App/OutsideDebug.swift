@@ -39,6 +39,8 @@ enum SmartDebug {
         }
         delivery.assume(target: .current, field: field)
         // The scripted scenes ask which field has the keyboard as they go: they get this one.
+        // -TarnSmartNoField YES: nothing had the keyboard, so Tarn has to find where to type.
+        if d.bool(forKey: "TarnSmartNoField") { return }
         delivery.standIn = field ?? FocusedField(pid: ProcessInfo.processInfo.processIdentifier, element: AXUIElementCreateSystemWide(), role: "AXTextArea",
                                                  value: nil, selectedText: "", selection: nil, frame: nil, canSelect: false)
     }
@@ -152,6 +154,31 @@ enum SmartDebug {
         log("ACCESS accessibility=\(AXIsProcessTrusted()) postEvents=\(CGPreflightPostEventAccess()) screenRecording=\(CGPreflightScreenCaptureAccess()) microphone=\(mic == .authorized ? "granted" : mic == .notDetermined ? "notAsked" : "refused")")
         log("DONE")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+        return true
+    }
+
+    /// -TarnComposerProbe YES: for every app with a window open, asks Accessibility where a reply
+    /// would go (the message box) and whether the app describes its text fields. Reads only:
+    /// nothing is clicked, typed or brought forward. Logs one PROBE line per app and quits.
+    @MainActor
+    static func composerProbe(log: @escaping (String) -> Void) -> Bool {
+        guard UserDefaults.standard.bool(forKey: "TarnComposerProbe") else { return false }
+        Task { @MainActor in
+            log("INFO accessibility=\(AXIsProcessTrusted())")
+            for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                // Twice: an Electron app builds its description only after it is first asked.
+                _ = FocusedField.composer(in: app.processIdentifier)
+                try? await Task.sleep(for: .milliseconds(700))
+                let t0 = Date()
+                let spot = FocusedField.composer(in: app.processIdentifier)
+                let ms = Int(Date().timeIntervalSince(t0) * 1000)
+                let focus = FocusedField.focused(in: app.processIdentifier)
+                let reply = TextDelivery.replyOpens.contains(app.bundleIdentifier ?? "") ? " (Reply opens one)" : ""
+                log("PROBE \(app.localizedName ?? "?") [\(app.bundleIdentifier ?? "-")] messageBox=\(spot.map { "\(Int($0.x)),\(Int($0.y))" } ?? "none")\(reply) in \(ms)ms focusedField=\(focus.map { "\($0.role) value=\($0.value == nil ? "hidden" : "readable") canSelect=\($0.canSelect)" } ?? "none")")
+            }
+            log("DONE")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+        }
         return true
     }
 
@@ -364,14 +391,11 @@ extension ShelfController {
         for r in files?.rows ?? [] {
             log("ROW \(r.source.lastPathComponent) -> \(r.folder.isEmpty ? "." : r.folder)/\(r.proposedName)\(r.include ? "" : " (unticked)")")
         }
-        guard phase == .plan else { log("ERROR no plan (phase=\(phase))"); return false }
-        try? await Task.sleep(for: .seconds(0.6))
-        box("shelf-plan", boxOnScreen(screen))
-        try? await Task.sleep(for: .seconds(3.0))
-        mark("apply")
-        applyTidy()
+        guard case .tidied = phase else { log("ERROR the files weren't tidied (phase=\(phase))"); return false }
+        for c in changes { log("ROW \(c.from) -> \(c.to)") }
         log("APPLY \(phase)")
-        try? await Task.sleep(for: .seconds(4.0))
+        box("shelf-plan", boxOnScreen(screen))
+        try? await Task.sleep(for: .seconds(5.0))
         mark("applied")
         // Leave no Finder window behind.
         finder.activate()
@@ -445,8 +469,7 @@ extension ShelfController {
             for r in files?.rows ?? [] {
                 log("ROW \(r.source.lastPathComponent) -> \(r.folder.isEmpty ? "." : r.folder)/\(r.proposedName)\(r.include ? "" : " (unticked)")")
             }
-            await shot("plan")
-            applyTidy()
+            for c in changes { log("ROW \(c.from) -> \(c.to)") }
             log("APPLY phase=\(phase)")
             await shot("tidied")
             undoTidy()
