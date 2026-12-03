@@ -14,6 +14,7 @@ const SAID: {w: string; clean?: string; filler?: boolean}[] = [
 ];
 const FONT = `500 58px ${UI}`;
 const SPACE = 17, LINE = 84, MAXW = 1420;
+const GLYPH = 70, PAD_X = 64, PAD_Y = 46;   // a line of this type is 70 px tall; the glass's padding round the sentence
 const SPEAK0 = 24.6, PER = 0.145, LET_GO = 28.26, FALL = 0.36, G = 2400, CLOSE0 = 29.15, CLOSE1 = 29.95;
 
 type Spot = {x: number; y: number; w: number};
@@ -36,7 +37,7 @@ const flow = (widths: number[], top: number): Spot[] => {
 export const Dusk: React.FC = () => {
   const frame = useCurrentFrame();
   const t = frame / FPS;
-  const {messy, clean} = useMemo(() => {
+  const {messy, clean, box} = useMemo(() => {
     const c = document.createElement('canvas').getContext('2d')!;
     c.font = FONT;
     const mw = SAID.map(s => c.measureText(s.w).width);
@@ -45,7 +46,11 @@ export const Dusk: React.FC = () => {
     const cleanSpots = flow(cw, 206);
     const cleanBy: Record<number, Spot> = {};
     kept.forEach((k, n) => { cleanBy[k.i] = cleanSpots[n]; });
-    return {messy: flow(mw, 150), clean: cleanBy};
+    // The glass the clean sentence lands in is measured from the sentence, so it always holds it.
+    const x0 = Math.min(...cleanSpots.map(q => q.x)), x1 = Math.max(...cleanSpots.map(q => q.x + q.w));
+    const y0 = Math.min(...cleanSpots.map(q => q.y)), y1 = Math.max(...cleanSpots.map(q => q.y)) + GLYPH;
+    const box = {left: x0 - PAD_X, top: y0 - PAD_Y, width: x1 - x0 + 2 * PAD_X, height: y1 - y0 + 2 * PAD_Y};
+    return {messy: flow(mw, 150), clean: cleanBy, box};
   }, []);
 
   const pressed = prog(frame, 23.45, 23.65) * (1 - prog(frame, LET_GO, LET_GO + 0.2));
@@ -70,7 +75,7 @@ export const Dusk: React.FC = () => {
 
       <div style={{position: 'absolute', inset: 0, ...all}}>
         {/* where the clean sentence lands */}
-        <div style={{position: 'absolute', left: W / 2 - 760, top: 150, width: 1520, height: 196, borderRadius: 40, ...glass(0.6), opacity: field}} />
+        <div style={{position: 'absolute', ...box, borderRadius: 44, ...glass(0.6), opacity: field}} />
 
         {SAID.map((s, i) => {
           const a = messy[i], b = clean[i];
