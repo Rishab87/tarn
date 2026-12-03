@@ -40,17 +40,15 @@ const LAND: P[] = [
   ...resample([[W + 80, Y], [W / 2, Y]], N1),
 ];
 
-const LINE1 = ['now', 'tarn', 'lives'];
-const LINE2 = ['outside', 'the', 'chatbox.'];
-
-export const Opening: React.FC = () => {
+/** line1 sits in the chat box and then leaves it; line2 arrives under it. `italic`: which words of line2 lean. */
+export const Opening: React.FC<{line1: string[]; line2: string[]; italic: number[]}> = ({line1: LINE1, line2: LINE2, italic}) => {
   const frame = useCurrentFrame();
   const t = frame / FPS;
   const width1 = useMemo(() => {
     const c = document.createElement('canvas').getContext('2d')!;
     c.font = `100px ${SERIF}`;
     return c.measureText(LINE1.join(' ')).width;
-  }, []);
+  }, [LINE1]);
 
   // The box: first a chat box holding the words, then smaller and lower, then the land.
   const leave = prog(frame, 1.35, 2.35, EASE.inOut);
@@ -84,13 +82,13 @@ export const Opening: React.FC = () => {
         <div style={{position: 'absolute', left: 0, top: 0, whiteSpace: 'nowrap', fontSize: 100, lineHeight: 1, letterSpacing: '-0.025em', color: ink,
                      transformOrigin: '0 50%', translate: `${x.toFixed(2)}px ${(y - 50).toFixed(2)}px`, scale: s.toFixed(4)}}>
           {LINE1.map((w, i) => (
-            <span key={w} style={{display: 'inline-block', marginRight: '0.26em', ...show(frame, -0.2 + i * 0.3, Infinity, {enter: 0.5, lift: 14})}}>{w}</span>
+            <span key={w} style={{display: 'inline-block', marginRight: '0.26em', ...show(frame, -0.2 + i * Math.min(0.3, 0.9 / LINE1.length), Infinity, {enter: 0.5, lift: 14})}}>{w}</span>
           ))}
           <span style={{display: 'inline-block', width: 4, height: 84, background: '#f4f0e7', verticalAlign: '-0.12em', marginLeft: -12, opacity: caret}} />
         </div>
         <div style={{position: 'absolute', left: 0, top: 335 - 70, width: W, textAlign: 'center', whiteSpace: 'nowrap', fontSize: 140, lineHeight: 1, letterSpacing: '-0.025em', color: ink}}>
           {LINE2.map((w, i) => (
-            <span key={w} style={{display: 'inline-block', margin: '0 0.13em', fontStyle: i === 0 ? 'italic' : 'normal', ...show(frame, 2.25 + i * 0.27, Infinity, {enter: 0.55, lift: 20})}}>{w}</span>
+            <span key={w} style={{display: 'inline-block', margin: '0 0.13em', fontStyle: italic.includes(i) ? 'italic' : 'normal', ...show(frame, 2.25 + i * 0.27, Infinity, {enter: 0.55, lift: 20})}}>{w}</span>
           ))}
         </div>
       </div>

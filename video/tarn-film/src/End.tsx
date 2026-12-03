@@ -3,7 +3,7 @@ import {AbsoluteFill, useCurrentFrame} from 'remotion';
 import {EASE, SERIF, W, prog, show} from './lib';
 
 /** 43 s to the end. The frame tilts up into the night sky and the name comes out of the stars. */
-export const End: React.FC = () => {
+export const End: React.FC<{tagline: React.ReactNode; small: string}> = ({tagline, small}) => {
   const frame = useCurrentFrame();
   const star = prog(frame, 45.6, 46.25, EASE.soft);
   return (
@@ -14,9 +14,9 @@ export const End: React.FC = () => {
       <div style={{position: 'absolute', left: 0, top: 36, width: W, fontSize: 270, lineHeight: '300px', letterSpacing: '-0.04em',
                    ...show(frame, 43.5, Infinity, {enter: 1.0, lift: 30, blur: 16})}}>tarn</div>
       <div style={{position: 'absolute', left: 0, top: 338, width: W, fontSize: 60, lineHeight: '76px', letterSpacing: '-0.015em', ...show(frame, 44.5, Infinity, {enter: 0.8})}}>
-        now <i>outside</i> the chatbox.
+        {tagline}
       </div>
-      <div style={{position: 'absolute', left: 0, top: 428, width: W, fontSize: 40, lineHeight: '52px', color: '#b9bcd8', ...show(frame, 45.1, Infinity, {enter: 0.8})}}>tarndesk.com</div>
+      <div style={{position: 'absolute', left: 0, top: 428, width: W, fontSize: 40, lineHeight: '52px', color: '#b9bcd8', ...show(frame, 45.1, Infinity, {enter: 0.8})}}>{small}</div>
     </AbsoluteFill>
   );
 };
