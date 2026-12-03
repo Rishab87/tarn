@@ -509,6 +509,32 @@ struct ShelfTests {
         #expect(left.midX == -960 && left.maxY == 1080 - 25 - 6)
     }
 
+    @Test func theNotchIsTheGapBetweenTheTwoFreeStrips() {
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let n = Shelf.notch(screen: screen, left: CGRect(x: 0, y: 924, width: 645.5, height: 32), right: CGRect(x: 824.5, y: 924, width: 645.5, height: 32), safeTop: 32)
+        #expect(n == CGRect(x: 645.5, y: 924, width: 179, height: 32))
+        // A display without a notch has no strips, or no safe area.
+        #expect(Shelf.notch(screen: screen, left: nil, right: nil, safeTop: 0) == nil)
+        #expect(Shelf.notch(screen: screen, left: CGRect(x: 0, y: 924, width: 645, height: 32), right: CGRect(x: 824, y: 924, width: 646, height: 32), safeTop: 0) == nil)
+    }
+
+    @Test func anotherNotchAppKeepsTheNotch() {
+        let notch = CGRect(x: 645.5, y: 0, width: 179, height: 32)
+        let system = [Shelf.ScreenWindow(owner: "Window Server", pid: 1, layer: 24, bounds: CGRect(x: 0, y: 0, width: 1470, height: 33)),
+                      Shelf.ScreenWindow(owner: "Dock", pid: 2, layer: 20, bounds: CGRect(x: 0, y: 0, width: 1470, height: 956)),
+                      Shelf.ScreenWindow(owner: "Control Center", pid: 3, layer: 25, bounds: CGRect(x: 1200, y: 0, width: 200, height: 33))]
+        // macOS's own windows across the top are not a notch app.
+        #expect(!Shelf.notchTaken(system, notch: notch, ownPid: 99))
+        // A notch app keeps a window over the notch: Tarn leaves it alone.
+        let other = Shelf.ScreenWindow(owner: "NotchNook", pid: 50, layer: 25, bounds: CGRect(x: 585, y: 0, width: 300, height: 120))
+        #expect(Shelf.notchTaken(system + [other], notch: notch, ownPid: 99))
+        // Tarn's own window there doesn't count, nor an ordinary app window that reaches the top.
+        #expect(!Shelf.notchTaken(system + [Shelf.ScreenWindow(owner: "Tarn", pid: 99, layer: 25, bounds: other.bounds)], notch: notch, ownPid: 99))
+        #expect(!Shelf.notchTaken(system + [Shelf.ScreenWindow(owner: "Safari", pid: 51, layer: 0, bounds: CGRect(x: 0, y: 0, width: 1470, height: 956))], notch: notch, ownPid: 99))
+        // A status item beside the notch doesn't cover it.
+        #expect(!Shelf.notchTaken(system + [Shelf.ScreenWindow(owner: "Bartender", pid: 52, layer: 25, bounds: CGRect(x: 830, y: 0, width: 60, height: 32))], notch: notch, ownPid: 99))
+    }
+
     @Test func aBigBatchSharesTheModelsReading() {
         #expect(Shelf.charsPerFile(count: 2) == 2000)
         #expect(Shelf.charsPerFile(count: 9) == 1000)

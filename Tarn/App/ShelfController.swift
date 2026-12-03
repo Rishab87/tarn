@@ -44,6 +44,12 @@ final class ShelfController {
     var hovering = false
     /// Bumped each time the shelf slides out.
     private(set) var showCount = 0
+    /// The notch's size when the shelf grows out of it: on a display with a notch that no other
+    /// app is using. nil: the shelf is a small piece of glass under the menu bar.
+    private(set) var notch: CGSize?
+    /// Scripted recordings only: a screen recording doesn't show the Mac's notch (it is hardware),
+    /// so the take keeps a notch-sized black shape there, as the screen looks to a person.
+    private(set) var drawsNotch = false
 
     @ObservationIgnored private weak var model: AppModel?
     @ObservationIgnored private var panel: ShelfPanel?
@@ -294,11 +300,7 @@ final class ShelfController {
         let p = panel ?? makePanel()
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
-        if let screen, !p.isVisible || phase == .waiting {
-            // Under the menu bar (and so under the notch, where the Mac has one).
-            let safeTop = screen.frame.maxY - screen.visibleFrame.maxY
-            p.setFrame(Shelf.frame(screen: screen.frame, safeTop: safeTop, size: ShelfPanel.canvas, gap: 0), display: true)
-        }
+        if let screen, !p.isVisible || phase == .waiting || drawsNotch { place(p, on: screen) }
         p.alphaValue = 1
         if quietWindows {
             p.level = .normal
@@ -311,6 +313,43 @@ final class ShelfController {
     }
 
     @ObservationIgnored private var shownOnce = false
+
+    /// Out of the notch where the display has one and no other app is using it; otherwise under
+    /// the menu bar.
+    private func place(_ p: ShelfPanel, on screen: NSScreen) {
+        let size = ShelfPanel.canvas
+        if let n = Shelf.notch(screen: screen.frame, left: screen.auxiliaryTopLeftArea, right: screen.auxiliaryTopRightArea, safeTop: screen.safeAreaInsets.top) {
+            let top = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+            let quartz = CGRect(x: n.minX, y: top - n.maxY, width: n.width, height: n.height)
+            if !Shelf.notchTaken(Self.windowsOnScreen(), notch: quartz, ownPid: ProcessInfo.processInfo.processIdentifier) {
+                notch = n.size
+                // From the very top of the screen, centred on the notch, above the menu bar.
+                p.setFrame(CGRect(x: n.midX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height), display: true)
+                return
+            }
+        }
+        notch = nil
+        let safeTop = screen.frame.maxY - screen.visibleFrame.maxY
+        p.setFrame(Shelf.frame(screen: screen.frame, safeTop: safeTop, size: size, gap: 0), display: true)
+    }
+
+    static func windowsOnScreen() -> [Shelf.ScreenWindow] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap { w in
+            guard let b = w[kCGWindowBounds as String] as? [String: Double], let rect = CGRect(dictionaryRepresentation: b as CFDictionary),
+                  let pid = w[kCGWindowOwnerPID as String] as? Int32 else { return nil }
+            return Shelf.ScreenWindow(owner: w[kCGWindowOwnerName as String] as? String ?? "", pid: pid, layer: w[kCGWindowLayer as String] as? Int ?? 0, bounds: rect)
+        }
+    }
+
+    /// Scripted recordings: shows the notch itself for the length of the take (see `drawsNotch`).
+    func showNotchForRecording(on screen: NSScreen) {
+        drawsNotch = true
+        let p = panel ?? makePanel()
+        place(p, on: screen)
+        p.alphaValue = 1
+        p.orderFrontRegardless()
+    }
 
     private func makePanel() -> ShelfPanel {
         let p = ShelfPanel()
@@ -341,9 +380,9 @@ final class ShelfController {
         shownOnce = false
         // The view slides the shelf back up; the window follows once it is out of sight.
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(380))
+            try? await Task.sleep(for: .milliseconds(420))
             guard let self, self.phase == .hidden else { return }
-            self.panel?.orderOut(nil)
+            if !self.drawsNotch { self.panel?.orderOut(nil) }
             self.urls = []
             self.answer = ""
         }

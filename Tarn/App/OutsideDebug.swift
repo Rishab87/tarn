@@ -279,6 +279,9 @@ extension ShelfController {
     /// on the shelf as a drop would bring them).
     func demoScene(folder: URL, screen: NSScreen, log: @escaping (String) -> Void, mark: (String) -> Void, box: (String, CGRect?) -> Void) async -> Bool {
         let v = screen.visibleFrame, top = screen.frame.maxY
+        // A recording doesn't show the notch (it is hardware): the take draws it, as a person sees it.
+        showNotchForRecording(on: screen)
+        log("INFO notch=\(notch.map { NSStringFromSize($0) } ?? "none (glass shelf under the menu bar)")")
         NSWorkspace.shared.open(folder)
         try? await Task.sleep(for: .seconds(1.6))
         guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { return false }
@@ -317,8 +320,8 @@ extension ShelfController {
             try? await Task.sleep(for: .seconds(1.2))
             dropped([folder])
         } else if let item {
-            // The waiting shelf's middle: under the menu bar, centred.
-            let target = CGPoint(x: screen.frame.midX, y: top - v.maxY + 8 + 23)
+            // The waiting shelf's middle: just under the notch (or under the menu bar), centred.
+            let target = CGPoint(x: screen.frame.midX, y: notch.map { $0.height + 24 } ?? top - v.maxY + 8 + 23)
             let source = CGEventSource(stateID: .combinedSessionState)
             func post(_ type: CGEventType, _ p: CGPoint) {
                 let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
@@ -393,7 +396,7 @@ extension ShelfController {
 
     /// Roughly where the shelf is on screen (its window's upper part), for the video's camera.
     func boxOnScreen(_ screen: NSScreen) -> CGRect {
-        let top = screen.visibleFrame.maxY
+        let top = notch == nil ? screen.visibleFrame.maxY : screen.frame.maxY
         return CGRect(x: screen.frame.midX - 250, y: top - 330, width: 500, height: 330)
     }
 }
@@ -412,6 +415,7 @@ extension ShelfController {
         let urls = (d.string(forKey: "TarnShelfFiles") ?? "").split(separator: ",").map { URL(fileURLWithPath: String($0)) }
         guard !urls.isEmpty else { log("ERROR -TarnShelfFiles wants a folder or files"); return }
         quietWindows = !d.bool(forKey: "TarnShelfFront")
+        log("INFO notch=\(NSScreen.screens.first.flatMap { Shelf.notch(screen: $0.frame, left: $0.auxiliaryTopLeftArea, right: $0.auxiliaryTopRightArea, safeTop: $0.safeAreaInsets.top) }.map { NSStringFromRect($0) } ?? "none") taken=\(Shelf.notchTaken(Self.windowsOnScreen(), notch: CGRect(x: 645, y: 0, width: 179, height: 32), ownPid: ProcessInfo.processInfo.processIdentifier))")
         let hold = max(0.2, d.double(forKey: "TarnShelfHold"))
         func shot(_ name: String) async {
             try? await Task.sleep(for: .seconds(0.7))

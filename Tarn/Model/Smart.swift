@@ -528,6 +528,37 @@ enum Shelf {
         CGRect(x: screen.midX - size.width / 2, y: screen.maxY - safeTop - gap - size.height, width: size.width, height: size.height)
     }
 
+    /// The notch at the top of a display, in global AppKit points: the gap between the two
+    /// strips macOS leaves free beside it. nil on a display without one.
+    static func notch(screen: CGRect, left: CGRect?, right: CGRect?, safeTop: CGFloat) -> CGRect? {
+        guard let left, let right, safeTop > 0, right.minX - left.maxX > 40 else { return nil }
+        return CGRect(x: left.maxX, y: screen.maxY - safeTop, width: right.minX - left.maxX, height: safeTop)
+    }
+
+    /// One window on screen, as CGWindowList describes it (Quartz points, origin top left).
+    struct ScreenWindow: Equatable {
+        var owner: String
+        var pid: Int32
+        var layer: Int
+        var bounds: CGRect
+    }
+
+    /// Parts of macOS itself that always have a window across the top of the screen.
+    static let systemOwners: Set<String> = ["Window Server", "Dock", "Finder", "WindowManager", "Wallpaper", "Control Center",
+                                            "SystemUIServer", "Notification Center", "Spotlight", "TextInputMenuAgent", "loginwindow"]
+
+    /// True when another app already has a window over the notch (a notch app such as NotchNook or
+    /// Alcove keeps one there all the time). Then Tarn leaves the notch alone and its shelf slides
+    /// out under the menu bar instead: two apps can't both grow out of the same notch, and this
+    /// way neither covers the other. `notch` is in Quartz points.
+    static func notchTaken(_ windows: [ScreenWindow], notch: CGRect, ownPid: Int32) -> Bool {
+        windows.contains { w in
+            guard w.pid != ownPid, w.layer > 0, !systemOwners.contains(w.owner) else { return false }
+            let over = w.bounds.intersection(notch)
+            return !over.isNull && over.width >= notch.width * 0.5 && over.height >= notch.height * 0.5
+        }
+    }
+
     static let summaryInstruction = """
         These are files the person dropped together. Summarize the batch in a few short bullet points: what the files \
         are, and the names, dates and amounts that matter. One bullet per file when there are six or fewer. \

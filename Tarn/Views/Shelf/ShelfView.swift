@@ -11,25 +11,34 @@ struct ShelfView: View {
     /// False while the shelf is up out of sight.
     @State private var out = false
 
+    /// The size the notch drop zone has grown to, so it can shrink back to exactly the notch.
+    @State private var grown: CGSize = .zero
+
     var body: some View {
         let phase = shelf.phase
-        surface(phase)
-            .offset(y: out ? 8 : -150)
-            .scaleEffect(out || reduceMotion ? 1 : 0.7, anchor: .top)
-            .opacity(out ? 1 : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .onChange(of: shelf.showCount, initial: true) { slide(phase != .hidden) }
-            .onChange(of: phase == .hidden) { _, hidden in if hidden { slide(false) } }
+        Group {
+            if let notch = shelf.notch {
+                notchSurface(phase, notch: notch)
+            } else {
+                surface(phase)
+                    .offset(y: out ? 8 : -150)
+                    .scaleEffect(out || reduceMotion ? 1 : 0.7, anchor: .top)
+                    .opacity(out ? 1 : 0)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: shelf.showCount, initial: true) { slide(phase != .hidden) }
+        .onChange(of: phase == .hidden) { _, hidden in if hidden { slide(false) } }
     }
 
     private func slide(_ show: Bool) {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : show ? .spring(duration: 0.46, bounce: 0.3) : .smooth(duration: 0.3)) { out = show }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : show ? .spring(duration: 0.5, bounce: 0.28) : .spring(duration: 0.38, bounce: 0.05)) { out = show }
     }
 
-    private func surface(_ phase: ShelfController.Phase) -> some View {
-        let waiting = phase == .waiting
-        let radius: CGFloat = waiting ? 23 : 24
-        return ZStack(alignment: .top) {
+    /// Whichever state is showing.
+    @ViewBuilder
+    private func stage(_ phase: ShelfController.Phase) -> some View {
+        ZStack(alignment: .top) {
             switch phase {
             case .hidden: Color.clear.frame(width: 220, height: 30)
             case .waiting: waitingView.transition(swap)
@@ -43,6 +52,48 @@ struct ShelfView: View {
             case .note(let message): note(message).transition(swap)
             }
         }
+    }
+
+    /// On a Mac with a notch: the notch itself grows into the drop zone. A black shape the size of
+    /// the notch (so it can't be told from it) springs wider and down as files are dragged, takes
+    /// the drop, holds the options and the result, and shrinks back into the notch when done.
+    private func notchSurface(_ phase: ShelfController.Phase, notch: CGSize) -> some View {
+        let waiting = phase == .waiting
+        let idle = !out
+        // Shrunk back, it is exactly the notch.
+        let sx = idle ? min(1, notch.width / max(grown.width, 1)) : (shelf.targeted && waiting ? 1.06 : 1)
+        let sy = idle ? min(1, notch.height / max(grown.height, 1)) : (shelf.targeted && waiting ? 1.1 : 1)
+        return stage(phase)
+            .padding(.horizontal, 20)
+            .padding(.top, notch.height + (waiting ? 0 : 8))
+            .padding(.bottom, waiting ? 4 : 16)
+            .frame(minWidth: notch.width + 96)
+            .opacity(out ? 1 : 0)
+            .background(NotchShape().fill(.black))
+            .overlay(NotchShape().stroke(Glow.water.opacity(shelf.targeted ? 0.9 : 0), lineWidth: 2))
+            .background(GeometryReader { g in
+                Color.clear.onChange(of: g.size, initial: true) { _, size in grown = size }
+            })
+            .scaleEffect(x: reduceMotion && idle ? 1 : sx, y: reduceMotion && idle ? 1 : sy, anchor: .top)
+            .opacity(reduceMotion && idle ? 0 : 1)
+            .shadow(color: .black.opacity(out ? 0.4 : 0), radius: 16, y: 8)
+            .onHover { shelf.hovering = $0 }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard !urls.isEmpty, !shelf.busy else { return false }
+                shelf.dropped(urls)
+                return true
+            } isTargeted: { shelf.targeted = $0 }
+            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.46, bounce: 0.22), value: phase)
+            .animation(.spring(duration: 0.3, bounce: 0.4), value: shelf.targeted)
+            // Black like the notch, whatever the Mac's appearance.
+            .environment(\.colorScheme, .dark)
+            .environment(\.controlActiveState, .key)
+    }
+
+    private func surface(_ phase: ShelfController.Phase) -> some View {
+        let waiting = phase == .waiting
+        let radius: CGFloat = waiting ? 23 : 24
+        return stage(phase)
         .padding(waiting ? 0 : 14)
         .glassEffect(.regular, in: .rect(cornerRadius: radius))
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -290,6 +341,28 @@ struct ShelfView: View {
         }
         .frame(minWidth: 280, maxWidth: 440)
         .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// The notch's outline: square to the top of the screen with small outward curves where it meets
+/// the edge, and rounded at the bottom. The same outline at every size, so the notch seems to grow.
+struct NotchShape: Shape {
+    var ear: CGFloat = 7
+    var radius: CGFloat = 20
+
+    func path(in r: CGRect) -> Path {
+        let e = min(ear, r.width / 6), c = min(radius, r.height / 2, r.width / 4)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.minX + e, y: r.minY + e), control: CGPoint(x: r.minX + e, y: r.minY))
+        p.addLine(to: CGPoint(x: r.minX + e, y: r.maxY - c))
+        p.addQuadCurve(to: CGPoint(x: r.minX + e + c, y: r.maxY), control: CGPoint(x: r.minX + e, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX - e - c, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - e, y: r.maxY - c), control: CGPoint(x: r.maxX - e, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX - e, y: r.minY + e))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.maxX - e, y: r.minY))
+        p.closeSubpath()
+        return p
     }
 }
 
