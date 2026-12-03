@@ -26,7 +26,9 @@ struct Seg: Decodable {
     var captions: [Caption]?  // clip: what the hand is doing, e.g. "holding ⌥⌘", at the bottom centre
 }
 
-struct Caption: Decodable { var from: Double; var to: Double; var text: String }
+/// `top`: drawn near the top instead (when what matters is at the bottom of the frame);
+/// `size`: the text size, 30 if absent.
+struct Caption: Decodable { var from: Double; var to: Double; var text: String; var top: Bool?; var size: Double? }
 
 struct Timeline: Decodable { var fps: Int; var width: Int; var height: Int; var fadeIn: Double?; var fadeOut: Double?; var segments: [Seg] }
 
@@ -144,16 +146,17 @@ func drawSpedUp(_ ctx: CGContext, alpha: CGFloat, text: String = "sped up") {
 }
 
 /// A larger pill at the bottom centre for what the scripted hand does ("holding ⌥⌘").
-func drawCaption(_ ctx: CGContext, _ text: String, alpha: CGFloat) {
-    let l = makeLine(text, sans(30, .semibold), CGColor(gray: 1, alpha: alpha))
+func drawCaption(_ ctx: CGContext, _ text: String, alpha: CGFloat, top: Bool = false, size: CGFloat = 30) {
+    let l = makeLine(text, sans(size, .semibold), CGColor(gray: 1, alpha: alpha))
     var ascent: CGFloat = 0, descent: CGFloat = 0
     _ = CTLineGetTypographicBounds(l, &ascent, &descent, nil)
-    let rect = CGRect(x: W / 2 - (lineWidth(l) + 48) / 2, y: 64, width: lineWidth(l) + 48, height: 58)
+    let pad = size * 0.8, height = size * 1.93
+    let rect = CGRect(x: W / 2 - (lineWidth(l) + pad * 2) / 2, y: top ? CGFloat(ctx.height) - 64 - height : 64, width: lineWidth(l) + pad * 2, height: height)
     ctx.saveGState()
-    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 16, cornerHeight: 16, transform: nil))
+    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: height * 0.28, cornerHeight: height * 0.28, transform: nil))
     ctx.setFillColor(CGColor(gray: 0.08, alpha: 0.62 * alpha))
     ctx.fillPath()
-    ctx.textPosition = CGPoint(x: rect.minX + 24, y: rect.midY - (ascent - descent) / 2)
+    ctx.textPosition = CGPoint(x: rect.minX + pad, y: rect.midY - (ascent - descent) / 2)
     CTLineDraw(l, ctx)
     ctx.restoreGState()
 }
@@ -174,7 +177,7 @@ func drawSegment(_ ctx: CGContext, _ seg: Seg, local: Double) {
         if let tag = seg.tag, a < 0.01 { drawSpedUp(ctx, alpha: CGFloat(smooth(clamp(local / 0.6))), text: tag) }
         for c in seg.captions ?? [] {
             let k = min(smooth(clamp((local - c.from) / 0.25)), smooth(clamp((c.to - local) / 0.25)))
-            if k > 0.01 { drawCaption(ctx, c.text, alpha: CGFloat(k)) }
+            if k > 0.01 { drawCaption(ctx, c.text, alpha: CGFloat(k), top: c.top ?? false, size: CGFloat(c.size ?? 30)) }
         }
     case "card":
         if let dir = seg.frames {

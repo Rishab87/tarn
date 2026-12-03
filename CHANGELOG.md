@@ -29,7 +29,7 @@ Hold ⌥⌘ and **click in any text box**. Fix, Shorter and More formal now go s
 - A reply to something you circled is typed too, when your cursor was in a text box.
 - Password fields are never read or typed into.
 
-This needs macOS's **Accessibility** permission. New installs are asked in onboarding; if you already use Tarn, you see a card once. Without it nothing changes: Tarn copies, and you paste. "Type for me" replaces "Paste for me" in Settings → General.
+This needs macOS's **Accessibility** permission. New installs are asked in onboarding; if you already use Tarn, you see a card once. Without it nothing changes: Tarn copies, and you paste. There is no switch to find: it works as soon as macOS allows it.
 
 ## Hold to talk
 
@@ -41,24 +41,33 @@ Hold **⌃⌥** in any app, say what you mean, and let go. Your Mac writes it do
 - With a Bluetooth headset connected, Tarn listens with your Mac's own microphone, so your music keeps its quality.
 - ⌃⌥ with another key (a window manager's ⌃⌥→) does nothing.
 
-Needs the **Microphone** permission, asked with Accessibility. Turn it off in Settings → General.
+Needs the **Microphone** permission, asked with Accessibility. It can be switched off under Settings → General → Shortcuts.
 
 ## A shelf for files you drag
 
-Start dragging files in Finder and a small shelf slides out under the top of your screen. Drop them on it and choose:
+Start dragging files in Finder and **the notch grows into a drop zone**. Drop them on it and choose:
 
 - **Rename & organize**: Tidy, without opening its window. You see every new name before anything moves, and Undo puts it all back.
 - **Summarize**: what the files are, with the names, dates and amounts that matter.
 - **Extract table**: one table from all of them, copied as CSV, or saved beside them.
 
-Eight mixed files (PDFs, scans, screenshots, notes) were named in 7.4 seconds, summarized in 12 and turned into a table in 14.5. Noticing the drag needs no permission. Turn the shelf off in Settings → General.
+Eight mixed files (PDFs, scans, screenshots, notes) were named in 7.4 seconds, summarized in 12 and turned into a table in 14.5. Noticing the drag needs no permission.
+
+- On a Mac without a notch, a small glass shelf slides out under the menu bar instead.
+- If another app already uses your notch (NotchNook, Alcove and the like), Tarn leaves it alone and uses the shelf under the menu bar.
+- Finder stays in front while you drop.
+- It can be switched off under Settings → General → Shortcuts.
+
+## Settings got smaller
+
+Everything above is on from the start. Settings → General has one folded **Shortcuts** row for the four switches, and a permission line only while one is missing.
 
 ## Under the hood
 
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 457 automated tests cover this release.
+- 459 automated tests cover this release.
 
 Needs macOS 26 or later on Apple silicon.
 

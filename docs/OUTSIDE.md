@@ -104,14 +104,22 @@ text expanders would change the text. One paste is also one ⌘Z.
   Accessibility and Microphone. Skipping is fine.
 - People updating: one card over the main window, "New: Tarn types and listens", with the same
   two rows (the way Calendar, Reminders and Notes were offered). It returns until it is answered.
-- Settings → General → In other apps: "Type for me" (on; the permission decides), with the row.
+- Settings → General → In other apps: the row shows only while the permission is missing.
+  Typing in place has no switch of its own: it is how Tarn works once macOS allows it.
+- A switch that is on but doesn't count (macOS kept an entry for an older copy of Tarn with
+  another signature; seen here with 12 stale entries from test builds): after the person comes
+  back from System Settings and it is still off, the row says to remove Tarn from the list with
+  "–" and allow again, and Allow asks macOS again so Tarn is put back in the list.
 - In the box, when something was copied that could have been typed: "Type it for me…".
 
 macOS shows its Accessibility dialog once; after that "Allow" opens Privacy & Security →
 Accessibility. It takes effect at once, with no restart.
 
-"Paste for me" (0.3.0, off by default) is replaced by "Type for me". The old saved switch is
-ignored.
+"Paste for me" (0.3.0, off by default) is gone; its saved switch is ignored.
+
+**Settings stay small.** Everything here is on by default. Settings → General → In other apps
+has one folded "Shortcuts" row (the four switches: ⌥⌘, the quick bar and its key, ⌃⌥, the
+shelf) and a permission line only while one is missing.
 
 ## Hold to talk
 
@@ -146,8 +154,18 @@ meeting to Friday because Sam is out on Thursday. Also, can you send me the deck
 - **Noticing the drag** needs no permission: macOS tells any app when the mouse is dragged, and
   the drag clipboard says whether files are on it. Tarn asks that only in the first second and
   a half of a drag, so text selections and window drags cost nothing.
-- The shelf slides out under the menu bar (under the notch), and goes back up if the files are
-  dropped somewhere else.
+- **On a Mac with a notch the notch is the drop zone.** A black shape exactly the notch's size
+  and outline (`NotchShape`) grows wider and down as the drag starts, lights up when the files
+  are over it, holds the options, the names and the result, and shrinks back into the notch. It
+  goes away if the files are dropped somewhere else.
+- **Other notch apps** (NotchNook, Alcove, boring.notch and the like) keep a window of their own
+  over the notch. When a drag starts Tarn looks for another app's window covering at least half
+  of the notch above the ordinary window level (`Shelf.notchTaken`); if there is one, Tarn leaves
+  the notch alone and uses the glass shelf under the menu bar instead. No setting.
+- On a display without a notch: the glass shelf under the menu bar.
+- **The app the files came from stays in front.** macOS brings an app forward when a drag pauses
+  over one of its windows, which threw Tarn's chat window over the Finder window (seen in the
+  first recording). Tarn hands the front back to that app during the drag and just after the drop.
 - **Rename & organize** is Tidy itself (same reading, names, journal and Undo), shown in the
   shelf. Nothing moves until Apply; "Check names…" opens the full Tidy window.
 - **Summarize** and **Extract table** read up to 40 files (text, and the words in pictures and
@@ -175,6 +193,13 @@ Debug hooks (see the top of `Tarn/App/OutsideDebug.swift`):
 … -TarnAccessCheck YES
 … -TarnTypeCheck 3600
 ```
+
+Checked for real on 3 December 2026 with a Developer ID signed copy and Accessibility allowed
+(`-TarnTypeCheck`, 13 of 13): the field read through Accessibility, typing at the cursor, the
+clipboard put back, ⌘Z, replacing everything, a rewrite replacing what was typed, replacing a
+selection, replacing one paragraph, reading through the clipboard, and recognising a text box,
+all against a separate app's text window. Not yet tried by hand in Mail, Slack, WhatsApp or a
+browser, and hold to talk has only heard a spoken file, not a person.
 
 `-TarnAccessibility granted|missing` and `-TarnMicrophone granted|missing|refused` show the
 permission rows in that state. `-TarnOnboardingStep 4` opens the new onboarding screen;
