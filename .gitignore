@@ -34,3 +34,5 @@ video/make_feature_props
 video/.feature-profile*/
 video/card-*/
 video/timeline-features.json
+video/launch/frames/
+video/launch/out/
