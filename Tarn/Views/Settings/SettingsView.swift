@@ -645,75 +645,81 @@ private struct AboutPane: View {
     }
 }
 
-/// Settings → General → Screen: the ⌥⌘ screen question, the quick bar's shortcut, "Type for me"
-/// with the one permission it needs, hold to talk, and the drop shelf.
+/// Settings → General → In other apps. Everything here is on by default and works without a
+/// visit to Settings, so the section stays small: a permission line only while one is missing,
+/// and the four switches folded away under one "Shortcuts" row for the people who want one off.
 private struct ScreenAskSection: View {
     @Environment(AppModel.self) private var model
+    @State private var open = false
+    var screen = ScreenRecordingAccess.shared
+    var typing = AccessibilityAccess.shared
+    var microphone = MicrophoneAccess.shared
 
     var body: some View {
+        let s = model.settings
         Section {
-            Toggle(isOn: Binding(get: { model.settings.screenAsk }, set: { v in
-                model.update { $0.screenAsk = v }
-                // The only permission: Screen Recording, asked for when the person turns this on.
-                if v, let ask = model.screenAsk, !ask.screenRecording {
-                    ScreenCapture.requestPermission()
-                    ScreenRecordingAccess.shared.noteAsked()
-                }
-            })) {
-                Text("Ask about your screen")
-                Text("Hold ⌥⌘ in any app, circle something, and ask or pick an action. Click instead of circling to have Tarn write where you clicked. Let go or press Esc to cancel.")
-            }
-            if model.settings.screenAsk, let ask = model.screenAsk {
-                ScreenRecordingRow()
-                    .onAppear { ask.refreshPermissions() }
-            }
-            Toggle(isOn: Binding(get: { model.settings.quickBar }, set: { v in model.update { $0.quickBar = v } })) {
-                Text("Quick bar")
-                Text("A shortcut that opens a small Tarn box in any app. Ask anything, or fix, shorten, reply to or translate the text you just copied.")
-            }
-            if model.settings.quickBar {
-                Picker("Shortcut", selection: Binding(get: { model.settings.quickBarShortcut }, set: { v in model.update { $0.quickBarShortcut = v } })) {
-                    ForEach(QuickBarShortcut.choices, id: \.self) { raw in
-                        Text(QuickBarShortcut.parse(raw)?.display ?? raw).tag(raw)
+            // What macOS still has to allow. Nothing shows once it has.
+            if s.screenAsk, !screen.granted { ScreenRecordingRow() }
+            if !typing.granted { AccessibilityRow() }
+            if s.talk, !microphone.granted { MicrophoneRow() }
+            DisclosureGroup(isExpanded: $open) {
+                shortcut("Circle or click on the screen", keys: "⌥⌘", isOn: Binding(get: { s.screenAsk }, set: { v in
+                    model.update { $0.screenAsk = v }
+                    // The only permission: Screen Recording, asked for when the person turns this on.
+                    if v, !screen.granted {
+                        ScreenCapture.requestPermission()
+                        screen.noteAsked()
                     }
+                }))
+                HStack {
+                    Toggle("Quick bar", isOn: Binding(get: { s.quickBar }, set: { v in model.update { $0.quickBar = v } }))
+                    Picker("Shortcut", selection: Binding(get: { s.quickBarShortcut }, set: { v in model.update { $0.quickBarShortcut = v } })) {
+                        ForEach(QuickBarShortcut.choices, id: \.self) { raw in
+                            Text(QuickBarShortcut.parse(raw)?.display ?? raw).tag(raw)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(!s.quickBar)
                 }
                 if let problem = model.screenAsk?.quickBarProblem {
                     Text(problem).font(.caption).foregroundStyle(Color.warning)
                 }
-            }
-            Toggle(isOn: Binding(get: { model.settings.typeForMe }, set: { v in
-                model.update { $0.typeForMe = v }
-                if v, !TextDelivery.canType { AccessibilityAccess.shared.allow() }
-            })) {
-                Text("Type for me")
-                Text("When Tarn writes something for another app, it puts it there itself: at your cursor, or over your own text when you asked it to fix or shorten that. ⌘Z in that app takes it back. Without macOS’s Accessibility permission, Tarn copies the text and you press ⌘V.")
-            }
-            if model.settings.typeForMe {
-                AccessibilityRow()
-            }
-            Toggle(isOn: Binding(get: { model.settings.talk }, set: { v in
-                model.update { $0.talk = v }
-                if v, !MicrophoneAccess.shared.granted { Task { await MicrophoneAccess.shared.allow() } }
-            })) {
-                Text("Hold to talk")
-                Text("Hold ⌃⌥ in any app, say what you mean, and let go. Your Mac writes it down, Tarn takes out the ums and fixes the grammar, and the clean text is typed where your cursor is.")
-            }
-            if model.settings.talk {
-                MicrophoneRow()
-                Toggle(isOn: Binding(get: { model.settings.talkClean }, set: { v in model.update { $0.talkClean = v } })) {
-                    Text("Clean up what I say")
-                    Text("Off: your words are typed exactly as they were heard, which is a little quicker.")
+                shortcut("Hold to talk", keys: "⌃⌥", isOn: Binding(get: { s.talk }, set: { v in model.update { $0.talk = v } }))
+                shortcut("Shelf for files you drag", keys: "", isOn: Binding(get: { s.shelf }, set: { v in model.update { $0.shelf = v } }))
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Shortcuts")
+                    Text("⌥⌘ circle or click · \(QuickBarShortcut.parse(s.quickBarShortcut)?.display ?? "⌥Space") quick bar · ⌃⌥ talk · drag files to the shelf")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
-            }
-            Toggle(isOn: Binding(get: { model.settings.shelf }, set: { v in model.update { $0.shelf = v } })) {
-                Text("Drop shelf")
-                Text("When you start dragging files, a small shelf slides out under the top of the screen. Drop them there to rename and organize them, summarize them, or pull a table out of them.")
             }
         } header: {
             Text("In other apps")
         } footer: {
-            Text("The picture is taken only while you hold ⌥⌘, and only the part you circle or the window you click in is kept. The microphone is open only while you hold ⌃⌥. All of it stays on this Mac. With any of these on, Tarn keeps running after you close its window.")
+            Text("Tarn looks only while you hold ⌥⌘ and listens only while you hold ⌃⌥. All of it stays on this Mac.")
                 .foregroundStyle(.secondary)
+        }
+        .onAppear {
+            screen.startWatching()
+            typing.startWatching()
+            microphone.refresh()
+        }
+        .onDisappear {
+            screen.stopWatching()
+            typing.stopWatching()
+        }
+    }
+
+    /// One switch on one line, with its keys at the far end.
+    private func shortcut(_ name: String, keys: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            HStack {
+                Text(name)
+                Spacer(minLength: 8)
+                Text(keys).foregroundStyle(.secondary)
+            }
         }
     }
 }
