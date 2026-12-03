@@ -19,6 +19,26 @@ let size = hasSize ? number(7)! : 20
 
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
+// An ordinary app's menus: ⌘V, ⌘A, ⌘C and ⌘Z only work through the Edit menu, and a prop without
+// one would be a text window nothing can be pasted into.
+let menu = NSMenu()
+let appItem = NSMenuItem()
+appItem.submenu = NSMenu()
+appItem.submenu?.addItem(withTitle: "Quit Demo Note", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+menu.addItem(appItem)
+let editItem = NSMenuItem()
+let edit = NSMenu(title: "Edit")
+edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+redo.keyEquivalentModifierMask = [.command, .shift]
+edit.addItem(.separator())
+edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+editItem.submenu = edit
+menu.addItem(editItem)
+app.mainMenu = menu
 let screen = NSScreen.screens[0].frame
 var windows: [NSWindow] = []
 var views: [NSTextView] = []
@@ -33,6 +53,7 @@ func open(_ i: Int) {
     let scroll = NSTextView.scrollableTextView()
     let tv = scroll.documentView as! NSTextView
     tv.isRichText = false
+    tv.allowsUndo = true
     tv.font = .systemFont(ofSize: size)
     tv.textContainerInset = NSSize(width: 26, height: 22)
     tv.string = text.trimmingCharacters(in: .whitespacesAndNewlines)
