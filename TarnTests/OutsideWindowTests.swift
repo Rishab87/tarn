@@ -81,6 +81,10 @@ struct ScreenAskDefaultTests {
         model.settings.screenAsk = false
         #expect(model.worksWithoutWindow) // the quick bar shortcut still needs Tarn running
         model.settings.quickBar = false
+        #expect(model.worksWithoutWindow) // ⌃⌥ to talk still needs Tarn running
+        model.settings.talk = false
+        #expect(model.worksWithoutWindow) // and so does the drop shelf
+        model.settings.shelf = false
         #expect(!model.worksWithoutWindow)
     }
 

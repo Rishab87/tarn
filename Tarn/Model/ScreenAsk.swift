@@ -274,17 +274,20 @@ struct ScreenAskSession: Equatable {
     /// nothing to ask about (no capture yet and no earlier exchange, outside the quick bar).
     /// `instruction` replaces the text the model reads (a one-click action), and the box then
     /// shows `label`. `context` adds text attachments (the copied text, the text around a click).
-    mutating func submit(_ typed: String, instruction: String? = nil, label: String? = nil, context: [Attachment] = [], now: Date = Date()) -> Message? {
+    /// `withCaptures` false leaves the waiting pictures for a later request: a rewrite of the
+    /// person's own text needs no picture, and without one the model answers sooner.
+    mutating func submit(_ typed: String, instruction: String? = nil, label: String? = nil, context: [Attachment] = [],
+                         withCaptures: Bool = true, now: Date = Date()) -> Message? {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         let canStart = !pending.isEmpty || !messages.isEmpty || kind == .quick
         guard canStart else { return nil }
         // With no new capture, an empty box has nothing new to ask.
         if instruction == nil && text.isEmpty && pending.isEmpty { return nil }
         let body = instruction ?? (text.isEmpty ? Self.defaultQuestion : String(text.prefix(4000)))
-        let attachments = pending + context
+        let attachments = (withCaptures ? pending : []) + context
         let m = Message(id: newId(), role: .user, createdAt: now, text: body, attachments: attachments.isEmpty ? nil : attachments)
         if let label, instruction != nil { labels[m.id] = label }
-        pending = []
+        if withCaptures { pending = [] }
         messages.append(m)
         return m
     }

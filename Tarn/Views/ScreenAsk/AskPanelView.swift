@@ -2,69 +2,233 @@ import AppKit
 import MarkdownUI
 import SwiftUI
 
-/// The floating prompt box beside the circled region. Non-activating like Spotlight: typing in
-/// it doesn't bring Tarn's main window forward.
+/// The floating box. Non-activating like Spotlight: typing in it doesn't bring Tarn's main window
+/// forward. The window is a fixed, see-through canvas (PanelPlacement) bigger than the box ever
+/// gets; clicks on the empty part go to whatever is underneath. So the box inside can spring
+/// between its sizes without the window resizing, and its shadow is never cut off.
 final class AskPanel: NSPanel {
     var onEscape: (() -> Void)?
 
-    init(size: CGSize) {
-        super.init(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel, .resizable],
+    init() {
+        super.init(contentRect: CGRect(origin: .zero, size: PanelPlacement.canvas), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // The view draws its own shadow: a window shadow would trail behind the springing box.
+        hasShadow = false
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
+        animationBehavior = .none
     }
 
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onEscape?() }
 }
 
-/// The box for all three jobs (PanelKind): a circled region (ask, or act with one click), a click
-/// where the person is writing (Tarn writes there), and the quick bar (no picture).
+/// The box for all three jobs (PanelKind), in the stage the controller says (Stage):
+/// - two or three options right at the pointer, picked for what was circled or clicked;
+/// - one line while Tarn writes into the person's app, and one after ("Typed in Mail", Undo);
+/// - a conversation, only when there is an answer to read;
+/// - the quick bar.
 struct AskPanelView: View {
     @Environment(ScreenAskController.self) private var ctl
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
+    /// False for a frame each time the box opens, so it springs out from the pointer.
+    @State private var shown = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header
-            if ctl.showPermissions {
-                permissions
-            } else {
-                switch ctl.session.kind {
-                case .ask: askContent
-                case .write: writeContent
-                case .quick: quickContent
-                }
+        let stage = ctl.stage
+        surface(stage)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.84, anchor: unit)
+            .opacity(shown ? 1 : 0)
+            .blur(radius: shown || reduceMotion ? 0 : 5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+            .padding(PanelPlacement.margin)
+            .onAppear { focused = true }
+            .onChange(of: ctl.focusRequest) { focused = true }
+            .onChange(of: ctl.showCount, initial: true) { appear() }
+            // The box gives the keyboard back to your app after it hands text over, so it is often not
+            // the key window; inactive glass buttons would then look disabled exactly when they are
+            // the next step. It always draws as active.
+            .environment(\.controlActiveState, .key)
+    }
+
+    /// The glass, around whichever stage is showing. Its size follows the contents, and the
+    /// change between stages is one spring.
+    private func surface(_ stage: ScreenAskController.Stage) -> some View {
+        let small = stage == .pills || stage == .working || stage == .done
+        let radius: CGFloat = small ? 20 : 22
+        return ZStack(alignment: alignment) {
+            switch stage {
+            case .permissions: permissions.frame(width: 400).transition(swap)
+            case .pills: pills.transition(swap)
+            case .working: working.transition(swap)
+            case .done: done.transition(swap)
+            case .box: box.transition(swap)
             }
         }
-        .padding(14)
+        .padding(small ? 10 : 14)
+        .glassEffect(.regular, in: .rect(cornerRadius: radius))
+        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Glow.water.opacity(0.35), lineWidth: 1))
+        .shadow(color: .black.opacity(0.2), radius: 16, y: 7)
+        .background(GeometryReader { g in
+            Color.clear.onChange(of: g.size, initial: true) { _, s in ctl.contentSize = s }
+        })
+        .onHover { ctl.hovering = $0 }
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.2), value: stage)
+        .animation(.smooth(duration: 0.25), value: ctl.notice)
+    }
+
+    /// One stage leaves as the next arrives: a soft blur, no slide.
+    private var swap: AnyTransition { reduceMotion ? .opacity : AnyTransition(.blurReplace) }
+
+    private var alignment: Alignment {
+        switch ctl.anchor {
+        case .topLeading: .topLeading
+        case .topTrailing: .topTrailing
+        case .bottomLeading: .bottomLeading
+        case .bottomTrailing: .bottomTrailing
+        case .top: .top
+        case .center: .center
+        }
+    }
+
+    private var unit: UnitPoint {
+        switch ctl.anchor {
+        case .topLeading: .topLeading
+        case .topTrailing: .topTrailing
+        case .bottomLeading: .bottomLeading
+        case .bottomTrailing: .bottomTrailing
+        case .top: .top
+        case .center: .center
+        }
+    }
+
+    private func appear() {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { shown = false }
+        DispatchQueue.main.async {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.36, bounce: 0.32)) { shown = true }
+        }
+    }
+
+    // MARK: Stages
+
+    /// Right at the pointer: the options that fit what was circled or clicked, and the field.
+    private var pills: some View {
+        let c = ctl.choices
+        return VStack(alignment: .leading, spacing: 8) {
+            options(c.primary, more: c.more, stagger: true)
+                .disabled(ctl.busy)
+            noticeLine.frame(maxWidth: 320, alignment: .leading)
+            input(placeholder: ctl.session.kind == .write ? "Or say what to write…" : "Or ask about it…")
+        }
+        .frame(minWidth: 300)
+        .fixedSize()
+    }
+
+    /// While Tarn writes text that goes into the person's app: one quiet line, and the words as
+    /// they come.
+    private var working: some View {
+        let text = ctl.session.messages.last.map { DeliveredText.clean($0.visibleText) } ?? ""
+        return HStack(alignment: .top, spacing: 10) {
+            Mark(size: 17).modifier(Breathing(active: !reduceMotion))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(ctl.workingLabel)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .modifier(Shimmer(active: !reduceMotion))
+                if !text.isEmpty {
+                    Text(text)
+                        .font(.system(size: 13))
+                        .lineLimit(3)
+                        .truncationMode(.head)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
+            }
+            Spacer(minLength: 6)
+            Button { ctl.stopAnswer() } label: { Image(systemName: "stop.fill").font(.system(size: 9)) }
+                .buttonStyle(SendButtonStyle())
+                .help("Stop")
+                .accessibilityLabel("Stop writing")
+        }
+        .frame(width: 320, alignment: .leading)
+        .animation(.smooth(duration: 0.2), value: text.isEmpty)
+    }
+
+    /// After Tarn typed into the person's app, or copied something: what happened, and the next
+    /// steps. It leaves by itself.
+    @ViewBuilder private var done: some View {
+        if let c = ctl.copied {
+            HStack(alignment: .top, spacing: 10) {
+                Tick()
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(c.title).font(.system(size: 13))
+                    Text(c.preview)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(width: 300, alignment: .leading)
+        } else if let m = ctl.lastDelivered {
+            let rewrite = { (a: TextAction) in Option(a.label, a.symbol) { ctl.rewrite(a) } }
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 10) {
+                    Tick()
+                    Text(typedLine(m)).font(.system(size: 13))
+                    Spacer(minLength: 0)
+                }
+                options([Option("Undo", "arrow.uturn.backward") { ctl.undoTyped() }] + ActMenu.followPrimary.map(rewrite),
+                        more: ActMenu.followMore.map(rewrite) + [Option("Copy", "doc.on.doc") { ctl.deliverAgain() }])
+                    .disabled(ctl.busy)
+            }
+            .frame(minWidth: 300, alignment: .leading)
+            .fixedSize()
+        }
+    }
+
+    /// "Typed in Mail" for new text, "Replaced in Mail" when it went over the person's own.
+    private func typedLine(_ m: Message) -> String {
+        let over = switch ctl.typing[m.id] {
+        case .overSelection, .overAll, .overRange: true
+        default: false
+        }
+        let verb = over ? "Replaced" : "Typed"
+        return ctl.targetName.map { "\(verb) in \($0)" } ?? verb
+    }
+
+    /// A conversation, or the quick bar.
+    private var box: some View {
+        let talk = !ctl.session.messages.isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
+            header
+            switch ctl.session.kind {
+            case .ask: askContent
+            case .write: writeContent
+            case .quick: quickContent
+            }
+        }
         .frame(width: ctl.panelWidth)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Glow.water.opacity(0.35), lineWidth: 1))
-        .onAppear { focused = true }
-        .onChange(of: ctl.focusRequest) { focused = true }
-        // The box gives the keyboard back to your app after it hands text over, so it is often not
-        // the key window; inactive glass buttons would then look disabled exactly when they are
-        // the next step. It always draws as active.
-        .environment(\.controlActiveState, .key)
+        .frame(height: talk ? ctl.tallHeight - 28 : nil, alignment: .top)
     }
 
     /// First run, or permission switched off later: say what's needed and why, in plain words.
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 12) {
+            header
             Text("Hold ⌥⌘ in any app, circle something, and ask Tarn about it. To see the part you circle, macOS asks you to allow Screen Recording once.")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             // The same row, wording and Allow button as onboarding and the one-time card.
             ScreenRecordingRow()
-            Spacer(minLength: 0)
             HStack {
                 Spacer()
                 Button("Done") { ctl.close() }.controlSize(.small)
@@ -73,9 +237,9 @@ struct AskPanelView: View {
         .onAppear { ctl.refreshPermissions() }
     }
 
-    // MARK: The three jobs
+    // MARK: The three jobs, as conversations
 
-    /// Something circled: thumbnails, the conversation, three options and "more", the field.
+    /// Something circled: thumbnails, the conversation, the options, the field.
     @ViewBuilder private var askContent: some View {
         if !ctl.session.captures.isEmpty { thumbnails }
         if ctl.session.messages.isEmpty {
@@ -83,15 +247,15 @@ struct AskPanelView: View {
         } else {
             transcript
         }
-        if let c = ctl.copied { copiedNote(c) }
         noticeLine
         // After something was handed over, its rewrites are the next step; the circle's own
         // options come back with the next question.
         if ctl.lastDelivered != nil {
             delivered
         } else {
-            options([Option("Copy text", "doc.on.doc") { ctl.copyText() }] + ActMenu.circlePrimary.map(item), more: ActMenu.circleMore.map(item))
-                .disabled(ctl.answering || ctl.session.captures.isEmpty)
+            let c = ctl.choices
+            options(c.primary, more: c.more)
+                .disabled(ctl.busy || ctl.session.captures.isEmpty)
         }
         input(placeholder: ctl.session.messages.isEmpty ? "Ask, or tell Tarn what to do…" : "Ask a follow-up, or tell Tarn what to do…")
         HStack {
@@ -102,8 +266,7 @@ struct AskPanelView: View {
         }
     }
 
-    /// A click where the person is writing: three options and "more" by the field, then what
-    /// Tarn wrote.
+    /// A click where the person is writing, when what Tarn wrote is shown rather than typed.
     @ViewBuilder private var writeContent: some View {
         if ctl.session.messages.isEmpty {
             Spacer(minLength: 0)
@@ -114,8 +277,9 @@ struct AskPanelView: View {
         if ctl.lastDelivered != nil {
             delivered
         } else {
-            options(ActMenu.writePrimary.map(writeItem), more: ActMenu.writeMore.map(writeItem))
-                .disabled(ctl.answering)
+            let c = ctl.choices
+            options(c.primary, more: c.more)
+                .disabled(ctl.busy)
         }
         input(placeholder: "Tell Tarn what to write…")
         HStack {
@@ -138,8 +302,9 @@ struct AskPanelView: View {
             @Bindable var ctl = ctl
             HStack(spacing: 8) {
                 if ctl.useClip {
-                    options(ActMenu.quickPrimary.map(item), more: ActMenu.quickMore.map(item))
-                        .disabled(ctl.answering)
+                    let c = ctl.choices
+                    options(c.primary, more: c.more)
+                        .disabled(ctl.busy)
                 }
                 Spacer(minLength: 0)
                 // Quiet, not a fourth option: whether the options work on the copied text.
@@ -205,14 +370,21 @@ struct AskPanelView: View {
         }
     }
 
-    private func item(_ a: TextAction) -> Option { Option(a.label, a.symbol) { ctl.send(.action(a)) } }
-    private func writeItem(_ a: TextAction) -> Option { Option(ActMenu.writeLabel(a), a.symbol) { ctl.send(.action(a)) } }
+    private func options(_ primary: [ActChoice], more: [ActChoice], stagger: Bool = false) -> some View {
+        let make = { (c: ActChoice) in Option(ctl.label(c), c.symbol) { ctl.choose(c) } }
+        return options(primary.map(make), more: more.map(make), stagger: stagger)
+    }
 
-    /// At most three options beside the field, in the app's glass, and the rest behind one small
-    /// "more" menu: the box stays quiet, and the field is still the main way in.
-    private func options(_ primary: [Option], more: [Option]) -> some View {
+    /// At most three options, in the app's glass, and the rest behind one small "more" menu: the
+    /// box stays quiet, and the field is still the main way in. `stagger`: they arrive one after
+    /// another as the box springs out.
+    private func options(_ primary: [Option], more: [Option], stagger: Bool = false) -> some View {
         let shown = Array(primary.prefix(3))
         let rest = Array(primary.dropFirst(3)) + more
+        let arrive = { (i: Int) -> Animation in
+            reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.4, bounce: 0.3).delay(0.05 + Double(i) * 0.045)
+        }
+        let here = !stagger || self.shown
         return GlassEffectContainer(spacing: 6) {
             HStack(spacing: 6) {
                 ForEach(shown.indices, id: \.self) { i in
@@ -221,6 +393,9 @@ struct AskPanelView: View {
                     }
                     .buttonStyle(.glass)
                     .accessibilityLabel(shown[i].label)
+                    .opacity(here ? 1 : 0)
+                    .offset(y: here || reduceMotion ? 0 : 7)
+                    .animation(arrive(i), value: here)
                 }
                 if !rest.isEmpty {
                     Menu {
@@ -236,45 +411,44 @@ struct AskPanelView: View {
                     .fixedSize()
                     .help("More")
                     .accessibilityLabel("More options")
+                    .opacity(here ? 1 : 0)
+                    .animation(arrive(shown.count), value: here)
                 }
             }
         }
     }
 
-    /// After Tarn wrote something for another app: where it went, and quick rewrites.
+    /// After Tarn wrote something for another app, in a conversation: where it went, and quick
+    /// rewrites.
     @ViewBuilder private var delivered: some View {
         if let m = ctl.lastDelivered, let outcome = ctl.deliveries[m.id] {
             VStack(alignment: .leading, spacing: 8) {
-                Label(outcome == .pasted ? "Pasted" : "Copied. Press ⌘V where you want it.", systemImage: "checkmark")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Label(outcome == .typed ? typedLine(m) : "Copied. Press ⌘V where you want it.", systemImage: "checkmark")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    // Once Accessibility is allowed, this would have been typed: offer it here,
+                    // where it would have helped.
+                    if outcome == .copied, ctl.couldType {
+                        Button("Type it for me…") { AccessibilityAccess.shared.allow() }
+                            .buttonStyle(.link)
+                            .font(.callout)
+                            .help("Allow Accessibility and Tarn puts what it writes straight into your app")
+                    }
+                }
                 let rewrite = { (a: TextAction) in Option(a.label, a.symbol) { ctl.rewrite(a) } }
-                options(ActMenu.followPrimary.map(rewrite) + [Option("Copy again", "doc.on.doc") { ctl.deliverAgain() }],
-                        more: ActMenu.followMore.map(rewrite))
-                    .disabled(ctl.answering)
+                let third = outcome == .typed ? Option("Undo", "arrow.uturn.backward") { ctl.undoTyped() } : Option("Copy again", "doc.on.doc") { ctl.deliverAgain() }
+                options(ActMenu.followPrimary.map(rewrite) + [third], more: ActMenu.followMore.map(rewrite))
+                    .disabled(ctl.busy)
             }
-        }
-    }
-
-    private func copiedNote(_ c: ScreenAskController.CopyNote) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(c.outcome == .pasted ? "Pasted \(c.words) words" : "Copied \(c.words) \(c.words == 1 ? "word" : "words"). Press ⌘V where you want it.",
-                  systemImage: "checkmark")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Text(c.preview)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .lineLimit(4)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glassEffect(.regular, in: .rect(cornerRadius: 14))
         }
     }
 
     @ViewBuilder private var noticeLine: some View {
         if let note = ctl.notice {
             Text(note).font(.callout).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity)
         }
     }
 
@@ -353,6 +527,63 @@ struct AskPanelView: View {
         }
         .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, large ? 9 : 6)
         .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18))
+    }
+}
+
+/// The tick after Tarn finished: it draws itself in.
+struct Tick: View {
+    @State private var drawn = false
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .font(.system(size: 17))
+            .foregroundStyle(Color.water)
+            .scaleEffect(drawn ? 1 : 0.4)
+            .opacity(drawn ? 1 : 0)
+            .onAppear { withAnimation(.spring(duration: 0.4, bounce: 0.45)) { drawn = true } }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Tarn's mark, slowly breathing while it works.
+struct Breathing: ViewModifier {
+    var active = true
+    @State private var up = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(active && up ? 1.12 : 0.94)
+            .opacity(active && up ? 1 : 0.75)
+            .onAppear {
+                guard active else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { up = true }
+            }
+    }
+}
+
+/// A soft band of light crossing text while Tarn works on it.
+struct Shimmer: ViewModifier {
+    var active = true
+    @State private var phase: CGFloat = -0.6
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if active {
+                    GeometryReader { g in
+                        LinearGradient(colors: [.clear, .white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: g.size.width * 0.6)
+                            .offset(x: g.size.width * phase)
+                            .blendMode(.plusLighter)
+                    }
+                    .mask(content)
+                    .allowsHitTesting(false)
+                }
+            }
+            .onAppear {
+                guard active else { return }
+                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) { phase = 1.1 }
+            }
     }
 }
 

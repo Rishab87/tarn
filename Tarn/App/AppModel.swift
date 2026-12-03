@@ -82,6 +82,12 @@ final class AppModel {
     var screenAskPaused = false
     /// The one-time card for people who used Tarn before ⌥⌘ was on by default (ScreenAskIntro).
     var screenAskIntroOpen = false
+    /// The one-time card for people who had Tarn before it could type and listen (TypeIntro).
+    var typeIntroOpen = false
+    /// Hold ⌃⌥ to talk (Tarn/App/TalkController.swift). Created at boot.
+    @ObservationIgnored private(set) var talk: TalkController?
+    /// The shelf for dragged files (Tarn/App/ShelfController.swift). Created at boot.
+    @ObservationIgnored private(set) var shelf: ShelfController?
     /// SwiftUI's window actions, kept from the first window so the menu bar icon can bring the main
     /// window and Settings back after every window is closed (AppKit has no other way to open a
     /// SwiftUI scene).
@@ -110,6 +116,15 @@ final class AppModel {
             settings.screenAskIntroShown = true
             saveSettings()
         }
+        let typing = AccessibilityAccess.shared
+        typing.saveAsked = { [weak self] v in self?.update { $0.accessibilityAsked = v } }
+        typing.loadAsked = { [weak self] in self?.settings.accessibilityAsked ?? false }
+        typing.refresh()
+        MicrophoneAccess.shared.refresh()
+        if TypeIntro.shows(onboarded: settings.onboarded, alreadyShown: settings.typeIntroShown,
+                           accessibility: typing.granted, microphone: MicrophoneAccess.shared.granted) {
+            typeIntroOpen = true
+        }
         applyTheme()
         var hw = await HardwareInfo.detect()
         #if DEBUG
@@ -119,6 +134,8 @@ final class AppModel {
         // Test hook: -TarnScreenIntro YES shows the one-time Screen Recording card as someone
         // updating from an earlier version would see it (with an onboarded profile).
         if UserDefaults.standard.bool(forKey: "TarnScreenIntro") { screenAskIntroOpen = true }
+        // Test hook: -TarnTypeIntro YES shows the one-time typing card; NO keeps it away.
+        if UserDefaults.standard.object(forKey: "TarnTypeIntro") != nil { typeIntroOpen = UserDefaults.standard.bool(forKey: "TarnTypeIntro") }
         // Test hook: -TarnOnboardingStep 2 opens onboarding on that screen, for screenshots.
         if UserDefaults.standard.object(forKey: "TarnOnboardingStep") != nil { onboardingStep = UserDefaults.standard.integer(forKey: "TarnOnboardingStep") }
         let simGB = UserDefaults.standard.integer(forKey: "TarnSimulateRAMGB")
@@ -155,6 +172,14 @@ final class AppModel {
         let filesController = FilesController()
         files = filesController
         filesController.start(self)
+        let talkController = TalkController(model: self)
+        talk = talkController
+        let shelfController = ShelfController(model: self)
+        shelf = shelfController
+        if settings.onboarded {
+            applyTalk()
+            shelfController.apply(enabled: settings.shelf)
+        }
 
         startGuardrails()
 
@@ -192,7 +217,24 @@ final class AppModel {
         if before.quickBar != settings.quickBar || before.quickBarShortcut != settings.quickBarShortcut {
             screenAsk?.applyQuickBar(on: settings.quickBar, shortcut: settings.quickBarShortcut)
         }
+        if before.talk != settings.talk { applyTalk() }
+        if before.shelf != settings.shelf { shelf?.apply(enabled: settings.shelf && settings.onboarded) }
     }
+
+    /// Matches the ⌃⌥ listener to Settings. Like ⌥⌘, listening needs no permission.
+    func applyTalk() {
+        guard let talk else { return }
+        screenAsk?.applyTalk(enabled: settings.talk && settings.onboarded) { [weak talk] event in talk?.handle(event) }
+    }
+
+    /// The typing card was shown (or onboarding asked): never again.
+    func markTypeIntroShown() {
+        typeIntroOpen = false
+        if !settings.typeIntroShown { update { $0.typeIntroShown = true } }
+    }
+
+    /// True when what Tarn writes for another app is typed there: the switch, and macOS's permission.
+    var typesForYou: Bool { settings.typeForMe && TextDelivery.canType }
 
     /// The intro card, while it still applies: never during onboarding or with the feature off.
     var showsScreenAskIntro: Bool { screenAskIntroOpen && settings.onboarded && settings.screenAsk }
@@ -213,7 +255,7 @@ final class AppModel {
 
     /// Whether Tarn keeps running after its last window closes: ⌥⌘ and the quick bar shortcut
     /// only work while it runs. Never during onboarding, so closing that window still quits.
-    var worksWithoutWindow: Bool { settings.onboarded && (settings.screenAsk || settings.quickBar) }
+    var worksWithoutWindow: Bool { settings.onboarded && (settings.screenAsk || settings.quickBar || settings.talk || settings.shelf) }
 
     /// Debug runs with -TarnNoPreload YES don't load the model at launch (cold-start measurements).
     static var debugNoPreload: Bool {
@@ -250,6 +292,8 @@ final class AppModel {
         // ⌥⌘ and the quick bar start working now, not only after the next launch.
         screenAsk?.apply(enabled: screenAskListening)
         screenAsk?.applyQuickBar(on: settings.quickBar, shortcut: settings.quickBarShortcut)
+        applyTalk()
+        shelf?.apply(enabled: settings.shelf)
         updater.start(autoUpdate: settings.autoUpdate)
         Task { await checkModelUpdates() }
         if activeModelId != nil { Task { try? await ensureEngine() } }

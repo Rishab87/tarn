@@ -95,8 +95,9 @@ final class FilesController {
         planTidy(panel.urls)
     }
 
-    /// Reads each file and proposes a name and folder. Nothing on disk changes here.
-    func planTidy(_ urls: [URL]) {
+    /// Reads each file and proposes a name and folder. Nothing on disk changes here. `window`
+    /// false: the drop shelf shows the plan itself, so the Tidy window stays closed.
+    func planTidy(_ urls: [URL], window: Bool = true) {
         cancelTidy()
         let items = TidyPlanner.files(in: urls)
         tidyMessage = nil
@@ -104,7 +105,7 @@ final class FilesController {
         rows = items.map { TidyRow(source: $0.file, root: $0.root) }
         let roots = Set(items.map(\.root.path))
         tidyTitle = roots.count == 1 ? URL(fileURLWithPath: roots.first!).lastPathComponent : "\(roots.count) folders"
-        show()
+        if window { show() }
         guard !rows.isEmpty else {
             tidyMessage = "There’s nothing to tidy there: Tidy works on the files directly inside a folder, not on hidden files or apps."
             return

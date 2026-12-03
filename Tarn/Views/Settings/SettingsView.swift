@@ -645,13 +645,10 @@ private struct AboutPane: View {
     }
 }
 
-/// Settings → General → Screen: the ⌥⌘ screen question, the quick bar's shortcut, and "Paste
-/// for me" with the one permission it needs.
+/// Settings → General → Screen: the ⌥⌘ screen question, the quick bar's shortcut, "Type for me"
+/// with the one permission it needs, hold to talk, and the drop shelf.
 private struct ScreenAskSection: View {
     @Environment(AppModel.self) private var model
-    /// Accessibility, as macOS reports it now. Polled while Settings is open: macOS has no
-    /// callback for privacy changes.
-    @State private var canPaste = TextDelivery.canPaste
 
     var body: some View {
         Section {
@@ -684,39 +681,38 @@ private struct ScreenAskSection: View {
                     Text(problem).font(.caption).foregroundStyle(Color.warning)
                 }
             }
-            Toggle(isOn: Binding(get: { model.settings.pasteForMe }, set: { v in
-                model.update { $0.pasteForMe = v }
-                if v, !TextDelivery.canPaste { TextDelivery.askToPaste() }
+            Toggle(isOn: Binding(get: { model.settings.typeForMe }, set: { v in
+                model.update { $0.typeForMe = v }
+                if v, !TextDelivery.canType { AccessibilityAccess.shared.allow() }
             })) {
-                Text("Paste for me")
-                Text("When Tarn writes something for another app, it presses ⌘V there for you. macOS requires the Accessibility permission for this. Without it, Tarn copies the text and you press ⌘V.")
+                Text("Type for me")
+                Text("When Tarn writes something for another app, it puts it there itself: at your cursor, or over your own text when you asked it to fix or shorten that. ⌘Z in that app takes it back. Without macOS’s Accessibility permission, Tarn copies the text and you press ⌘V.")
             }
-            if model.settings.pasteForMe {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: canPaste ? "checkmark.circle.fill" : "circle.dashed")
-                        .foregroundStyle(canPaste ? Color.water : .secondary)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Accessibility").font(.system(size: 13, weight: .semibold))
-                        Text(canPaste ? "Allowed. Tarn pastes what it writes, then puts your clipboard back."
-                             : "Not allowed yet. Switch Tarn on under Privacy & Security → Accessibility. Until then Tarn copies, and you paste.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    if !canPaste {
-                        Button("Allow…") { TextDelivery.askToPaste() }.controlSize(.small)
-                    }
+            if model.settings.typeForMe {
+                AccessibilityRow()
+            }
+            Toggle(isOn: Binding(get: { model.settings.talk }, set: { v in
+                model.update { $0.talk = v }
+                if v, !MicrophoneAccess.shared.granted { Task { await MicrophoneAccess.shared.allow() } }
+            })) {
+                Text("Hold to talk")
+                Text("Hold ⌃⌥ in any app, say what you mean, and let go. Your Mac writes it down, Tarn takes out the ums and fixes the grammar, and the clean text is typed where your cursor is.")
+            }
+            if model.settings.talk {
+                MicrophoneRow()
+                Toggle(isOn: Binding(get: { model.settings.talkClean }, set: { v in model.update { $0.talkClean = v } })) {
+                    Text("Clean up what I say")
+                    Text("Off: your words are typed exactly as they were heard, which is a little quicker.")
                 }
-                .task {
-                    while !Task.isCancelled {
-                        canPaste = TextDelivery.canPaste
-                        try? await Task.sleep(for: .seconds(2))
-                    }
-                }
+            }
+            Toggle(isOn: Binding(get: { model.settings.shelf }, set: { v in model.update { $0.shelf = v } })) {
+                Text("Drop shelf")
+                Text("When you start dragging files, a small shelf slides out under the top of the screen. Drop them there to rename and organize them, summarize them, or pull a table out of them.")
             }
         } header: {
-            Text("Screen")
+            Text("In other apps")
         } footer: {
-            Text("The picture is taken only while you hold ⌥⌘, and only the part you circle or the window you click in is kept. It stays on this Mac. With this on, Tarn keeps running after you close its window.")
+            Text("The picture is taken only while you hold ⌥⌘, and only the part you circle or the window you click in is kept. The microphone is open only while you hold ⌃⌥. All of it stays on this Mac. With any of these on, Tarn keeps running after you close its window.")
                 .foregroundStyle(.secondary)
         }
     }

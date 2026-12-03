@@ -15,12 +15,18 @@ import CoreGraphics
 @MainActor
 final class ChordMonitor {
     var onChord: ((CaptureMode) -> Void)?
+    /// Hold ⌃⌥ to talk (TalkDetector), watched by the same poll.
+    var onTalk: ((TalkDetector.Event) -> Void)?
     private(set) var running = false
+    /// Which of the two holds are answered. The poll runs while either is.
+    var chordEnabled = false { didSet { sync() } }
+    var talkEnabled = false { didSet { sync() } }
 
     static let idleInterval: TimeInterval = 0.1
     static let fastInterval: TimeInterval = 1.0 / 60
 
     private var poller = ChordPoller()
+    private var talk = TalkDetector()
     private var timer: Timer?
     private var fast = false
     /// Keeps App Nap from slowing the timer while Tarn sits in the background with no window.
@@ -30,11 +36,16 @@ final class ChordMonitor {
     /// The scripted modifiers, while a Debug hook holds them (the overlay's let-go check reads it).
     var fedMods: ChordDetector.Mods? { fed }
 
+    private func sync() {
+        if chordEnabled || talkEnabled { start() } else { stop() }
+    }
+
     func start() {
         guard !running else { return }
         running = true
         poller = ChordPoller()
-        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep], reason: "Listening for ⌥⌘ to ask about the screen")
+        talk = TalkDetector()
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep], reason: "Listening for ⌥⌘ to ask about the screen and ⌃⌥ to talk")
         schedule(fast: false)
     }
 
@@ -44,6 +55,7 @@ final class ChordMonitor {
         timer?.invalidate()
         timer = nil
         poller = ChordPoller()
+        talk = TalkDetector()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
     }
@@ -68,15 +80,19 @@ final class ChordMonitor {
     }
 
     private func poll() {
-        if let mode = poller.update(sample()) { onChord?(mode) }
-        if !running, fed?.isEmpty ?? true, !poller.wantsFastPolling {
+        let s = sample()
+        // A scripted hold (Debug hooks) is answered whatever the switches say.
+        if chordEnabled || fed != nil, let mode = poller.update(s) { onChord?(mode) }
+        if talkEnabled || fed != nil, let event = talk.update(s) { onTalk?(event) }
+        let wantsFast = poller.wantsFastPolling || talk.wantsFastPolling
+        if !running, fed?.isEmpty ?? true, !wantsFast {
             // A scripted hold has ended and nothing listens for real: stop.
             timer?.invalidate()
             timer = nil
             fed = nil
             return
         }
-        if poller.wantsFastPolling != fast { schedule(fast: poller.wantsFastPolling) }
+        if wantsFast != fast { schedule(fast: wantsFast) }
     }
 
     private func sample() -> ChordPoller.Sample {

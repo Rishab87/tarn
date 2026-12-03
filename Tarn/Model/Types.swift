@@ -74,9 +74,24 @@ struct AppSettings: Codable, Equatable {
     var screenRecordingAsked = false
     /// The one-time "New: ask about anything on your screen" card was shown (ScreenAskIntro).
     var screenAskIntroShown = false
-    /// After Tarn writes something for another app, press ⌘V there itself (TextDelivery). macOS
-    /// requires the Accessibility permission for that, so it is off until the person turns it on.
+    /// "Paste for me" up to 0.3.0, saved as false for everyone who never touched it. Replaced by
+    /// `typeForMe`; kept so older settings files still read.
     var pasteForMe = false
+    /// After Tarn writes something for another app, put it there itself: at the cursor, or over
+    /// the person's own text when it rewrote that (TextDelivery). It needs macOS's Accessibility
+    /// permission and does nothing without it, so the switch is on and the permission decides.
+    var typeForMe = true
+    /// Tarn has asked macOS for Accessibility. macOS shows its dialog only the first time, so
+    /// after this "Allow" opens System Settings instead (AccessibilityAccess).
+    var accessibilityAsked = false
+    /// The one-time "New: Tarn types and listens" card was shown, or onboarding asked (TypeIntro).
+    var typeIntroShown = false
+    /// Hold ⌃⌥ in any app and talk: what is said is cleaned up and typed there (TalkController).
+    var talk = true
+    /// Clean what was said with the AI before typing it (filler words, grammar). Off: typed as said.
+    var talkClean = true
+    /// The shelf that slides out under the top of the screen while files are dragged (ShelfController).
+    var shelf = true
     /// A shortcut that opens Tarn's quick bar from any app. `quickBarShortcut` is modifiers and a
     /// key joined by "+", for example "option+space".
     var quickBar = true
@@ -117,6 +132,12 @@ struct AppSettings: Codable, Equatable {
         screenRecordingAsked = (try? c.decode(Bool.self, forKey: .screenRecordingAsked)) ?? d.screenRecordingAsked
         screenAskIntroShown = (try? c.decode(Bool.self, forKey: .screenAskIntroShown)) ?? d.screenAskIntroShown
         pasteForMe = (try? c.decode(Bool.self, forKey: .pasteForMe)) ?? d.pasteForMe
+        typeForMe = (try? c.decode(Bool.self, forKey: .typeForMe)) ?? d.typeForMe
+        accessibilityAsked = (try? c.decode(Bool.self, forKey: .accessibilityAsked)) ?? d.accessibilityAsked
+        typeIntroShown = (try? c.decode(Bool.self, forKey: .typeIntroShown)) ?? d.typeIntroShown
+        talk = (try? c.decode(Bool.self, forKey: .talk)) ?? d.talk
+        talkClean = (try? c.decode(Bool.self, forKey: .talkClean)) ?? d.talkClean
+        shelf = (try? c.decode(Bool.self, forKey: .shelf)) ?? d.shelf
         quickBar = (try? c.decode(Bool.self, forKey: .quickBar)) ?? d.quickBar
         quickBarShortcut = (try? c.decode(String.self, forKey: .quickBarShortcut)) ?? d.quickBarShortcut
         menuBarIcon = (try? c.decode(Bool.self, forKey: .menuBarIcon)) ?? d.menuBarIcon

@@ -51,62 +51,167 @@ enum TextRecognition {
 
 /// Gets text Tarn wrote into the app the person was working in.
 ///
-/// Always: the text goes on the clipboard and that app gets the keyboard back, so one ⌘V drops it
-/// where the cursor was. With "Paste for me" (Settings) and the Accessibility permission macOS
-/// requires for it, Tarn presses ⌘V itself and then puts back whatever was on the clipboard.
+/// With "Type for me" (Settings, on) and the Accessibility permission macOS requires for it, Tarn
+/// puts the text in itself: at the cursor, or over the person's own text when it rewrote that.
+/// It does so the way the person would, by pasting, so the app's own ⌘Z takes it back; the
+/// clipboard is borrowed for a moment and put back exactly. Without the permission the text goes
+/// on the clipboard and that app gets the keyboard back, so one ⌘V drops it where the cursor was.
 /// macOS gives an app no other way to type into another app.
 @MainActor
 final class TextDelivery {
     static let shared = TextDelivery()
 
-    enum Outcome: Equatable { case pasted, copied }
+    enum Outcome: Equatable { case typed, copied }
 
     /// The app the person was in when they called Tarn. Results go back to it.
     private(set) var target: NSRunningApplication?
+    /// The field with the keyboard in that app, when Accessibility is allowed and the app says.
+    private(set) var field: FocusedField?
+    /// What Tarn typed last and where, so a rewrite can go over it and Undo can take it back.
+    private(set) var last: (text: String, placement: Placement)?
+    /// The clipboard Tarn borrows (tests use one of their own).
+    var board: NSPasteboard = .general
+    /// Tests leave the app in front alone.
+    var activates = true
 
     /// Call when Tarn is summoned, before any of its own windows take the keyboard.
     func rememberFrontApp() {
         let front = NSWorkspace.shared.frontmostApplication
-        if let front, front.processIdentifier != ProcessInfo.processInfo.processIdentifier { target = front }
+        guard let front, front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        target = front
+        field = FocusedField.focused(in: front.processIdentifier)
+        last = nil
+    }
+
+    /// Reads the field again (after Tarn clicked into a text box for the person).
+    func refreshField() {
+        guard let target else { return }
+        field = FocusedField.focused(in: target.processIdentifier)
+    }
+
+    /// Scripted runs and tests: a field and an app to deliver to, without a real one.
+    func assume(target: NSRunningApplication?, field: FocusedField?) {
+        self.target = target
+        self.field = field
+        last = nil
     }
 
     /// macOS only lets an app press keys in other apps with the Accessibility permission.
-    static var canPaste: Bool { AXIsProcessTrusted() }
+    static var canType: Bool { AX.trusted }
 
-    /// Shows the system dialog that sends the person to Privacy & Security → Accessibility.
-    static func askToPaste() {
-        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-    }
+    /// The name of the app results go to ("Slack"), for the box.
+    var targetName: String? { target?.localizedName }
 
+    /// Puts the text on the clipboard and gives the keyboard back to the person's app.
     @discardableResult
-    func deliver(_ text: String, paste: Bool) async -> Outcome {
-        let board = NSPasteboard.general
-        let before = board.string(forType: .string)
+    func copy(_ text: String) -> Outcome {
         board.clearContents()
         board.setString(text, forType: .string)
-        target?.activate()
-        guard paste, Self.canPaste, target != nil else { return .copied }
-        // Let the other app come forward and take the keyboard before the keys are pressed.
-        try? await Task.sleep(for: .milliseconds(300))
-        Self.pressPaste()
-        Task {
-            // Give the paste time to land, then put the person's own clipboard back.
-            try? await Task.sleep(for: .milliseconds(900))
-            guard board.string(forType: .string) == text else { return }
-            board.clearContents()
-            if let before { board.setString(before, forType: .string) }
-        }
-        return .pasted
+        if activates { target?.activate() }
+        return .copied
     }
 
-    private static func pressPaste() {
-        let source = CGEventSource(stateID: .combinedSessionState)
-        let v: CGKeyCode = 9
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: down)
-            event?.flags = .maskCommand
-            event?.post(tap: .cghidEventTap)
+    /// Types `text` into the person's app when `type` is true and macOS allows it; copies it
+    /// otherwise, or when the text didn't land.
+    @discardableResult
+    func deliver(_ text: String, type: Bool, placement: Placement = .atCaret) async -> Outcome {
+        guard type, Self.canType, let target else { return copy(text) }
+        await bringForward(target)
+        let before = field?.refreshed()?.value
+        switch placement {
+        case .atCaret, .overSelection:
+            break
+        case .afterSelection:
+            // Let go of the selection, leaving the cursor at its end.
+            if let f = field, f.canSelect, let r = f.refreshed()?.selection {
+                AX.select(f.element, NSRange(location: r.location + r.length, length: 0))
+            } else {
+                Keys.press(Keys.right, command: false)
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        case .overAll:
+            if let f = field, f.canSelect, let all = before {
+                AX.select(f.element, NSRange(location: 0, length: (all as NSString).length))
+            } else {
+                Keys.press(Keys.a)
+            }
+            try? await Task.sleep(for: .milliseconds(70))
+        case .overRange(let r):
+            // Only when Tarn can select exactly that stretch; never a guess over someone's document.
+            guard let f = field, f.canSelect, AX.select(f.element, r) else { return copy(text) }
+            try? await Task.sleep(for: .milliseconds(50))
         }
+        let keep = ClipboardKeep(board)
+        let lent = ClipboardKeep.lend(text, to: board)
+        Keys.press(Keys.v)
+        // Give the paste time to land before the person's own clipboard comes back.
+        try? await Task.sleep(for: .milliseconds(420))
+        if let before, let after = field?.refreshed()?.value, after == before, !text.isEmpty {
+            // The app says its text didn't change: leave the text on the clipboard for a ⌘V by hand.
+            board.clearContents()
+            board.setString(text, forType: .string)
+            return .copied
+        }
+        keep.restore(ifStill: lent, to: board)
+        last = (text, placement)
+        return .typed
+    }
+
+    /// The person's app comes forward (it usually still is) and gets a moment to take the
+    /// keyboard before any key is pressed.
+    private func bringForward(_ target: NSRunningApplication) async {
+        guard activates else { return }
+        let wasActive = target.isActive
+        target.activate()
+        try? await Task.sleep(for: .milliseconds(wasActive ? 90 : 320))
+    }
+
+    /// Takes back what Tarn typed last, with the app's own undo.
+    func undo() async {
+        guard last != nil, Self.canType, let target else { return }
+        await bringForward(target)
+        Keys.press(Keys.z)
+        last = nil
+        try? await Task.sleep(for: .milliseconds(140))
+    }
+
+    /// Replaces what Tarn typed last with a new version of it: undo, then type again the same way.
+    @discardableResult
+    func retype(_ text: String) async -> Outcome {
+        guard let was = last else { return await deliver(text, type: true) }
+        await undo()
+        // After the undo the continuation's cursor is back where it was; nothing is selected.
+        return await deliver(text, type: true, placement: was.placement == .afterSelection ? .atCaret : was.placement)
+    }
+
+    /// The person's own text in the app in front, read through the clipboard when the app doesn't
+    /// describe its field: what is selected (⌘C), else everything in the field (⌘A, ⌘C). Either
+    /// way the text is left selected, so the result goes over it. The clipboard is put back.
+    func probe() async -> FieldScope? {
+        guard Self.canType, let target else { return nil }
+        await bringForward(target)
+        let board = self.board
+        let keep = ClipboardKeep(board)
+        defer { keep.restore(ifStill: nil, to: board) }
+        var mark = ClipboardKeep.lend("", to: board)
+        Keys.press(Keys.c)
+        try? await Task.sleep(for: .milliseconds(160))
+        if board.changeCount != mark, let s = board.string(forType: .string), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return FieldScope(text: s, placement: .overSelection)
+        }
+        mark = ClipboardKeep.lend("", to: board)
+        Keys.press(Keys.a)
+        try? await Task.sleep(for: .milliseconds(80))
+        Keys.press(Keys.c)
+        try? await Task.sleep(for: .milliseconds(180))
+        guard board.changeCount != mark, let all = board.string(forType: .string),
+              !all.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard all.utf16.count <= FieldScope.maxAll else {
+            // A whole document: put the cursor back down rather than leave everything selected.
+            Keys.press(Keys.right, command: false)
+            return nil
+        }
+        return FieldScope(text: all, placement: .overSelection)
     }
 }
 

@@ -35,12 +35,90 @@ final class ScreenAskController {
     private(set) var quickBarProblem: String?
 
     struct CopyNote: Equatable {
+        /// "Copied 84 words", "Copied 6 rows as CSV".
+        var title: String
         var words: Int
         var preview: String
         var outcome: TextDelivery.Outcome
     }
 
+    /// What the circled part looks like (a message, a table, another language): it decides the
+    /// options the box offers (Sense). nil until the picture has been read.
+    private(set) var sense: CircleSense?
+    /// At a click: whether the text box already holds writing, and whether some is selected.
+    private(set) var writeHasText = true
+    private(set) var writeHasSelection = false
+    /// Answers that are typed into the person's app when complete, and where they go.
+    private(set) var typing: [String: Placement] = [:]
+    /// Reading the person's own text before an answer starts (a moment; the options wait).
+    private(set) var preparing = false
+    /// Which corner of the box stays put while it grows (PanelPlacement).
+    private(set) var anchor: PanelAnchor = .topLeading
+    /// Bumped each time the box opens, so it springs out again.
+    private(set) var showCount = 0
+    /// The pointer is over the box: it stays up.
+    var hovering = false
+    /// The size the box's contents take on screen, reported by the view.
+    @ObservationIgnored var contentSize: CGSize = .zero
+
+    /// What the box is showing. It opens as two or three options right at the pointer, shrinks to
+    /// one line while Tarn types into the person's app, and grows into a conversation only when
+    /// there is an answer to read.
+    enum Stage: Equatable { case permissions, pills, working, done, box }
+
+    var stage: Stage {
+        if showPermissions { return .permissions }
+        if session.kind == .quick { return .box }
+        if copied != nil { return .done }
+        guard let last = session.messages.last else { return .pills }
+        if last.role == .assistant, typing[last.id] != nil {
+            if answeringId == last.id { return .working }
+            if deliveries[last.id] == .typed { return .done }
+        }
+        return .box
+    }
+
+    /// The options for what was circled or clicked: at most three, and the rest behind "more".
+    var choices: (primary: [ActChoice], more: [ActChoice]) {
+        switch session.kind {
+        case .ask: Sense.options(sense ?? CircleSense(words: 30))
+        case .write: Sense.writeOptions(hasText: writeHasText, hasSelection: writeHasSelection)
+        case .quick: (ActMenu.quickPrimary.map { .action($0) }, ActMenu.quickMore.map { .action($0) })
+        }
+    }
+
+    func label(_ c: ActChoice) -> String {
+        session.kind == .write && c == .action(.reply) ? "Draft a reply" : c.label
+    }
+
+    func choose(_ c: ActChoice) {
+        switch c {
+        case .copyText: copyText()
+        case .copyCSV: copyCSV()
+        case .action(let a): send(.action(a))
+        }
+    }
+
+    /// The word for what Tarn is doing while it writes ("Fixing…"), from the request's label.
+    var workingLabel: String {
+        guard let user = session.messages.last(where: { $0.role == .user }) else { return "Writing…" }
+        return switch session.label(user) {
+        case "Fix": "Fixing…"
+        case "Shorter": "Shortening…"
+        case "Continue": "Continuing…"
+        case "Translate": "Translating…"
+        case "Reply", "Draft a reply": "Writing a reply…"
+        default: "Writing…"
+        }
+    }
+
+    /// The app Tarn types into ("Slack"), for the line after it has.
+    var targetName: String? { TextDelivery.shared.targetName }
+    /// Accessibility would let Tarn type this instead of copying it: the box offers it once.
+    var couldType: Bool { (model?.settings.typeForMe ?? false) && !TextDelivery.canType }
+
     var answering: Bool { answeringId != nil }
+    var busy: Bool { answering || preparing }
     var canContinue: Bool { !answering && session.messages.contains { $0.role == .assistant && $0.status == .done } }
     /// The newest answer that went to another app, while it is the last thing in the box.
     var lastDelivered: Message? {
@@ -94,6 +172,19 @@ final class ScreenAskController {
     @ObservationIgnored private var reads: [String: (name: String, always: Bool, task: Task<String, Never>)] = [:]
     /// Answers whose text goes to another app when they finish.
     @ObservationIgnored private var toDeliver: Set<String> = []
+    /// Answers that replace what Tarn typed last (a rewrite of it): undo first, then type.
+    @ObservationIgnored private var retyping: Set<String> = []
+    /// For a continuation: the text it follows, to space the two apart.
+    @ObservationIgnored private var joins: [String: String] = [:]
+    /// The table Apple's document recognition finds in each circled picture, by attachment id.
+    @ObservationIgnored private var tables: [String: Task<[[String]]?, Never>] = [:]
+    /// Reads what was circled or clicked, then opens the box with the options that fit it.
+    @ObservationIgnored private var senseTask: Task<Void, Never>?
+    /// Takes the small states of the box away by themselves (after "Typed", after "Copied").
+    @ObservationIgnored private var dismissTask: Task<Void, Never>?
+    @ObservationIgnored private var clickMonitor: Any?
+    /// Where the box's fixed corner is on screen.
+    @ObservationIgnored private var corner: CGPoint = .zero
     /// The copied text has gone into the quick bar's conversation once; later requests see it there.
     @ObservationIgnored private var clipSent = false
     /// Top edge of the panel, kept while it grows from short to tall.
@@ -190,7 +281,7 @@ final class ScreenAskController {
     func apply(enabled: Bool) {
         refreshPermissions()
         guard enabled else {
-            chord.stop()
+            chord.chordEnabled = false
             listening = false
             pollTimer?.invalidate()
             pollTimer = nil
@@ -199,10 +290,22 @@ final class ScreenAskController {
         }
         // Scripted runs drive the chord themselves and must not react to the person's keyboard.
         guard mayPrompt else { return }
-        chord.start()
+        chord.chordEnabled = true
         listening = true
         if !screenRecording { pollPermissions() }
     }
+
+    /// Matches the ⌃⌥ listener (hold to talk) to Settings; it shares ⌥⌘'s keyboard poll.
+    func applyTalk(enabled: Bool, handler: @escaping (TalkDetector.Event) -> Void) {
+        chord.onTalk = handler
+        #if DEBUG
+        if Self.automationRequested(.standard) || !mayPrompt { chord.talkEnabled = false; return }
+        #endif
+        chord.talkEnabled = enabled
+    }
+
+    /// Debug hooks: hold these modifier keys as a scripted hand would (⌃⌥ to talk, ⌥⌘ to circle).
+    func feedKeys(_ mods: ChordDetector.Mods) { chord.feed(mods) }
 
     /// macOS has no callback for privacy changes; check every two seconds until Screen
     /// Recording is on, so the permission card updates by itself.
@@ -367,6 +470,8 @@ final class ScreenAskController {
         overlayActivity = nil
         guard let w = overlay else { return }
         overlay = nil
+        // While it fades, clicks go to the app underneath (Tarn may click a text box for the person).
+        w.ignoresMouseEvents = true
         lastOverlayExit = reason
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.18
@@ -387,21 +492,40 @@ final class ScreenAskController {
         copied = nil
         deliveries = [:]
         toDeliver = []
+        retyping = []
+        joins = [:]
+        typing = [:]
+        tables = [:]
+        sense = nil
+        preparing = false
+        writeHasText = true
+        writeHasSelection = false
+        senseTask?.cancel()
+        dismissTask?.cancel()
         reads = [:]
         clipText = nil
         useClip = false
         clipSent = false
     }
 
-    /// The user finished a loop: keep that part of the frozen frame and open the panel beside it.
+    /// The user finished a loop: keep that part of the frozen frame, read it, and open the box at
+    /// the pointer with the options that fit what was circled.
     func selected(_ rect: CGRect, in frame: ScreenFrame, mode: CaptureMode) {
+        let pointer = currentPointer(start: CGPoint(x: frame.screenFrame.minX + rect.maxX, y: frame.screenFrame.maxY - rect.maxY))
+        var read: Task<String, Never>?
+        var rows: Task<[[String]]?, Never>?
         do {
             let capture = try frame.crop(rect, name: "Screen capture")
             if mode == .fresh || session.isEmpty || session.kind != .ask { start(.ask) }
             session.add(capture, mode: mode)
-            // Read the text now, while the person reads the box: Copy text and the answer use it.
+            // Read the text now, while the person reads the box: Copy text and the options use it.
             if let full = frame.cropImage(rect) {
-                reads[capture.id] = ("Text read from the picture", false, Task { await TextRecognition.read(full) })
+                let r = Task { await TextRecognition.read(full) }
+                let t = Task { await Sensing.table(in: full) }
+                reads[capture.id] = ("Text read from the picture", false, r)
+                tables[capture.id] = t
+                read = r
+                rows = t
             }
             notice = nil
             copied = nil
@@ -410,29 +534,57 @@ final class ScreenAskController {
             notice = error.localizedDescription
         }
         dismissOverlay(reason: "circle")
-        lastSelection = ScreenGeometry.toGlobal(rect, screenFrame: frame.screenFrame)
-        showPanel(near: lastSelection, visible: frame.visibleFrame)
+        let selection = ScreenGeometry.toGlobal(rect, screenFrame: frame.screenFrame)
+        lastSelection = selection
+        let app = TextDelivery.shared.target
+        senseTask?.cancel()
+        senseTask = Task { [weak self] in
+            // What was circled decides the options, and reading it takes a fraction of a second:
+            // the box opens when the text is read. A table takes longer to find, so it gets a
+            // little more time and no more.
+            let t0 = Date()
+            let text = await read?.value ?? ""
+            var grid: [[String]]??
+            let finding = Task { @MainActor in grid = .some(await rows?.value ?? nil) }
+            while grid == nil, Date().timeIntervalSince(t0) < Self.senseWait, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(12)) }
+            guard let self, !Task.isCancelled else { return }
+            self.sense = Sensing.circle(text: text, rows: grid ?? nil, app: app)
+            self.senseMs = Int(Date().timeIntervalSince(t0) * 1000)
+            self.showPanel(near: selection, visible: frame.visibleFrame, pointer: pointer)
+            // Found after the box opened: Copy CSV is behind "more" either way, so nothing moves
+            // under the pointer.
+            _ = finding
+        }
     }
 
+    /// The longest the box waits for the circled picture to be read before it opens (seconds).
+    static let senseWait = 0.45
+    /// How long reading the last circled picture took before the box opened (Debug runs log it).
+    @ObservationIgnored private(set) var senseMs = 0
+
     /// A click without a drag: "I'm writing here". Reads the window under the click and opens the
-    /// write menu at that spot.
+    /// write options at that spot. With Accessibility, a click in a text box that didn't have the
+    /// keyboard is passed on to the app, so the cursor is where the person clicked.
     func clicked(_ point: CGPoint, in frame: ScreenFrame) {
         dismissOverlay(reason: "click")
+        let mainHeight = NSScreen.screens.first?.frame.height ?? frame.screenFrame.height
+        let quartz = WriteGeometry.localToQuartz(point, screenFrame: frame.screenFrame, mainHeight: mainHeight)
         let window: CGRect?
         if let windowOverride {
             window = windowOverride
         } else {
             // CGWindowList speaks Quartz coordinates: top-left origin at the main display.
-            let mainHeight = NSScreen.screens.first?.frame.height ?? frame.screenFrame.height
-            let q = WriteGeometry.localToQuartz(point, screenFrame: frame.screenFrame, mainHeight: mainHeight)
-            window = WriteGeometry.window(at: q, in: WriteReader.windows(), ownPid: ProcessInfo.processInfo.processIdentifier)
+            window = WriteGeometry.window(at: quartz, in: WriteReader.windows(), ownPid: ProcessInfo.processInfo.processIdentifier)
                 .map { WriteGeometry.quartzToLocal($0, screenFrame: frame.screenFrame, mainHeight: mainHeight) }
         }
         start(.write)
+        var near: Task<(near: String, all: String), Never>?
         do {
             let capture = try WriteReader.capture(click: point, window: window, frame: frame)
             session.add(capture.image, mode: .fresh, kind: .write)
-            reads[capture.image.id] = ("Text in the window", true, Task { await WriteReader.context(capture) })
+            let t = Task { await WriteReader.text(capture.crop, nearY: capture.clickPx.y, band: WriteHere.nearBand * capture.pixelsPerPoint) }
+            reads[capture.image.id] = ("Text in the window", true, Task { let r = await t.value; return WriteHere.context(near: r.near, all: r.all) })
+            near = t
             lastWriteRegion = capture.region
             lastWriteFoundWindow = capture.foundWindow
         } catch {
@@ -440,8 +592,40 @@ final class ScreenAskController {
         }
         let spot = ScreenGeometry.toGlobal(CGRect(x: point.x, y: point.y, width: 1, height: 1), screenFrame: frame.screenFrame)
         lastSelection = spot
-        showPanel(near: spot, visible: frame.visibleFrame)
+        let pointer = CGPoint(x: spot.midX, y: spot.midY)
+        let types = model?.typesForYou ?? false
+        senseTask?.cancel()
+        senseTask = Task { [weak self] in
+            let delivery = TextDelivery.shared
+            if types, let pid = delivery.target?.processIdentifier, self?.clicksForPerson ?? false,
+               !(delivery.field?.frame?.contains(quartz) ?? false), FocusedField.takesText(at: quartz, pid: pid) {
+                // The text box clicked wasn't the one with the keyboard: click it for the person.
+                Keys.click(at: quartz)
+                try? await Task.sleep(for: .milliseconds(180))
+                delivery.refreshField()
+            }
+            guard let self, !Task.isCancelled else { return }
+            if let f = delivery.field, f.value != nil {
+                self.writeHasText = f.hasText
+                self.writeHasSelection = f.hasSelection
+            } else {
+                // The app doesn't say what is in its text box: go by the words read near the click.
+                let t0 = Date()
+                var words: String?
+                let reading = Task { @MainActor in words = await near?.value.near ?? "" }
+                while words == nil, Date().timeIntervalSince(t0) < Self.senseWait, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(12)) }
+                _ = reading
+                self.writeHasText = !(words ?? "x").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                self.writeHasSelection = delivery.field?.hasSelection ?? false
+            }
+            guard !Task.isCancelled else { return }
+            self.showPanel(near: spot, visible: frame.visibleFrame, pointer: pointer)
+        }
     }
+
+    /// Tarn may click into a text box for the person (not in scripted runs that leave the real
+    /// mouse alone).
+    @ObservationIgnored var clicksForPerson = true
 
     /// The region "write here" read last, in overlay points, and whether it was a real window
     /// (Debug runs log both).
@@ -465,38 +649,32 @@ final class ScreenAskController {
         }
     }
 
-    private var tallHeight: CGFloat {
+    var tallHeight: CGFloat {
         switch session.kind {
         case .ask: 500
         case .write, .quick: 460
         }
     }
 
-    private var currentHeight: CGFloat {
-        if !session.messages.isEmpty || notice != nil || showPermissions { return tallHeight }
-        switch session.kind {
-        case .ask: return copied == nil ? 222 : 366
-        case .write: return 156
-        case .quick: return clipText == nil ? 132 : 156
-        }
-    }
-
-    func showPanel(near selection: CGRect?, visible: CGRect) {
+    /// Opens the box. With something circled or clicked it springs out right at `pointer` (where
+    /// the hand already is) and grows away from it; the quick bar sits like Spotlight; a notice
+    /// with nothing to point at sits in the middle.
+    func showPanel(near selection: CGRect?, visible: CGRect, pointer: CGPoint? = nil) {
         let p = panel ?? makePanel()
         panelVisible = visible
         let tall = CGSize(width: panelWidth, height: tallHeight)
-        // Placed for its tall size, so it never runs off the display when the answer arrives.
-        let origin: CGPoint
         if session.kind == .quick && !showPermissions {
             // Like Spotlight: centred, in the upper third of the screen the pointer is on.
-            origin = CGPoint(x: visible.midX - tall.width / 2, y: visible.maxY - visible.height * 0.2 - tall.height)
-        } else if let selection {
-            origin = ScreenGeometry.panelOrigin(selection: selection, panel: tall, visible: visible)
+            anchor = .top
+            corner = CGPoint(x: visible.midX, y: visible.maxY - visible.height * 0.2)
+        } else if let at = pointer ?? selection.map({ CGPoint(x: $0.maxX, y: $0.minY) }) {
+            anchor = PanelPlacement.anchor(pointer: at, selection: selection, tall: tall, visible: visible)
+            corner = PanelPlacement.corner(pointer: at, anchor: anchor, tall: tall, visible: visible)
         } else {
-            origin = CGPoint(x: visible.midX - tall.width / 2, y: visible.midY - tall.height / 2)
+            anchor = .center
+            corner = CGPoint(x: visible.midX, y: visible.midY)
         }
-        let height = currentHeight
-        p.setFrame(CGRect(x: origin.x, y: origin.y + tall.height - height, width: tall.width, height: height), display: true)
+        p.setFrame(PanelPlacement.window(corner: corner, anchor: anchor), display: true)
         p.alphaValue = 1
         if quietWindows {
             p.level = .normal
@@ -505,23 +683,23 @@ final class ScreenAskController {
             p.orderFrontRegardless()
             if takeFocus { p.makeKey() }
         }
+        dismissTask?.cancel()
+        showCount += 1
         focusRequest += 1
+        watchOutsideClicks()
     }
 
-    /// Grows the panel downward from its top edge, staying on the display.
-    private func resizePanel() {
-        guard let p = panel else { return }
-        let h = currentHeight
-        guard p.frame.height != h else { return }
-        var f = p.frame
-        f.origin.y = f.maxY - h
-        f.size.height = h
-        if panelVisible.height > 0, f.minY < panelVisible.minY { f.origin.y = panelVisible.minY }
-        p.setFrame(f, display: true, animate: true)
+    /// Where the box itself is on screen (its window is a bigger, see-through canvas).
+    var boxFrame: CGRect? {
+        guard panel?.isVisible == true, contentSize.width > 0 else { return nil }
+        return PanelPlacement.box(corner: corner, anchor: anchor, size: contentSize)
     }
+
+    /// The box sizes itself (the view springs between its states inside a fixed window).
+    private func resizePanel() {}
 
     private func makePanel() -> AskPanel {
-        let p = AskPanel(size: CGSize(width: panelWidth, height: currentHeight))
+        let p = AskPanel()
         let host = NSHostingView(rootView: AskPanelView().environment(self))
         host.sizingOptions = []
         p.contentView = host
@@ -530,10 +708,61 @@ final class ScreenAskController {
         return p
     }
 
+    /// The small states of the box go away like a menu when the person clicks anywhere else; a
+    /// conversation stays until it is closed.
+    private func watchOutsideClicks() {
+        guard clickMonitor == nil, !quietWindows else { return }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.panel?.isVisible == true, !self.busy else { return }
+                if self.stage == .pills || self.stage == .done { self.close() }
+            }
+        }
+    }
+
+    /// After "Typed" or "Copied" there is nothing left to do in the box: it leaves by itself,
+    /// unless the pointer is on it.
+    private func dismissSoon(after seconds: Double) {
+        dismissTask?.cancel()
+        guard !holdOpen else { return }
+        dismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            while let self, !Task.isCancelled, self.hovering { try? await Task.sleep(for: .milliseconds(400)) }
+            guard let self, !Task.isCancelled, self.stage == .done, !self.busy else { return }
+            self.fadeOut()
+        }
+    }
+
+    /// Debug runs keep the result on screen for a screenshot.
+    @ObservationIgnored var holdOpen = false
+
+    private func fadeOut() {
+        guard let p = panel, p.isVisible else { return close() }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.22
+            p.animator().alphaValue = 0
+        }, completionHandler: {
+            MainActor.assumeIsolated { self.close() }
+        })
+    }
+
+    /// The box lets go of the keyboard, so keys Tarn presses (and the person's ⌘V) land in their
+    /// app and not in Tarn's field.
+    private func releaseKeyboard() {
+        if let p = panel, p.isKeyWindow {
+            p.orderOut(nil)
+            if quietWindows { p.orderBack(nil) } else { p.orderFrontRegardless() }
+        }
+    }
+
     func close() {
         stopAnswer()
         dismissOverlay(reason: "close")
         panel?.orderOut(nil)
+        panel?.alphaValue = 1
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+        hovering = false
         start(.ask)
     }
 
@@ -545,15 +774,20 @@ final class ScreenAskController {
     }
 
     /// One request from the box. Questions are answered in the box; text for another app is
-    /// written, then handed over with TextDelivery when it is complete.
+    /// written, then typed there (or copied) with TextDelivery when it is complete.
     func send(_ request: ActRequest) {
-        guard !answering, let model else { return }
+        guard !busy, let model else { return }
         guard model.activeModelId != nil else {
             notice = "Tarn is still setting up its AI. This works once the download finishes."
-            resizePanel()
             return
         }
         let kind = session.kind
+        // At a click, rewriting or continuing the person's own words works from the exact text in
+        // the box, not from a picture of it, and the result goes straight over it.
+        if kind == .write, let a = request.action, a.rewritesOwnText || a == .continueWriting, model.typesForYou {
+            Task { await self.sendOnOwnText(a) }
+            return
+        }
         let deliver = request.producesText(in: kind)
         var typed = ""
         var instruction: String?
@@ -562,6 +796,11 @@ final class ScreenAskController {
         case (.write, _):
             if case .typed(let t) = request, t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
             instruction = WriteHere.instruction(request)
+            // The exact words in the box, when the app says: the picture's text may be misread.
+            if let own = TextDelivery.shared.field?.value, !own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let body = String(own.suffix(4000))
+                context.append(Attachment(id: newId(), name: "What they have written at the ring so far (exact)", kind: .text, size: Int64(body.utf8.count), text: body))
+            }
         case (_, .action(let a)):
             instruction = a.instruction()
         case (_, .typed(let t)):
@@ -577,35 +816,95 @@ final class ScreenAskController {
             context.append(Attachment(id: newId(), name: "Copied text", kind: .text, size: Int64(clip.utf8.count), text: ReadText.forModel(clip)))
         }
         let label = kind == .write ? (request.action.map(ActMenu.writeLabel) ?? request.label) : request.label
-        ask(typed: typed, instruction: instruction, label: label, context: context, deliver: deliver)
+        // Typed into the person's app: always at a click in a text box; after a circle or from the
+        // quick bar only when a text box had the keyboard, and only for something written to send
+        // (a translation or a table of what was circled is for reading, so it is copied).
+        let field = TextDelivery.shared.field
+        let type: Bool = deliver && model.typesForYou && {
+            switch kind {
+            case .write: true
+            case .ask: field != nil && (request.action == .reply || request.action == nil)
+            case .quick: field != nil
+            }
+        }()
+        let placement: Placement = field?.hasSelection == true && kind != .ask ? .overSelection : .atCaret
+        ask(typed: typed, instruction: instruction, label: label, context: context, deliver: deliver, placement: type ? placement : nil)
+    }
+
+    /// Fix, Shorter, Continue and the like at a click: reads the person's own text (from the app,
+    /// or through the clipboard when the app doesn't say), and asks for the rewrite of exactly that.
+    private func sendOnOwnText(_ a: TextAction) async {
+        preparing = true
+        defer { preparing = false }
+        let delivery = TextDelivery.shared
+        var scope: FieldScope?
+        if let f = delivery.field, f.value != nil {
+            scope = a == .continueWriting ? FieldScope.before(value: f.value, selection: f.selection)
+                : FieldScope.rewrite(value: f.value, selection: f.selection, selectedText: f.selectedText)
+            if scope == nil {
+                notice = f.hasText ? "That’s a lot of text. Select the part you want changed, then try again." : "There’s nothing written there yet."
+                return
+            }
+        } else {
+            releaseKeyboard()
+            guard let probed = await delivery.probe() else {
+                notice = "Tarn couldn’t read the text there. Select what you want changed, then try again."
+                return
+            }
+            scope = a == .continueWriting ? FieldScope(text: String(probed.text.suffix(4000)), placement: .afterSelection) : probed
+        }
+        guard let scope else { return }
+        let body = scope.text
+        let context = [Attachment(id: newId(), name: "Their text", kind: .text, size: Int64(body.utf8.count), text: body)]
+        ask(typed: "", instruction: a.instruction(), label: a.label, context: context, deliver: true, placement: scope.placement,
+            withCaptures: false, join: a == .continueWriting ? body : nil)
     }
 
     /// After Tarn wrote something: rewrite it (Shorter, Longer, More formal, Friendlier) and hand
-    /// it over again.
+    /// it over again; what was typed is replaced by the new version.
     func rewrite(_ a: TextAction) {
-        guard !answering, lastDelivered != nil else { return }
-        ask(typed: "", instruction: "Rewrite the text you just wrote. " + a.instruction(), label: a.label, context: [], deliver: true)
+        guard !busy, let last = lastDelivered else { return }
+        let typed = deliveries[last.id] == .typed
+        ask(typed: "", instruction: "Rewrite the text you just wrote. " + a.instruction(), label: a.label, context: [], deliver: true,
+            placement: typed ? typing[last.id] ?? .atCaret : nil, withCaptures: false, retype: typed)
     }
 
-    /// Copy again: hands the newest written text over once more.
+    /// Copy again: puts the newest written text on the clipboard once more.
     func deliverAgain() {
         guard let m = lastDelivered else { return }
         Task {
             let outcome = await hand(DeliveredText.clean(m.visibleText))
-            deliveries[m.id] = outcome
+            if deliveries[m.id] != .typed { deliveries[m.id] = outcome }
         }
     }
 
-    private func ask(typed: String, instruction: String?, label: String, context: [Attachment], deliver: Bool) {
-        guard let user = session.submit(typed, instruction: instruction, label: label, context: context) else { return }
+    /// Takes back what Tarn typed, with the app's own undo, and closes.
+    func undoTyped() {
+        guard !busy, let m = lastDelivered, deliveries[m.id] == .typed else { return }
+        Task {
+            releaseKeyboard()
+            await TextDelivery.shared.undo()
+            close()
+        }
+    }
+
+    /// `placement`: where the answer is typed in the person's app (nil: copied instead).
+    private func ask(typed: String, instruction: String?, label: String, context: [Attachment], deliver: Bool,
+                     placement: Placement? = nil, withCaptures: Bool = true, join: String? = nil, retype: Bool = false) {
+        guard let user = session.submit(typed, instruction: instruction, label: label, context: context, withCaptures: withCaptures) else { return }
         if !context.isEmpty, session.kind == .quick { clipSent = true }
         draft = ""
         notice = nil
         copied = nil
+        dismissTask?.cancel()
         let answer = Message(id: newId(), role: .assistant, createdAt: Date(), status: .streaming)
         session.appendAnswer(answer)
-        if deliver { toDeliver.insert(answer.id) }
-        resizePanel()
+        if deliver {
+            toDeliver.insert(answer.id)
+            if let placement { typing[answer.id] = placement }
+            if let join { joins[answer.id] = join }
+            if retype { retyping.insert(answer.id) }
+        }
         answeringId = answer.id
         runTask = Task { await self.answer(answer.id, question: user.id) }
     }
@@ -613,29 +912,51 @@ final class ScreenAskController {
     /// Copy text: the words in the circled picture go to the clipboard, read on this Mac by Apple's
     /// text recognition. No AI involved, so it is instant and exact where the picture is clear.
     func copyText() {
-        guard !answering, let capture = session.captures.last, let read = reads[capture.id] else { return }
+        guard !busy, let capture = session.captures.last, let read = reads[capture.id] else { return }
         Task {
             let text = await read.task.value
             guard !text.isEmpty else {
                 notice = "Tarn didn’t find any text in that part of the screen."
-                resizePanel()
                 return
             }
-            let outcome = await hand(text, paste: false)
-            copied = CopyNote(words: ReadText.words(text), preview: ReadText.preview(text), outcome: outcome)
+            let outcome = await hand(text)
+            let words = ReadText.words(text)
+            copied = CopyNote(title: "Copied \(words) \(words == 1 ? "word" : "words")", words: words, preview: ReadText.preview(text, lines: 2, width: 46), outcome: outcome)
             notice = nil
-            resizePanel()
+            dismissSoon(after: 2.6)
         }
     }
 
-    /// Gives text to the app the person was in (TextDelivery). The box stops taking the keyboard
-    /// first, so ⌘V lands in that app and not in Tarn's field.
-    private func hand(_ text: String, paste: Bool? = nil) async -> TextDelivery.Outcome {
-        if let p = panel, p.isKeyWindow {
-            p.orderOut(nil)
-            if quietWindows { p.orderBack(nil) } else { p.orderFrontRegardless() }
+    /// Copy CSV: the circled table as comma-separated values. When Apple's document recognition
+    /// finds the rows and columns it is instant and exact, with no AI; otherwise (a receipt, a
+    /// list of prices) the model reads the picture.
+    func copyCSV() {
+        guard !busy, let capture = session.captures.last else { return }
+        preparing = true
+        Task {
+            let rows = await tables[capture.id]?.value ?? nil
+            preparing = false
+            if let rows, rows.count >= 2 {
+                let csv = CSV.encode(rows)
+                let outcome = await hand(csv)
+                let columns = rows.map(\.count).max() ?? 0
+                copied = CopyNote(title: "Copied \(rows.count) rows × \(columns) columns as CSV", words: ReadText.words(csv),
+                                  preview: ReadText.preview(csv, lines: 2, width: 46), outcome: outcome)
+                notice = nil
+                dismissSoon(after: 2.6)
+            } else {
+                ask(typed: "", instruction: Self.csvInstruction, label: "Copy CSV", context: [], deliver: true)
+            }
         }
-        return await TextDelivery.shared.deliver(text, paste: paste ?? (model?.settings.pasteForMe ?? false))
+    }
+
+    static let csvInstruction = "Extract the rows shown here as CSV: one row per line, cells separated by commas, the header row first, and quote any cell that contains a comma. Keep every number exactly as shown. Reply with only the CSV."
+
+    /// Puts text on the clipboard for the app the person was in (TextDelivery). The box stops
+    /// taking the keyboard first, so ⌘V lands in that app and not in Tarn's field.
+    private func hand(_ text: String) async -> TextDelivery.Outcome {
+        releaseKeyboard()
+        return TextDelivery.shared.copy(text)
     }
 
     func stopAnswer() {
@@ -693,7 +1014,9 @@ final class ScreenAskController {
             let maxOutput = deliver ? 1200 : 700
             let past = session.messages.filter { $0.id != id }
             let history = Prompt.history(past, keepFull: 2, attachmentChars: 20_000)
-            let messages = Prompt.fit(system: ScreenAskSession.systemPrompt(session.kind), history: history, toolsJSONLength: 0, budget: ctx - maxOutput - 256)
+            // At a click with only the person's own text (no picture): the plain rewriting prompt.
+            let promptKind: PanelKind = session.kind == .write && !Prompt.needsVision(past) ? .quick : session.kind
+            let messages = Prompt.fit(system: ScreenAskSession.systemPrompt(promptKind), history: history, toolsJSONLength: 0, budget: ctx - maxOutput - 256)
             var body: [String: Any] = ["model": "tarn", "messages": messages, "stream": true, "max_tokens": maxOutput, "cache_prompt": true]
             if let s = cat?.sampling {
                 body["temperature"] = s.temperature
@@ -737,8 +1060,22 @@ final class ScreenAskController {
                             totalMs: Int(total * 1000), tokens: tokens, genMs: Int(genMs), readMs: readMs, readChars: readChars)
         // Text for another app goes over only when it is complete.
         if deliver, let m = session.messages.last(where: { $0.id == id }), m.status == .done {
-            let text = DeliveredText.clean(m.visibleText)
-            if !text.isEmpty { deliveries[id] = await hand(text) }
+            var text = DeliveredText.clean(m.visibleText)
+            if session.label(session.messages.last(where: { $0.id == question }) ?? m) == "Copy CSV" { text = CSV.fromAnswer(text) }
+            if text.isEmpty {
+                typing[id] = nil
+            } else if let placement = typing[id] {
+                if let before = joins[id] { text = FieldScope.joined(text, after: before) }
+                releaseKeyboard()
+                let outcome = retyping.contains(id) ? await TextDelivery.shared.retype(text) : await TextDelivery.shared.deliver(text, type: true, placement: placement)
+                deliveries[id] = outcome
+                if outcome == .typed { dismissSoon(after: 7) } else { typing[id] = nil }
+            } else {
+                deliveries[id] = await hand(text)
+            }
+        } else if typing[id] != nil {
+            // Stopped or failed: nothing is typed, and the box shows what happened.
+            typing[id] = nil
         }
         answeringId = nil
         runTask = nil
@@ -1202,7 +1539,7 @@ extension ScreenAskController {
     /// Logs the newest answer, where it went, and what is on the clipboard now.
     private func logResult(_ tag: String, board: PasteboardBackup, log: (String) -> Void) {
         let a = session.messages.last
-        let outcome = a.flatMap { deliveries[$0.id] }.map { $0 == .pasted ? "pasted" : "copied" } ?? "none"
+        let outcome = a.flatMap { deliveries[$0.id] }.map { $0 == .typed ? "typed" : "copied" } ?? "none"
         log("RESULT \(tag) status=\(a?.status?.rawValue ?? "?") delivered=\(outcome) ttft=\(lastTiming?.firstTokenMs ?? -1)ms total=\(lastTiming?.totalMs ?? -1)ms read=\(lastTiming?.readMs ?? -1)ms/\(lastTiming?.readChars ?? 0)ch")
         log("TEXT \(tag) \(a?.visibleText.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "")")
         if outcome != "none" {
@@ -1247,7 +1584,7 @@ extension ScreenAskController {
             copyText()
             _ = await until(10) { self.copied != nil || self.notice != nil }
             board.noteOurs()
-            log("COPIED words=\(copied?.words ?? 0) outcome=\(copied.map { $0.outcome == .pasted ? "pasted" : "copied" } ?? "-") notice=\(notice ?? "-")")
+            log("COPIED words=\(copied?.words ?? 0) outcome=\(copied.map { $0.outcome == .typed ? "typed" : "copied" } ?? "-") notice=\(notice ?? "-")")
             log("CLIPBOARD copy \(NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
             try? await Task.sleep(for: .seconds(0.4))
         } else {
@@ -1698,7 +2035,7 @@ extension ScreenAskController {
             let answer = session.messages.last
             log("ANSWER\(beat) status=\(answer?.status?.rawValue ?? "?") ttft=\(lastTiming?.firstTokenMs ?? -1)ms total=\(lastTiming?.totalMs ?? -1)ms tokens=\(lastTiming?.tokens ?? 0)")
             log("TEXT\(beat) \(answer?.visibleText.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "")")
-            box("panel\(beat)", panel?.frame)
+            box("panel\(beat)", boxFrame ?? panel?.frame)
             if answer?.status != .done { return fail("ANSWER", "answer \(beat) didn't finish (\(answer?.error ?? "no error"))") }
             try? await Task.sleep(for: .seconds(beat == 1 ? 2.4 : 2.0))
         }
@@ -1840,6 +2177,8 @@ extension ScreenAskController {
             if let e = event(.leftMouseDragged, p) { w.sendEvent(e) }
             if i == 6 { started?() }
         }
+        // The box opens where the hand let go.
+        pointerOverride = last
         if let e = event(.leftMouseUp, last) { w.sendEvent(e) }
     }
 }
@@ -1964,7 +2303,7 @@ extension ScreenAskController {
             guard await until(3, { self.overlay == nil && self.panel?.isVisible == true }) else { board.restore(); return fail("PANEL", "no box after the loop") }
             mark("panel")
             box("sel", lastSelection)
-            box("panel", panel?.frame)
+            box("panel", boxFrame ?? panel?.frame)
             try? await Task.sleep(for: .seconds(1.8))
             await pickAndWait(.reply, board: board, log: log, mark: mark, box: box)
         case "write":
@@ -1984,7 +2323,7 @@ extension ScreenAskController {
             }
             mark("panel")
             box("spot", CGRect(x: spot.x - 2, y: spot.y - 2, width: 4, height: 4))
-            box("panel", panel?.frame)
+            box("panel", boxFrame ?? panel?.frame)
             log("INFO write region=\(lastWriteRegion.map { NSStringFromRect($0) } ?? "-") foundWindow=\(lastWriteFoundWindow)")
             try? await Task.sleep(for: .seconds(1.8))
             await pickAndWait(.fix, board: board, log: log, mark: mark, box: box)
@@ -2000,7 +2339,7 @@ extension ScreenAskController {
             openQuickBar()
             guard await until(3, { self.panel?.isVisible == true }) else { board.restore(); return fail("PANEL", "the quick bar didn't open") }
             mark("panel")
-            box("panel", panel?.frame)
+            box("panel", boxFrame ?? panel?.frame)
             try? await Task.sleep(for: .seconds(2.0))
             await pickAndWait(.summarize, board: board, log: log, mark: mark, box: box)
         case "files":
@@ -2054,7 +2393,7 @@ extension ScreenAskController {
         try? await Task.sleep(for: .seconds(0.3))
         mark("done")
         logResult(action.rawValue, board: board, log: log)
-        box("panel-done", panel?.frame)
+        box("panel-done", boxFrame ?? panel?.frame)
         try? await Task.sleep(for: .seconds(5.0))
     }
 }

@@ -79,9 +79,12 @@ struct RootView: View {
                         if model.showsScreenAskIntro { ScreenAskIntroCard() }
                         // Once, for people who had Tarn before Calendar, Reminders and Notes.
                         else if model.localApps.introOpen { LocalAppsIntroCard() }
+                        // Once, for people who had Tarn before it could type and listen.
+                        else if model.typeIntroOpen { TypeIntroCard() }
                     }
                     .animation(.smooth, value: model.showsScreenAskIntro)
                     .animation(.smooth, value: model.localApps.introOpen)
+                    .animation(.smooth, value: model.typeIntroOpen)
             }
         }
         .onChange(of: model.openSettingsRequest) { openSettings() }

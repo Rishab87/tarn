@@ -180,7 +180,7 @@ final class PracticeKeys {
             // Screen Recording question and Tarn's note about it.
             Task { await model?.screenAsk?.begin(mode) }
         }
-        chord.start()
+        chord.chordEnabled = true
         let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -194,7 +194,7 @@ final class PracticeKeys {
 
     func stop() {
         if scripted { return }
-        chord.stop()
+        chord.chordEnabled = false
         timer?.invalidate()
         timer = nil
         held = []

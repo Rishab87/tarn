@@ -74,6 +74,12 @@ targets:
         NSCalendarsFullAccessUsageDescription: Tarn reads your calendar and adds the events you agree to, when you ask in a chat. It stays on your Mac.
         NSRemindersFullAccessUsageDescription: Tarn reads your reminders, adds the ones you agree to and ticks them off when you ask. It stays on your Mac.
         NSAppleEventsUsageDescription: Tarn asks Notes to find, read and add notes when you ask in a chat. It stays on your Mac.
+        # Hold ⌃⌥ to talk (Tarn/App/TalkController.swift). macOS shows this the first time the keys
+        # are held, or when the person presses Allow. The second key is a safety net: Apple's
+        # on-device recogniser was measured not to ask for it, and macOS quits an app that touches
+        # a protected service without its key.
+        NSMicrophoneUsageDescription: Tarn listens while you hold ⌃⌥, to type what you say. The sound is turned into text on your Mac and is never recorded or sent anywhere.
+        NSSpeechRecognitionUsageDescription: Tarn turns what you say into text on your Mac while you hold ⌃⌥. Nothing is sent anywhere.
         # Sparkle updates (Release builds only; empty in Debug, so test builds never check).
         SUFeedURL: $(TARN_FEED_URL)
         SUPublicEDKey: $(TARN_ED_PUBLIC_KEY)
@@ -125,10 +131,13 @@ targets:
     entitlements:
       path: Tarn/Tarn.entitlements
       # The hardened runtime (Release) blocks these unless entitled: Calendar and Reminders
-      # through EventKit (one entitlement covers both), and asking to control Notes.
+      # through EventKit (one entitlement covers both), asking to control Notes, and the
+      # microphone.
       properties:
         com.apple.security.personal-information.calendars: true
         com.apple.security.automation.apple-events: true
+        # The microphone, for hold to talk.
+        com.apple.security.device.audio-input: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.tarn.mac
