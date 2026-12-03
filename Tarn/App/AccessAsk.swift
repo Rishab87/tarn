@@ -52,16 +52,33 @@ final class AccessibilityAccess {
             saveAsked(true)
             askMacOS()
         case .openSettings:
+            // Asking again puts Tarn back in the list if it was removed from it (the cure for a
+            // switch that is on but doesn't count, see `stuck`).
+            askMacOS()
             openSettings()
         }
         refresh()
+    }
+
+    /// The person came back from System Settings and macOS still says no. Usually the switch
+    /// simply isn't on yet; sometimes it is on but belongs to an older copy of Tarn with another
+    /// signature, and then only removing that entry and allowing again helps. The row says so.
+    private(set) var stuck = false
+
+    /// Tarn became the app in front again.
+    func cameBack() {
+        refresh()
+        if asked, !granted { stuck = true }
     }
 
     func refresh() {
         let now = forced ?? check()
         guard now != granted else { return }
         granted = now
-        if now { onGranted() }
+        if now {
+            stuck = false
+            onGranted()
+        }
     }
 
     /// macOS has no callback for privacy changes: check every second while a view that shows the
@@ -222,11 +239,13 @@ struct AccessibilityRow: View {
     var body: some View {
         AccessRow(symbol: "keyboard", name: "Accessibility",
                   line: access.granted ? "Allowed. Tarn types what it writes into the app you’re using."
+                      : access.stuck ? "Still off for this Tarn. If its switch is already on, select Tarn in that list, remove it with –, then press Open Settings here and switch it on again."
                       : access.asked ? "Switch Tarn on under Privacy & Security → Accessibility. It works at once, with no restart."
                       : "Lets Tarn type what it writes into the app you’re using, so you never press ⌘V.",
                   granted: access.granted, button: access.buttonTitle) { access.allow() }
             .onAppear { access.startWatching() }
             .onDisappear { access.stopWatching() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in access.cameBack() }
     }
 }
 

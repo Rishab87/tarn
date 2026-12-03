@@ -541,15 +541,20 @@ struct AccessAskTests {
         #expect(asked == 1 && opened == 0 && saved == [true])
         #expect(a.buttonTitle == "Open Settings")
         a.allow()
-        #expect(asked == 1 && opened == 1)
+        // Later presses open Settings, and ask again so Tarn is back in the list if it was removed.
+        #expect(asked == 2 && opened == 1)
+        // Back from Settings and still off: the row explains the switch-is-on-but-doesn't-count case.
+        #expect(!a.stuck)
+        a.cameBack()
+        #expect(a.stuck)
         // The person flips the switch in System Settings: it shows at the next check, and Tarn is told.
         var told = 0
         a.onGranted = { told += 1 }
         granted = true
         a.refresh()
-        #expect(a.granted && told == 1)
+        #expect(a.granted && told == 1 && !a.stuck)
         a.allow()
-        #expect(asked == 1 && opened == 1)
+        #expect(asked == 2 && opened == 1)
     }
 
     @Test func theMicrophoneIsAskedOnceAndARefusalOpensSettings() async {
