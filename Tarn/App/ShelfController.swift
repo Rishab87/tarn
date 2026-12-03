@@ -122,6 +122,7 @@ final class ShelfController {
     func dragBegan() {
         guard !busy else { return }
         hide?.cancel()
+        keepInFront()
         // With a result still showing, the shelf simply takes the next drop.
         if phase == .hidden || isNote { phase = .waiting }
         show()
@@ -147,9 +148,34 @@ final class ShelfController {
         urls = files
         answer = ""
         targeted = false
+        droppedAt = Date()
         phase = .choose
         show()
     }
+
+    /// macOS brings an app forward when a drag pauses over one of its windows, and again when it
+    /// takes the drop. For the shelf that would throw Tarn's chat window over the Finder window
+    /// the files are coming from. So the app that was in front when the drag began is put back in
+    /// front if Tarn is activated during the drag or just after the drop.
+    private func keepInFront() {
+        let front = NSWorkspace.shared.frontmostApplication
+        guard let front, front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        dragSource = front
+        guard activation == nil else { return }
+        activation = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let source = self.dragSource, !source.isTerminated else { return }
+                // Only while the files are in the air or have just landed; later the person may
+                // really be switching to Tarn.
+                guard self.phase == .waiting || Date().timeIntervalSince(self.droppedAt) < 1.5 else { return }
+                source.activate()
+            }
+        }
+    }
+
+    @ObservationIgnored private var dragSource: NSRunningApplication?
+    @ObservationIgnored private var activation: NSObjectProtocol?
+    @ObservationIgnored private var droppedAt = Date.distantPast
 
     // MARK: What to do with them
 
