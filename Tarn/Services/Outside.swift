@@ -119,7 +119,7 @@ final class TextDelivery {
     @discardableResult
     func deliver(_ text: String, type: Bool, placement: Placement = .atCaret) async -> Outcome {
         guard type, Self.canType, let target else { return copy(text) }
-        await bringForward(target)
+        guard await bringForward(target) else { return copy(text) }
         let before = field?.refreshed()?.value
         switch placement {
         case .atCaret, .overSelection:
@@ -169,17 +169,25 @@ final class TextDelivery {
 
     /// The person's app comes forward (it usually still is) and gets a moment to take the
     /// keyboard before any key is pressed.
-    private func bringForward(_ target: NSRunningApplication) async {
-        guard activates else { return }
+    /// False when that app did not come to the front: then Tarn presses nothing, because keys go
+    /// to whichever app is in front and it must never type into the wrong one.
+    @discardableResult
+    private func bringForward(_ target: NSRunningApplication) async -> Bool {
+        guard activates else { return true }
         let wasActive = target.isActive
         target.activate()
         try? await Task.sleep(for: .milliseconds(wasActive ? 90 : 320))
+        for _ in 0..<8 {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
     }
 
     /// Takes back what Tarn typed last, with the app's own undo.
     func undo() async {
         guard last != nil, Self.canType, let target else { return }
-        await bringForward(target)
+        guard await bringForward(target) else { return }
         Keys.press(Keys.z)
         last = nil
         try? await Task.sleep(for: .milliseconds(140))
@@ -199,7 +207,7 @@ final class TextDelivery {
     /// way the text is left selected, so the result goes over it. The clipboard is put back.
     func probe() async -> FieldScope? {
         guard Self.canType, let target else { return nil }
-        await bringForward(target)
+        guard await bringForward(target) else { return nil }
         let board = self.board
         let keep = ClipboardKeep(board)
         defer { keep.restore(ifStill: nil, to: board) }

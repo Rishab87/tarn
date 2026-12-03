@@ -72,7 +72,16 @@ enum SmartDebug {
             guard await until(40, { FileManager.default.fileExists(atPath: ack.path) }) else { log("ERROR no Demo Note window"); return }
             try? await Task.sleep(for: .seconds(1.2))
             guard let note = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "Demo Note" }) else { log("ERROR Demo Note isn't running"); return }
-            note.activate()
+            // The person has just been in System Settings: the check waits until its own window
+            // is the one in front (Tarn types only into the app in front).
+            var front = false
+            for i in 0..<90 {
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier == note.processIdentifier { front = true; break }
+                note.activate(options: [.activateAllWindows])
+                if i == 6 { log("NOTE click the “Typing check” window to bring it to the front") }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard front else { log("CHECK front FAIL: the Typing check window never came to the front"); return }
             try? await Task.sleep(for: .seconds(0.6))
             let delivery = TextDelivery.shared
             let board = NSPasteboard.general
