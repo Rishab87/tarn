@@ -96,7 +96,7 @@ render_smart() {
   if [[ -n $voice && -f props/talk.aiff ]]; then
     local ms=$(python3 -c "print(int($voice * 1000))")
     ffmpeg -v error -y -i out/smart-silent.mp4 -i "$MUSIC" -i props/talk.aiff -filter_complex \
-      "${music}[m];[2:a]aresample=48000,adelay=$ms:all=1,volume=1.5,apad,asplit=2[v1][v2];[m][v1]sidechaincompress=threshold=0.02:ratio=12:attack=15:release=600[duck];[duck][v2]amix=inputs=2:duration=first:normalize=0[a]" \
+      "${music}[m];[2:a]aresample=48000,adelay=${ms}:all=1,volume=1.5,apad,asplit=2[v1][v2];[m][v1]sidechaincompress=threshold=0.02:ratio=12:attack=15:release=600[duck];[duck][v2]amix=inputs=2:duration=first:normalize=0[a]" \
       -map 0:v -map "[a]" -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart out/tarn-smart.mp4 || return 1
   else
     ffmpeg -v error -y -i out/smart-silent.mp4 -i "$MUSIC" -filter_complex "${music}[m]" \
