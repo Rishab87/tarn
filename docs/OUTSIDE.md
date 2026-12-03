@@ -93,6 +93,9 @@ text expanders would change the text. One paste is also one ⌘Z.
   the result. More than 6,000 characters: it stops and asks for a selection.
 - **A click in a text box that didn't have the keyboard** is passed on to the app (one plain
   click), only when Accessibility says the thing under it takes text. Never on a button or a link.
+- **Only into the app you were in.** Keys go to whichever app is in front, so before pressing any
+  Tarn checks that it is the one the text is for. If it is not (it did not come forward), nothing
+  is pressed and the text is copied instead.
 - **Password fields** are never read or typed into.
 
 **Asking for Accessibility** (`Tarn/App/AccessAsk.swift`), the same row everywhere:
