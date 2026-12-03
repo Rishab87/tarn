@@ -2176,6 +2176,15 @@ extension ScreenAskController {
     }
 
     /// The front on-screen window of an app, in global points from the top left of the main display.
+    /// The window with this title of the app with this name (titles need Screen Recording).
+    static func window(ofApp name: String, titled title: String) -> CGRect? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for w in list where (w[kCGWindowOwnerName as String] as? String) == name && (w[kCGWindowName as String] as? String) == title {
+            if let b = w[kCGWindowBounds as String] as? [String: Double], let rect = CGRect(dictionaryRepresentation: b as CFDictionary) { return rect }
+        }
+        return nil
+    }
+
     static func frontWindow(ofApp name: String) -> CGRect? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         for w in list where (w[kCGWindowOwnerName as String] as? String) == name && (w[kCGWindowLayer as String] as? Int) == 0 {
@@ -2273,7 +2282,17 @@ extension ScreenAskController {
             box("backdrop", backdrop.frame)
         }
 
-        let needsModel = ["circle", "write", "quick", "files", "calendar", "reminders"].contains(scene)
+        let needsModel = ["circle", "write", "quick", "files", "calendar", "reminders", "reply", "fix", "talk", "shelf"].contains(scene)
+        // The typing scenes are real: Tarn types into the Demo Note window through macOS's
+        // Accessibility, so the take needs that permission (a signed copy started with `open`).
+        let typed = ["reply", "fix", "talk", "shelf"].contains(scene)
+        if typed {
+            log("INFO accessibility=\(AXIsProcessTrusted()) typeForMe=\(model.settings.typeForMe)")
+            // -TarnSmartType fake: a dry run of the scene (keys logged, nothing typed).
+            SmartDebug.fakeTypingIfAsked(log: log)
+            guard AXIsProcessTrusted() || AX.forcedTrust == true else { return fail("ACCESS", "this build isn't allowed Accessibility, so it can't type into another app") }
+            holdOpen = true
+        }
         if needsModel {
             guard await waitReady(log) else { return fail("ENGINE", "the AI didn't start") }
         }
@@ -2281,30 +2300,39 @@ extension ScreenAskController {
 
         // A window from video/propwin.swift (a plain text window, started by the script) to act on.
         var target: CGRect?
-        if ["circle", "write", "quick"].contains(scene) {
+        if ["circle", "write", "quick", "reply", "fix", "talk"].contains(scene) {
             backdrop?.orderBack(nil)
             log("WANT-PROP")
             let propAck = Paths.data.appendingPathComponent("prop.ack")
             _ = await until(30) { FileManager.default.fileExists(atPath: propAck.path) }
             try? await Task.sleep(for: .seconds(1.0))
             backdrop?.orderBack(nil)
-            guard let win = Self.frontWindow(ofApp: "Demo Note") else { board.restore(); return fail("PROP", "no Demo Note window") }
+            // The reply scene has two windows: the message to circle, and the reply being written.
+            guard let win = scene == "reply" ? Self.window(ofApp: "Demo Note", titled: "Message") : Self.frontWindow(ofApp: "Demo Note") else {
+                board.restore(); return fail("PROP", "no Demo Note window")
+            }
+            if scene == "reply", let other = Self.window(ofApp: "Demo Note", titled: "Reply") {
+                log(String(format: "BOX replywin %.1f %.1f %.1f %.1f", other.minX - main.frame.minX, other.minY, other.width, other.height))
+            }
             log(String(format: "BOX propwin %.1f %.1f %.1f %.1f", win.minX - main.frame.minX, win.minY, win.width, win.height))
             guard let shot = try? await ScreenCapture.capture(main, excludingWindowNumbers: []) else { board.restore(); return fail("CAPTURE", "no capture") }
             // The text lines inside the window, below its title bar. Top-left global points.
             let lines = Self.readText(shot).filter { win.insetBy(dx: 4, dy: 0).contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) && $0.box.minY > win.minY + 34 }
             log("INFO read \(lines.map(\.text))")
-            guard !lines.isEmpty else { board.restore(); return fail("TARGET", "no text in the Demo Note window") }
-            let u = lines.map(\.box).reduce(lines[0].box) { $0.union($1) }
-            let pick: CGRect
-            if scene == "write" {
-                // The last line of text: the click goes just after its last word.
-                pick = lines.max { $0.box.maxY < $1.box.maxY }!.box
-            } else {
-                pick = u.insetBy(dx: -10, dy: -10)
+            // The talk scene types into an empty window: nothing to aim at.
+            if scene != "talk" {
+                guard !lines.isEmpty else { board.restore(); return fail("TARGET", "no text in the Demo Note window") }
+                let u = lines.map(\.box).reduce(lines[0].box) { $0.union($1) }
+                let pick: CGRect
+                if scene == "write" || scene == "fix" {
+                    // The last line of text: the click goes just after its last word.
+                    pick = lines.max { $0.box.maxY < $1.box.maxY }!.box
+                } else {
+                    pick = u.insetBy(dx: -10, dy: -10)
+                }
+                target = CGRect(x: pick.minX, y: main.frame.maxY - pick.maxY, width: pick.width, height: pick.height)
+                box("target", target)
             }
-            target = CGRect(x: pick.minX, y: main.frame.maxY - pick.maxY, width: pick.width, height: pick.height)
-            box("target", target)
         }
 
         var folder: URL?
@@ -2402,6 +2430,66 @@ extension ScreenAskController {
             mark("undo")
             if let u = files.undoLastTidy() { log("UNDO restored=\(u.restored) missing=\(u.missing) message=\(files.tidyMessage ?? "-")") }
             try? await Task.sleep(for: .seconds(3.0))
+        case "reply":
+            // Circle a message; the box offers Reply first (it reads like a letter); the reply is
+            // typed into the other window, where the cursor was.
+            guard let target else { break }
+            let loop = Self.loopPath(around: target)
+            pointerOverride = loop.first
+            mark("chord")
+            chord.feed([.option, .command])
+            guard await until(4, { self.overlay != nil }) else { board.restore(); return fail("OVERLAY", "the overlay didn't open") }
+            mark("overlay")
+            try? await Task.sleep(for: .seconds(0.9))
+            mark("draw")
+            await drawLoop(loop, seconds: 1.3) { self.chord.feed([]) }
+            guard await until(3, { self.overlay == nil && self.panel?.isVisible == true }) else { board.restore(); return fail("PANEL", "no options after the loop") }
+            mark("panel")
+            try? await Task.sleep(for: .seconds(0.5))
+            box("sel", lastSelection)
+            box("panel", boxFrame)
+            logOptions(log)
+            guard choices.primary.first == .action(.reply) else { board.restore(); return fail("OPTIONS", "Reply wasn't offered first") }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard await pickTyped(.action(.reply), log: log, mark: mark, box: box) else { board.restore(); return fail("TYPED", "the reply wasn't typed") }
+        case "fix":
+            // Click in the text box after a rough sentence; Fix goes over the person's own words.
+            guard let target else { break }
+            let spot = CGPoint(x: target.maxX + 4, y: target.midY)
+            pointerOverride = spot
+            mark("chord")
+            chord.feed([.option, .command])
+            guard await until(4, { self.overlay != nil }) else { board.restore(); return fail("OVERLAY", "the overlay didn't open") }
+            mark("overlay")
+            try? await Task.sleep(for: .seconds(1.1))
+            mark("click")
+            await clickOverlay(at: CGPoint(x: spot.x - main.frame.minX, y: main.frame.maxY - spot.y))
+            chord.feed([])
+            guard await until(3, { self.session.kind == .write && self.panel?.isVisible == true }) else {
+                board.restore(); return fail("PANEL", "the click didn't open the options (exit=\(lastOverlayExit ?? "-"))")
+            }
+            mark("panel")
+            try? await Task.sleep(for: .seconds(0.5))
+            box("spot", CGRect(x: spot.x - 2, y: spot.y - 2, width: 4, height: 4))
+            box("panel", boxFrame)
+            logOptions(log)
+            try? await Task.sleep(for: .seconds(1.5))
+            guard await pickTyped(.action(.fix), log: log, mark: mark, box: box) else { board.restore(); return fail("TYPED", "the fix wasn't typed") }
+        case "talk":
+            // Hold ⌃⌥ and talk (a sound file plays in place of the microphone), let go: the clean
+            // text is typed where the cursor is.
+            guard let talk = model.talk, let path = d.string(forKey: "TarnTalkFile") else { break }
+            guard await talk.demoScene(file: URL(fileURLWithPath: path), hold: { self.chord.feed($0) }, log: log, mark: mark, box: box) else {
+                board.restore(); return fail("TALK", "what was said wasn't typed")
+            }
+        case "shelf":
+            // Drag the files out of a Finder window (real mouse events, a real drag): the shelf
+            // slides out, takes them, renames and organizes them.
+            guard let shelf = model.shelf, let raw = d.string(forKey: "TarnFeatureFolder") else { break }
+            backdrop?.orderBack(nil)
+            guard await shelf.demoScene(folder: URL(fileURLWithPath: raw), screen: main, log: log, mark: mark, box: box) else {
+                board.restore(); return fail("SHELF", "the shelf scene failed")
+            }
         case "calendar", "reminders", "connectors":
             backdrop?.makeKeyAndOrderFront(nil)
             guard await model.demoChatScene(scene, mark: mark) else { board.restore(); return fail("CHAT", "the chat scene failed") }
@@ -2422,6 +2510,28 @@ extension ScreenAskController {
         log("DONE")
         try? await Task.sleep(for: .seconds(1))
         NSApp.terminate(nil)
+    }
+
+    /// One of the options, as its button would choose it; Tarn writes, then types it into the
+    /// app in front. False when it wasn't typed.
+    private func pickTyped(_ choice: ActChoice, log: @escaping (String) -> Void, mark: (String) -> Void, box: (String, CGRect?) -> Void) async -> Bool {
+        mark("pick")
+        choose(choice)
+        _ = await until(90, { self.session.messages.last.map { $0.role == .assistant && !$0.visibleText.isEmpty } ?? false })
+        mark("first")
+        box("panel-working", boxFrame)
+        await waitForAnswer()
+        _ = await until(4, { self.stage == .done || self.stage == .box })
+        mark("done")
+        try? await Task.sleep(for: .seconds(0.5))
+        box("panel-done", boxFrame)
+        let a = session.messages.last
+        log("RESULT \(choice.id) status=\(a?.status?.rawValue ?? "?") stage=\(stage) total=\(lastTiming?.totalMs ?? -1)ms")
+        log("TEXT \(choice.id) \(a?.visibleText.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "")")
+        let typed = a.flatMap { deliveries[$0.id] } == .typed
+        if let last = TextDelivery.shared.last { log("TYPED placement=\(last.placement) in=\(targetName ?? "-")") }
+        try? await Task.sleep(for: .seconds(4.0))
+        return typed
     }
 
     /// One of the box's options, as its button would choose it, then the streamed answer.

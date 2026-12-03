@@ -41,6 +41,8 @@ final class TalkController {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var hide: Task<Void, Never>?
     @ObservationIgnored private var levelAt = Date.distantPast
+    /// Tarn itself was in front when the keys went down: the words go into its own text box.
+    @ObservationIgnored private var ownTextView = false
     /// Scripted runs: a sound file in place of the microphone, and windows kept behind the person's.
     @ObservationIgnored var soundFile: URL?
     @ObservationIgnored var quietWindows = false
@@ -78,6 +80,7 @@ final class TalkController {
         work?.cancel()
         // Before anything of Tarn's shows: the text goes back to this app, at this cursor.
         TextDelivery.shared.rememberFrontApp()
+        ownTextView = NSApp.isActive && soundFile == nil
         let mic = MicrophoneAccess.shared
         mic.refresh()
         if !mic.granted, soundFile == nil {
@@ -192,6 +195,16 @@ final class TalkController {
             words = text
         }
         let cleanMs = Int(Date().timeIntervalSince(c0) * 1000)
+        // Talking into Tarn's own chat box: the words go straight into it.
+        if ownTextView, let box = NSApp.keyWindow?.firstResponder as? NSTextView, box.isEditable {
+            let before = (box.string as NSString).substring(to: min(box.selectedRange().location, (box.string as NSString).length))
+            text = FieldScope.joined(text, after: before)
+            box.insertText(text, replacementRange: box.selectedRange())
+            lastRun = Run(heard: heard, typed: text, cleaned: cleaned, outcome: .typed, listenMs: listenMs, cleanMs: cleanMs)
+            phase = .typed(nil)
+            hideSoon(after: 1.1)
+            return
+        }
         let delivery = TextDelivery.shared
         let field = delivery.field
         // A space between what is already there and what was said.
@@ -267,8 +280,10 @@ final class TalkController {
         })
     }
 
-    /// The pill's window (Debug runs log its number for a screenshot).
+    /// The pill's window (Debug runs log its number for a screenshot), and roughly where the
+    /// pill is on screen.
     var windowNumber: Int? { panel?.windowNumber }
+    var pillFrame: CGRect? { panel.map { CGRect(x: $0.frame.minX + 30, y: $0.frame.minY + 20, width: $0.frame.width - 60, height: 76) } }
 }
 
 /// The pill's window: a see-through canvas at the bottom of the screen that never takes the

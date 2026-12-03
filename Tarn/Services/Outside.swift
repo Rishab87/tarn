@@ -79,14 +79,17 @@ final class TextDelivery {
         let front = NSWorkspace.shared.frontmostApplication
         guard let front, front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         target = front
-        field = FocusedField.focused(in: front.processIdentifier)
+        field = standIn ?? FocusedField.focused(in: front.processIdentifier)
         last = nil
     }
+
+    /// Scripted dry runs: a made-up field used in place of asking macOS (which needs the permission).
+    var standIn: FocusedField?
 
     /// Reads the field again (after Tarn clicked into a text box for the person).
     func refreshField() {
         guard let target else { return }
-        field = FocusedField.focused(in: target.processIdentifier)
+        field = standIn ?? FocusedField.focused(in: target.processIdentifier)
     }
 
     /// Scripted runs and tests: a field and an app to deliver to, without a real one.
@@ -141,16 +144,23 @@ final class TextDelivery {
             guard let f = field, f.canSelect, AX.select(f.element, r) else { return copy(text) }
             try? await Task.sleep(for: .milliseconds(50))
         }
+        // Nothing to see change when the new text is the same as what it replaces (a Fix of
+        // text that had no mistakes).
+        let same = (placement == .overAll && before == text) || (placement == .overSelection && field?.refreshed()?.selectedText == text)
         let keep = ClipboardKeep(board)
         let lent = ClipboardKeep.lend(text, to: board)
         Keys.press(Keys.v)
         // Give the paste time to land before the person's own clipboard comes back.
         try? await Task.sleep(for: .milliseconds(420))
-        if let before, let after = field?.refreshed()?.value, after == before, !text.isEmpty {
-            // The app says its text didn't change: leave the text on the clipboard for a ⌘V by hand.
-            board.clearContents()
-            board.setString(text, forType: .string)
-            return .copied
+        if let before, !same, !text.isEmpty, field?.refreshed()?.value == before {
+            // The app says its text hasn't changed. Some apps are slow to say: look once more.
+            try? await Task.sleep(for: .milliseconds(380))
+            if field?.refreshed()?.value == before {
+                // It didn't land: leave the text on the clipboard for a ⌘V by hand.
+                board.clearContents()
+                board.setString(text, forType: .string)
+                return .copied
+            }
         }
         keep.restore(ifStill: lent, to: board)
         last = (text, placement)

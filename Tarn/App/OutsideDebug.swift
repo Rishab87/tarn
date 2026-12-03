@@ -38,6 +38,102 @@ enum SmartDebug {
                                  value: text, selectedText: picked, selection: at, frame: nil, canSelect: false)
         }
         delivery.assume(target: .current, field: field)
+        // The scripted scenes ask which field has the keyboard as they go: they get this one.
+        delivery.standIn = field ?? FocusedField(pid: ProcessInfo.processInfo.processIdentifier, element: AXUIElementCreateSystemWide(), role: "AXTextArea",
+                                                 value: nil, selectedText: "", selection: nil, frame: nil, canSelect: false)
+    }
+
+    /// -TarnTypeCheck 3600: waits (up to that many seconds) until macOS allows this build
+    /// Accessibility, then types for real into the Demo Note window the script opens, and checks
+    /// each step through the window's own text: typing at the cursor, replacing everything, undo,
+    /// replacing a selection, reading through the clipboard, and that a text box is recognised.
+    /// Logs CHECK lines (PASS or FAIL) and quits.
+    @MainActor
+    static func typeCheck(model: AppModel, log: @escaping (String) -> Void) -> Bool {
+        let d = UserDefaults.standard
+        guard d.object(forKey: "TarnTypeCheck") != nil else { return false }
+        let limit = max(5, d.double(forKey: "TarnTypeCheck"))
+        Task { @MainActor in
+            defer {
+                log("DONE")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
+            }
+            log("WAITING accessibility=\(AXIsProcessTrusted()) microphone=\(MicrophoneAccess.shared.state)")
+            let t0 = Date()
+            while !AXIsProcessTrusted(), Date().timeIntervalSince(t0) < limit { try? await Task.sleep(for: .seconds(1)) }
+            guard AXIsProcessTrusted() else { log("TIMEOUT Accessibility was not allowed"); return }
+            MicrophoneAccess.shared.refresh()
+            log(String(format: "GRANTED after %.0fs microphone=%@", Date().timeIntervalSince(t0), "\(MicrophoneAccess.shared.state)"))
+            // The card is done with: put Tarn's window away so the check doesn't sit under it.
+            model.markTypeIntroShown()
+            for w in NSApp.windows where AppModel.isMainWindow(w) { w.orderBack(nil) }
+            log("WANT-PROP")
+            let ack = Paths.data.appendingPathComponent("prop.ack")
+            guard await until(40, { FileManager.default.fileExists(atPath: ack.path) }) else { log("ERROR no Demo Note window"); return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard let note = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "Demo Note" }) else { log("ERROR Demo Note isn't running"); return }
+            note.activate()
+            try? await Task.sleep(for: .seconds(0.6))
+            let delivery = TextDelivery.shared
+            let board = NSPasteboard.general
+            let keep = ClipboardKeep(board)
+            defer { keep.restore(ifStill: nil, to: board) }
+            board.clearContents()
+            board.setString("the person's own clipboard", forType: .string)
+            delivery.rememberFrontApp()
+            guard let field = delivery.field else { log("CHECK field FAIL: macOS described no text field in Demo Note"); return }
+            let start = field.value ?? ""
+            log("CHECK field PASS role=\(field.role) chars=\((start as NSString).length) cursor=\(field.selection.map { "\($0.location)" } ?? "-") canSelect=\(field.canSelect) frame=\(field.frame.map { NSStringFromRect($0) } ?? "-")")
+            func value() -> String { field.refreshed()?.value ?? "<none>" }
+            func check(_ name: String, _ ok: Bool, _ detail: String = "") { log("CHECK \(name) \(ok ? "PASS" : "FAIL")\(detail.isEmpty ? "" : " " + detail)") }
+
+            var outcome = await delivery.deliver(" Typed by Tarn.", type: true)
+            check("type-at-cursor", outcome == .typed && value() == start + " Typed by Tarn.", "now=\(value().suffix(40))")
+            check("clipboard-back", board.string(forType: .string) == "the person's own clipboard")
+            await delivery.undo()
+            try? await Task.sleep(for: .milliseconds(250))
+            check("undo", value() == start, "now=\(value().suffix(30))")
+
+            outcome = await delivery.deliver("Everything replaced.", type: true, placement: .overAll)
+            check("replace-all", outcome == .typed && value() == "Everything replaced.", "now=\(value().prefix(40))")
+            delivery.refreshField()
+            outcome = await delivery.retype("Replaced again, shorter.")
+            check("rewrite-replaces-it", outcome == .typed && value() == "Replaced again, shorter.", "now=\(value().prefix(40))")
+            await delivery.undo()
+            try? await Task.sleep(for: .milliseconds(250))
+            check("undo-brings-back-the-original", value() == start, "now=\(value().suffix(30))")
+
+            // A selection: the first word.
+            let word = (start as NSString).range(of: start.split(separator: " ").first.map(String.init) ?? "")
+            if word.length > 0, AX.select(field.element, word) {
+                try? await Task.sleep(for: .milliseconds(150))
+                delivery.refreshField()
+                let picked = delivery.field?.selectedText ?? ""
+                outcome = await delivery.deliver("CHANGED", type: true, placement: .overSelection)
+                check("replace-selection", outcome == .typed && value() == (start as NSString).replacingCharacters(in: word, with: "CHANGED"), "selected=\(picked) now=\(value().prefix(30))")
+                await delivery.undo()
+                try? await Task.sleep(for: .milliseconds(250))
+            } else {
+                check("replace-selection", false, "couldn't select a word")
+            }
+            // One paragraph of a longer text, selected by Tarn.
+            let para = FieldScope.paragraph(in: start, at: (start as NSString).length)
+            outcome = await delivery.deliver("LAST PARAGRAPH", type: true, placement: .overRange(para))
+            check("replace-one-paragraph", outcome == .typed && value() == (start as NSString).replacingCharacters(in: para, with: "LAST PARAGRAPH"), "now=\(value().suffix(30))")
+            await delivery.undo()
+            try? await Task.sleep(for: .milliseconds(250))
+
+            // Reading through the clipboard, as for an app that doesn't describe its field.
+            AX.select(field.element, NSRange(location: (start as NSString).length, length: 0))
+            let probed = await delivery.probe()
+            check("read-through-clipboard", probed?.text == start, "got=\(probed?.text.suffix(30) ?? "nil")")
+            check("clipboard-back-after-reading", board.string(forType: .string) == "the person's own clipboard")
+            if let f = field.frame {
+                check("text-box-recognised", FocusedField.takesText(at: CGPoint(x: f.midX, y: f.midY), pid: note.processIdentifier))
+            }
+            check("left-as-found", value() == start, "now=\(value().suffix(30))")
+        }
+        return true
     }
 
     @MainActor
@@ -72,16 +168,22 @@ extension TalkController {
     private func runTalk(_ path: String, model: AppModel, log: @escaping (String) -> Void) async {
         defer { NSApp.terminate(nil) }
         let d = UserDefaults.standard
+        // "mic": the real microphone, held open for -TarnTalkSeconds (default 4).
+        let live = path == "mic"
         let url = URL(fileURLWithPath: path)
-        guard let file = try? AVAudioFile(forReading: url) else { log("ERROR can't read \(path)"); return }
-        let seconds = Double(file.length) / file.fileFormat.sampleRate
+        var seconds = d.double(forKey: "TarnTalkSeconds") > 0 ? d.double(forKey: "TarnTalkSeconds") : 4
+        if !live {
+            guard let file = try? AVAudioFile(forReading: url) else { log("ERROR can't read \(path)"); return }
+            seconds = Double(file.length) / file.fileFormat.sampleRate
+        }
         if d.object(forKey: "TarnTalkClean") != nil { model.update { $0.talkClean = d.bool(forKey: "TarnTalkClean") } }
         if model.settings.talkClean {
             let t0 = Date()
             do { try await model.ensureEngine() } catch { log("ERROR engine \(error.localizedDescription)"); return }
             log(String(format: "INFO engine ready in %.1fs", Date().timeIntervalSince(t0)))
         }
-        soundFile = url
+        soundFile = live ? nil : url
+        if live { log("INFO microphone=\(MicrophoneAccess.shared.state)") }
         quietWindows = !d.bool(forKey: "TarnTalkFront")
         let hold = d.double(forKey: "TarnTalkHold")
         // In a fake-typing run the app in front stays the one set up for it.
@@ -94,9 +196,18 @@ extension TalkController {
         if fake { TextDelivery.shared.assume(target: kept.0, field: kept.1) }
         log(String(format: "INFO listening after %.0f ms", Date().timeIntervalSince(t0) * 1000))
         log("WINDOW talk-listening \(windowNumber ?? -1)")
-        try? await Task.sleep(for: .seconds(seconds * 0.6))
-        log("HEARD-SO-FAR \(words)")
-        try? await Task.sleep(for: .seconds(seconds * 0.4 + 0.5))
+        var loudest: Float = 0
+        let end = Date().addingTimeInterval(seconds + 0.5)
+        var said = false
+        while Date() < end {
+            loudest = max(loudest, levels.max() ?? 0)
+            if !said, Date() > end.addingTimeInterval(-(seconds + 0.5) * 0.4) {
+                said = true
+                log("HEARD-SO-FAR \(words)")
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        log(String(format: "INFO loudest level %.2f", loudest))
         let released = Date()
         model.screenAsk?.feedKeys([])
         if await SmartDebug.until(3, { self.phase == .cleaning }) { log("WINDOW talk-cleaning \(windowNumber ?? -1)") }
@@ -116,6 +227,165 @@ extension TalkController {
         if hold > 0 { try? await Task.sleep(for: .seconds(hold)) }
         log("DONE")
         try? await Task.sleep(for: .seconds(0.4))
+    }
+}
+
+extension TalkController {
+    /// The feature video's talk scene. `hold` presses and lets go of the keys as a scripted hand.
+    func demoScene(file: URL, hold: (ChordDetector.Mods) -> Void, log: @escaping (String) -> Void,
+                   mark: (String) -> Void, box: (String, CGRect?) -> Void) async -> Bool {
+        guard let audio = try? AVAudioFile(forReading: file) else { log("ERROR can't read \(file.path)"); return false }
+        let seconds = Double(audio.length) / audio.fileFormat.sampleRate
+        soundFile = file
+        mark("talk")
+        hold([.control, .option])
+        guard await SmartDebug.until(3, { self.phase == .listening }) else { log("ERROR ⌃⌥ didn't start listening"); return false }
+        mark("listening")
+        try? await Task.sleep(for: .seconds(0.6))
+        box("pill", pillFrame)
+        try? await Task.sleep(for: .seconds(seconds))
+        mark("release")
+        hold([])
+        _ = await SmartDebug.until(60) {
+            switch self.phase {
+            case .typed, .copied, .note, .idle: true
+            default: false
+            }
+        }
+        mark("typed")
+        if let r = lastRun {
+            log("HEARD \(r.heard)")
+            log("TEXT talk \(r.typed)")
+            log("RESULT talk cleaned=\(r.cleaned) outcome=\(r.outcome.map { "\($0)" } ?? "-") cleanMs=\(r.cleanMs)")
+        }
+        try? await Task.sleep(for: .seconds(3.5))
+        return lastRun?.outcome == .typed
+    }
+}
+
+extension ShelfController {
+    /// The feature video's shelf scene: a Finder window on `folder`, its files selected and dragged
+    /// with real mouse events to the shelf, then Rename & organize and Apply. Needs Accessibility
+    /// (to press keys and move the mouse). -TarnShelfDrag fake skips the drag (the files arrive
+    /// on the shelf as a drop would bring them).
+    func demoScene(folder: URL, screen: NSScreen, log: @escaping (String) -> Void, mark: (String) -> Void, box: (String, CGRect?) -> Void) async -> Bool {
+        let v = screen.visibleFrame, top = screen.frame.maxY
+        NSWorkspace.shared.open(folder)
+        try? await Task.sleep(for: .seconds(1.6))
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { return false }
+        let app = AXUIElementCreateApplication(finder.processIdentifier)
+        finder.activate()
+        try? await Task.sleep(for: .seconds(0.5))
+        guard let window = AX.element(app, kAXFocusedWindowAttribute) ?? (AX.value(app, kAXWindowsAttribute) as? [AXUIElement])?.first else {
+            log("ERROR no Finder window")
+            return false
+        }
+        // A known place and size: lower middle of the screen, clear of the shelf (Quartz points).
+        var origin = CGPoint(x: v.midX - 380, y: top - v.maxY + 190)
+        var size = CGSize(width: 760, height: 430)
+        if let p = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, p) }
+        if let s = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, s) }
+        try? await Task.sleep(for: .seconds(0.8))
+        let frame = AX.frame(window) ?? CGRect(origin: origin, size: size)
+        box("finder", CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height))
+        // One of the files in the window: the first thing under a grid of points that names a file.
+        var item: CGPoint?
+        scan: for y in stride(from: frame.minY + 96, to: frame.maxY - 36, by: 18) {
+            for x in stride(from: frame.minX + 190, to: frame.maxX - 30, by: 26) where Self.isFile(app, CGPoint(x: x, y: y)) {
+                item = CGPoint(x: x, y: y)
+                break scan
+            }
+        }
+        log("INFO finder window=\(NSStringFromRect(frame)) item=\(item.map { NSStringFromPoint($0) } ?? "none")")
+        let fake = UserDefaults.standard.string(forKey: "TarnShelfDrag") == "fake" || item == nil
+        mark("select")
+        // Select everything in the folder, as someone clearing a mess would.
+        Keys.press(Keys.a)
+        try? await Task.sleep(for: .seconds(1.0))
+        mark("drag")
+        if fake {
+            dragBegan()
+            try? await Task.sleep(for: .seconds(1.2))
+            dropped([folder])
+        } else if let item {
+            // The waiting shelf's middle: under the menu bar, centred.
+            let target = CGPoint(x: screen.frame.midX, y: top - v.maxY + 8 + 23)
+            let source = CGEventSource(stateID: .combinedSessionState)
+            func post(_ type: CGEventType, _ p: CGPoint) {
+                let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
+                e?.flags = []
+                e?.post(tap: .cghidEventTap)
+            }
+            post(.mouseMoved, item)
+            try? await Task.sleep(for: .milliseconds(250))
+            post(.leftMouseDown, item)
+            try? await Task.sleep(for: .milliseconds(320))
+            // A hand's path: a small start, then an eased sweep up to the shelf.
+            let steps = 84
+            for i in 1...steps {
+                let t = Double(i) / Double(steps)
+                let ease = t * t * (3 - 2 * t)
+                post(.leftMouseDragged, CGPoint(x: item.x + (target.x - item.x) * ease, y: item.y + (target.y - item.y) * ease))
+                try? await Task.sleep(for: .milliseconds(i < 8 ? 30 : 16))
+                if i == 30 { mark("shelf") }
+            }
+            // Over the shelf: a moment for it to light up.
+            for i in 0..<36 {
+                post(.leftMouseDragged, CGPoint(x: target.x + (i % 2 == 0 ? 0.5 : -0.5), y: target.y))
+                try? await Task.sleep(for: .milliseconds(22))
+            }
+            post(.leftMouseUp, target)
+        }
+        guard await SmartDebug.until(4, { self.phase == .choose }) else {
+            log("ERROR the files didn't reach the shelf (phase=\(phase))")
+            return false
+        }
+        mark("drop")
+        try? await Task.sleep(for: .seconds(0.7))
+        box("shelf", boxOnScreen(screen))
+        try? await Task.sleep(for: .seconds(1.4))
+        mark("pick")
+        run(.tidy)
+        try? await Task.sleep(for: .seconds(0.6))
+        _ = await SmartDebug.until(240) { !self.busy }
+        mark("planned")
+        for r in files?.rows ?? [] {
+            log("ROW \(r.source.lastPathComponent) -> \(r.folder.isEmpty ? "." : r.folder)/\(r.proposedName)\(r.include ? "" : " (unticked)")")
+        }
+        guard phase == .plan else { log("ERROR no plan (phase=\(phase))"); return false }
+        try? await Task.sleep(for: .seconds(0.6))
+        box("shelf-plan", boxOnScreen(screen))
+        try? await Task.sleep(for: .seconds(3.0))
+        mark("apply")
+        applyTidy()
+        log("APPLY \(phase)")
+        try? await Task.sleep(for: .seconds(4.0))
+        mark("applied")
+        // Leave no Finder window behind.
+        finder.activate()
+        try? await Task.sleep(for: .milliseconds(300))
+        Keys.press(Keys.w)
+        return true
+    }
+
+    /// True when the thing at a point in Finder's window stands for a file.
+    static func isFile(_ app: AXUIElement, _ p: CGPoint) -> Bool {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(p.x), Float(p.y), &hit) == .success, var e = hit else { return false }
+        for _ in 0..<3 {
+            let role = AX.string(e, kAXRoleAttribute) ?? ""
+            if role == "AXWindow" || role == "AXScrollArea" || role == "AXSplitGroup" || role == "AXToolbar" { return false }
+            if AX.string(e, "AXFilename") != nil || AX.value(e, kAXURLAttribute) != nil { return true }
+            guard let parent = AX.element(e, kAXParentAttribute) else { return false }
+            e = parent
+        }
+        return false
+    }
+
+    /// Roughly where the shelf is on screen (its window's upper part), for the video's camera.
+    func boxOnScreen(_ screen: NSScreen) -> CGRect {
+        let top = screen.visibleFrame.maxY
+        return CGRect(x: screen.frame.midX - 250, y: top - 330, width: 500, height: 330)
     }
 }
 

@@ -5,6 +5,16 @@
 #
 #   video/make_feature_demo.sh take [names…]   record these takes (default: all); a retake = run it again
 #   video/make_feature_demo.sh render          rebuild both from the recorded takes
+#   video/make_feature_demo.sh render-smart    video/out/tarn-smart.mp4 from the four takes below
+#
+# The second video (smart options, typing in place, hold to talk, the drop shelf) has four more
+# takes: reply (circle a message, Reply is offered first and typed into the other window), fix
+# (click in a text box, Fix goes over the words), talk (hold ⌃⌥; props/talk.aiff plays in place of
+# the microphone) and shelf (files dragged out of Finder with real mouse events, renamed and
+# organized). Tarn types into the Demo Note window for real, which macOS allows only with
+# Accessibility: these takes run SIGNED_APP (a copy signed as Tarn itself, so it has Tarn's own
+# permissions), started with `open`. They press keys and move the mouse, so a touch of the Mac
+# can't be told from the take itself and isn't watched for.
 #
 # Takes: sky-night sky-dawn sky-day sky-dusk (Tarn's window in each light, no model), circle (⌥⌘ and
 # a loop around a message, Reply), write (⌥⌘ and a click after a rough sentence, Fix), quick (the
@@ -29,6 +39,10 @@ FILES_ROOT=${FILES_ROOT:-/private/tmp/tarn-demo}    # the sample "Downloads" fol
 MUSIC=${MUSIC:-$V/music/in-dreamland.m4a}
 LOCK=${LOCK:-}
 ALL=(sky-night sky-dawn sky-day sky-dusk circle write quick calendar reminders connectors files menubar)
+SMART=(reply fix talk shelf)
+SIGNED_APP=${SIGNED_APP:-}
+# What is said in the talk take: rambling on purpose, so there is something to clean.
+TALK_TEXT="Um, so I was thinking, like, we should probably move the picnic to Sunday, uh, because, you know, it is going to rain on Saturday. And, um, can everyone bring a chair."
 MODE=${1:-take}; shift 2>/dev/null
 TAKES=(${@:-$ALL})
 
@@ -60,7 +74,42 @@ render() {
     say "$V/$f: $(ffprobe -v error -show_entries stream=width,height:format=duration,size -of compact=p=0:nk=1 $f | tr '\n' ' ')"
   done
 }
+# The second video: the four typing takes, the same edit style, and the voice from the talk take
+# mixed in where it was said (the music ducks under it).
+render_smart() {
+  mkdir -p out/raw
+  for n in $SMART; do
+    f=footage/feat-$n.mov
+    [[ -f $f ]] || { say "take missing: $n"; return 1; }
+    [[ out/raw/$n.mp4 -nt $f ]] && continue
+    say "raw take → out/raw/$n.mp4"
+    ffmpeg -v error -y -i $f -an -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart out/raw/$n.mp4 || return 1
+  done
+  python3 build_smart_timeline.py || return 1
+  [[ -d card-night ]] || node make_card.mjs night card-night || return 1
+  [[ render -nt render.swift ]] || swiftc -O -o render render.swift || return 1
+  ./render timeline-smart.json out/smart-silent.mp4 | tail -1
+  local dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out/smart-silent.mp4)
+  local outro=$(python3 -c "print(max(0, $dur - 3.5))")
+  local voice=$(cat out/smart-voice.txt 2>/dev/null)
+  local music="[1:a]atrim=0:$dur,asetpts=PTS-STARTPTS,afade=t=in:d=0.8,afade=t=out:st=$outro:d=3.5"
+  if [[ -n $voice && -f props/talk.aiff ]]; then
+    local ms=$(python3 -c "print(int($voice * 1000))")
+    ffmpeg -v error -y -i out/smart-silent.mp4 -i "$MUSIC" -i props/talk.aiff -filter_complex \
+      "$music[m];[2:a]aresample=48000,adelay=$ms:all=1,volume=1.5,apad,asplit=2[v1][v2];[m][v1]sidechaincompress=threshold=0.02:ratio=12:attack=15:release=600[duck];[duck][v2]amix=inputs=2:duration=first:normalize=0[a]" \
+      -map 0:v -map "[a]" -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart out/tarn-smart.mp4 || return 1
+  else
+    ffmpeg -v error -y -i out/smart-silent.mp4 -i "$MUSIC" -filter_complex "$music[m]" \
+      -map 0:v -map "[m]" -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart out/tarn-smart.mp4 || return 1
+  fi
+  ffmpeg -v error -y -i out/smart-silent.mp4 -c copy -movflags +faststart out/tarn-smart-no-music.mp4
+  rm -f out/smart-silent.mp4
+  for f in out/tarn-smart.mp4 out/raw/{reply,fix,talk,shelf}.mp4; do
+    say "$V/$f: $(ffprobe -v error -show_entries stream=width,height:format=duration,size -of compact=p=0:nk=1 $f | tr '\n' ' ')"
+  done
+}
 if [[ $MODE == render ]]; then render; exit $?; fi
+if [[ $MODE == render-smart ]]; then render_smart; exit $?; fi
 
 # MARK: checks
 command -v ffmpeg >/dev/null || { say "ffmpeg missing"; exit 1; }
@@ -134,13 +183,17 @@ take_lock() {
 
 # Scene, time of day and the Demo Note window (title, text, x y w h) for each take.
 typeset -A SCENE PHASE
-for n in $ALL; do SCENE[$n]=$n; PHASE[$n]=night; done
+for n in $ALL $SMART; do SCENE[$n]=$n; PHASE[$n]=night; done
 for p in dawn day dusk night; do SCENE[sky-$p]=sky; PHASE[sky-$p]=$p; done
 prop_for() {
   case $1 in
     circle) print -l -- "Message" props/message.txt $(( SW/2 - 470 )) $(( SH/2 - 230 )) 640 330 ;;
     write)  print -l -- "Draft" props/draft.txt $(( SW/2 - 390 )) $(( SH/2 - 160 )) 780 260 ;;
     quick)  print -l -- "Notes" props/notes.txt $(( SW/2 - 410 )) $(( SH/2 - 40 )) 820 360 ;;
+    # reply: the message on the left, and an empty reply with the cursor in it on the right.
+    reply)  print -l -- "Message" props/message.txt $(( SW/2 - 640 )) $(( SH/2 - 250 )) 620 380 "Reply" props/none.txt $(( SW/2 + 20 )) $(( SH/2 - 250 )) 620 380 ;;
+    fix)    print -l -- "Draft" props/draft.txt $(( SW/2 - 390 )) $(( SH/2 - 200 )) 780 260 ;;
+    talk)   print -l -- "Notes" props/none.txt $(( SW/2 - 390 )) $(( SH/2 - 230 )) 780 300 ;;
   esac
 }
 
@@ -148,7 +201,7 @@ one_take() {
   local name=$1 scene=${SCENE[$1]} phase=${PHASE[$1]}
   local P=$V/.feature-profile-$name
   rm -rf $P; mkdir -p $P footage
-  print '{"onboarded": true, "theme": "pixel", "webSearch": false, "memoryEnabled": false, "screenAsk": false, "screenAskDefaultApplied": true, "screenAskIntroShown": true, "screenRecordingAsked": true, "quickBar": true, "menuBarIcon": true, "autoUpdate": false}' > $P/settings.json
+  print '{"onboarded": true, "theme": "pixel", "webSearch": false, "memoryEnabled": false, "screenAsk": false, "screenAskDefaultApplied": true, "screenAskIntroShown": true, "screenRecordingAsked": true, "quickBar": true, "menuBarIcon": true, "autoUpdate": false, "typeIntroShown": true, "talk": true, "shelf": true}' > $P/settings.json
   print -r -- "$MODELS_JSON" > $P/models.json
   # Calendar and Reminders on, against made-up stores; their one-time card counts as seen.
   print '{"calendar": true, "reminders": true, "notes": false, "offered": true}' > $P/local-apps.json
@@ -163,6 +216,21 @@ one_take() {
     args+=(-TarnFeatureFolder $FILES_ROOT/Downloads)
   fi
   [[ $scene == quick ]] && args+=(-TarnFeatureClip "$(<props/notes.txt)")
+  local smart=""; [[ " $SMART " == *" $name "* ]] && smart=1
+  if [[ $scene == talk ]]; then
+    # What is "said": spoken by the Mac's own voice into a file, played in place of the microphone.
+    print -r -- "$TALK_TEXT" > props/talk.new
+    cmp -s props/talk.new props/talk.txt 2>/dev/null && [[ -f props/talk.aiff ]] || { mv props/talk.new props/talk.txt; /usr/bin/say -o props/talk.aiff "$TALK_TEXT"; }
+    rm -f props/talk.new
+    args+=(-TarnTalkFile $V/props/talk.aiff)
+  fi
+  if [[ $scene == shelf ]]; then
+    rm -rf $FILES_ROOT; mkdir -p $FILES_ROOT
+    ./make_feature_props $FILES_ROOT >/dev/null
+    args+=(-TarnFeatureFolder $FILES_ROOT/Downloads)
+  fi
+  if [[ -n $smart && -z $SIGNED_APP ]]; then say "[$name] needs SIGNED_APP (a copy of the build signed as Tarn itself)"; return 1; fi
+  local allowed=(Tarn "Demo Note" Dock "Window Server"); [[ $scene == shelf ]] && allowed+=(Finder)
 
   wait_ready || return 2
   take_lock || { say "lock busy"; return 2; }
@@ -174,14 +242,22 @@ one_take() {
   local t_begin=$SECONDS
   HIDDEN=$(./stage hide)
   say "[$name] hid pids: ${HIDDEN:-none}"
-  TARN_DATA_DIR=$P TARN_MODELS_DIR=$MODELS "$APP/Contents/MacOS/Tarn" "${args[@]}" > $P/stdout.log 2>&1 &
-  TARN=$!
+  if [[ -n $smart ]]; then
+    # Started by macOS itself, so it runs with Tarn's own permissions (Accessibility), not this shell's.
+    open -n --env TARN_DATA_DIR=$P --env TARN_MODELS_DIR=$MODELS "$SIGNED_APP" --args "${args[@]}"
+    TARN=""
+    for i in {1..40}; do TARN=$(pgrep -n -f "$SIGNED_APP/Contents/MacOS/Tarn"); [[ -n $TARN ]] && break; sleep 0.25; done
+    [[ -z $TARN ]] && { say "[$name] the signed copy didn't start"; restore; return 1; }
+  else
+    TARN_DATA_DIR=$P TARN_MODELS_DIR=$MODELS "$APP/Contents/MacOS/Tarn" "${args[@]}" > $P/stdout.log 2>&1 &
+    TARN=$!
+  fi
   local ok="" touched=""
   for i in {1..480}; do
     if (( $(idle) < SECONDS - t_begin - 2 )); then touched=1; break; fi
     if grep -q WANT-PROP $P/tour.log 2>/dev/null && [[ -z $PROP ]]; then
       local spec=("${(@f)$(prop_for $scene)}")
-      "./Demo Note" "${spec[1]}" "${spec[2]}" ${spec[3]} ${spec[4]} ${spec[5]} ${spec[6]} 21 &
+      "./Demo Note" "${spec[1]}" "${spec[2]}" ${spec[3]} ${spec[4]} ${spec[5]} ${spec[6]} 21 "${(@)spec[7,-1]}" &
       PROP=$!
       sleep 1.5; touch $P/prop.ack
     fi
@@ -199,7 +275,7 @@ one_take() {
   [[ -n $LOCKED ]] && echo "feature-video (Claude, t3/feature-video-pixel-demo) pid=$$ tarn=$TARN engine=$engine" > "$LOCK/owner"
   local pre=""
   for i in {1..15}; do
-    pre=$(./stage intruders Tarn "Demo Note" Dock "Window Server"); [[ -z $pre ]] && break
+    pre=$(./stage intruders $allowed); [[ -z $pre ]] && break
     # An app that showed itself again while Tarn was loading: hide it again (and bring it back later).
     (( i % 5 == 1 )) && { local more=$(./stage hide app.tarn.mac "Demo Note"); HIDDEN="$HIDDEN $more"; }
     sleep 0.4
@@ -215,17 +291,17 @@ one_take() {
   say "[$name] recording"
   local intruded=""
   while kill -0 $TARN 2>/dev/null; do
-    if (( $(idle) < SECONDS - t_begin - 2 )); then touched=1; say "[$name] the Mac was touched: stopping"; break; fi
+    if [[ -z $smart ]] && (( $(idle) < SECONDS - t_begin - 2 )); then touched=1; say "[$name] the Mac was touched: stopping"; break; fi
     # Stop recording once the scene is done, while Tarn's window still covers the desktop.
     grep -q "^DONE" $P/tour.log 2>/dev/null && break
-    intruded=$(./stage intruders Tarn "Demo Note" Dock "Window Server")
+    intruded=$(./stage intruders $allowed)
     if [[ -n $intruded ]]; then say "[$name] another window came on screen ($intruded): stopping"; break; fi
     sleep 0.4
   done
   kill -INT $REC 2>/dev/null; wait $REC 2>/dev/null; REC=""
   for i in {1..10}; do kill -0 $TARN 2>/dev/null || break; sleep 0.5; done
   restore
-  grep -E "^(TEXT|RESULT|ROW|APPLY|UNDO|HIT|ERROR|INFO read)" $P/tour.log | sed "s/^/   /"
+  grep -E "^(TEXT|RESULT|ROW|APPLY|UNDO|HIT|ERROR|INFO read|OPTIONS|SENSE|TYPED|HEARD|INFO finder)" $P/tour.log | sed "s/^/   /"
   if [[ -n $touched || -n $intruded ]] || ! grep -q "^DONE" $P/tour.log; then
     say "[$name] take not usable"; rm -f footage/feat-$name.mov; return 1
   fi

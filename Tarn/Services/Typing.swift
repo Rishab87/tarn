@@ -192,7 +192,7 @@ struct ClipboardKeep {
 /// Key presses in the app in front, as the person would make them.
 @MainActor
 enum Keys {
-    static let a: CGKeyCode = 0, c: CGKeyCode = 8, v: CGKeyCode = 9, z: CGKeyCode = 6, right: CGKeyCode = 124
+    static let a: CGKeyCode = 0, c: CGKeyCode = 8, v: CGKeyCode = 9, z: CGKeyCode = 6, w: CGKeyCode = 13, right: CGKeyCode = 124
 
     /// What was pressed, for tests and scripted runs (no real key is pressed while this is set).
     static var recorder: ((String) -> Void)?
@@ -231,6 +231,7 @@ enum Keys {
         case c: "C"
         case v: "V"
         case z: "Z"
+        case w: "W"
         case right: "→"
         default: "key\(key)"
         }

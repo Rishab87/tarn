@@ -7,20 +7,29 @@ import Speech
 ///
 /// Needs the Microphone permission only. Measured on an M5 MacBook Air: 14 seconds of speech
 /// written down in 0.4 seconds.
-final class SpeechListener: @unchecked Sendable {
+///
+/// The microphone is the Mac's chosen input, except when that is a Bluetooth headset and the Mac
+/// has a microphone of its own: opening a headset's microphone drops its sound to call quality
+/// and takes over a second (measured: the first sound arrived 78 ms after opening the Mac's own
+/// microphone), so the Mac's own is used instead.
+final class SpeechListener: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     /// The words so far (settled ones and the still-changing end), and the loudness right now
     /// (0…1). Called on the main actor.
     var onText: (@MainActor (String) -> Void)?
     var onLevel: (@MainActor (Float) -> Void)?
 
-    private let engine = AVAudioEngine()
+    private let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "app.tarn.listening", qos: .userInteractive)
     private var analyzer: SpeechAnalyzer?
     private var feed: AsyncStream<AnalyzerInput>.Continuation?
     private var reading: Task<Void, Never>?
     private let lock = NSLock()
     private var settled = ""
     private var changing = ""
-    private var tapped = false
+    private var running = false
+    /// What the recogniser wants, and the converter from whatever the microphone gives.
+    private var wanted: AVAudioFormat?
+    private var converter: AVAudioConverter?
 
     enum Problem: LocalizedError {
         case language(String)
@@ -82,26 +91,53 @@ final class SpeechListener: @unchecked Sendable {
         return format
     }
 
+    /// The microphone to listen with (see the note above about Bluetooth headsets).
+    static func microphone() -> AVCaptureDevice? {
+        let all = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
+        let chosen = AVCaptureDevice.default(for: .audio)
+        // Core Audio's transport codes: 'blue' and 'blea' are Bluetooth, 'bltn' is built in.
+        let bluetooth: Set<Int32> = [0x626C_7565, 0x626C_6561]
+        if let chosen, bluetooth.contains(chosen.transportType), let own = all.first(where: { $0.transportType == 0x626C_746E }) { return own }
+        return chosen ?? all.first
+    }
+
     /// Opens the microphone and starts writing down what is said.
     func start() async throws {
-        let format = try await prepare()
-        let input = engine.inputNode
-        let native = input.outputFormat(forBus: 0)
-        guard native.sampleRate > 0, native.channelCount > 0, let converter = AVAudioConverter(from: native, to: format) else { throw Problem.noMicrophone }
-        converter.primeMethod = .none
-        input.installTap(onBus: 0, bufferSize: 2048, format: native) { [weak self] buffer, _ in
-            self?.take(buffer, converter: converter, format: format)
+        wanted = try await prepare()
+        guard let device = Self.microphone(), let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
+            throw Problem.noMicrophone
         }
-        tapped = true
-        engine.prepare()
-        try engine.start()
+        session.addInput(input)
+        let output = AVCaptureAudioDataOutput()
+        output.setSampleBufferDelegate(self, queue: queue)
+        guard session.canAddOutput(output) else { throw Problem.noMicrophone }
+        session.addOutput(output)
+        running = true
+        // Starting the session waits for the hardware; not on the main thread.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            queue.async {
+                self.session.startRunning()
+                done.resume()
+            }
+        }
+    }
+
+    /// Sound from the microphone, on the listening queue.
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let buffer = Self.pcm(sample) else { return }
+        take(buffer)
     }
 
     /// One buffer from the microphone (or a file): its loudness to the bars, its sound to the recogniser.
-    private func take(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter, format: AVAudioFormat) {
+    private func take(_ buffer: AVAudioPCMBuffer) {
         let level = Self.level(buffer)
         Task { @MainActor [weak self] in self?.onLevel?(level) }
-        guard let out = Self.convert(buffer, with: converter, to: format) else { return }
+        guard let wanted else { return }
+        if converter == nil || converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: wanted)
+            converter?.primeMethod = .none
+        }
+        guard let converter, let out = Self.convert(buffer, with: converter, to: wanted) else { return }
         feed?.yield(AnalyzerInput(buffer: out))
     }
 
@@ -125,32 +161,42 @@ final class SpeechListener: @unchecked Sendable {
     }
 
     private func stopMicrophone() {
-        guard tapped else { return }
-        tapped = false
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        guard running else { return }
+        running = false
+        // The last buffers are already on their way to the recogniser when this returns.
+        queue.sync { session.stopRunning() }
     }
 
     /// Scripted runs and tests: a sound file in place of the microphone, fed at the speed it would
     /// be spoken (so the words and the bars move as they would live), through the same recogniser.
     func play(file url: URL, realTime: Bool = true) async throws {
-        let format = try await prepare()
+        wanted = try await prepare()
         let file = try AVAudioFile(forReading: url)
         let native = file.processingFormat
-        guard let converter = AVAudioConverter(from: native, to: format) else { throw Problem.noMicrophone }
-        converter.primeMethod = .none
         let chunk: AVAudioFrameCount = 2048
         while file.framePosition < file.length {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: native, frameCapacity: chunk) else { break }
             try file.read(into: buffer, frameCount: chunk)
             if buffer.frameLength == 0 { break }
-            take(buffer, converter: converter, format: format)
+            queue.sync { take(buffer) }
             if realTime { try? await Task.sleep(for: .seconds(Double(buffer.frameLength) / native.sampleRate)) }
             if Task.isCancelled { break }
         }
     }
 
     // MARK: Sound
+
+    /// The microphone's sample buffer as an audio buffer.
+    static func pcm(_ sample: CMSampleBuffer) -> AVAudioPCMBuffer? {
+        guard let description = CMSampleBufferGetFormatDescription(sample),
+              let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description),
+              let format = AVAudioFormat(streamDescription: stream) else { return nil }
+        let frames = AVAudioFrameCount(CMSampleBufferGetNumSamples(sample))
+        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return nil }
+        buffer.frameLength = frames
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList) == noErr else { return nil }
+        return buffer
+    }
 
     /// Loudness of one buffer as 0…1: quiet room near 0, ordinary speech around the middle.
     static func level(_ buffer: AVAudioPCMBuffer) -> Float {
@@ -161,6 +207,8 @@ final class SpeechListener: @unchecked Sendable {
             for i in 0..<n { sum += data[i] * data[i] }
         } else if let data = buffer.int16ChannelData?[0] {
             for i in 0..<n { let v = Float(data[i]) / 32768; sum += v * v }
+        } else if let data = buffer.int32ChannelData?[0] {
+            for i in 0..<n { let v = Float(data[i]) / 2_147_483_648; sum += v * v }
         } else {
             return 0
         }

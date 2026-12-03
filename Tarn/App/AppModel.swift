@@ -1840,6 +1840,7 @@ final class AppModel {
             return
         }
         if SmartDebug.accessCheck(log: tourLog) { return }
+        if SmartDebug.typeCheck(model: self, log: tourLog) { return }
         if let talk, talk.debugAutomation(model: self, log: tourLog) { return }
         if let shelf, shelf.debugAutomation(model: self, log: tourLog) { return }
         if let ask = screenAsk, ask.debugAutomation(log: tourLog) { return }
