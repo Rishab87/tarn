@@ -26,7 +26,7 @@ Tarn is a native macOS app that makes local AI simple for anyone. When you first
 - **Looks things up.** Searches the web through DuckDuckGo when it needs current information, and links its sources.
 - **Works in your folders.** Share a folder and it can read, search, write and run commands there. It asks before every change.
 - **Connectors (MCP) and skills.** It talks to local and remote MCP servers, and can import them from Claude Desktop. Skills use the same `SKILL.md` format as Claude.
-- **Respects your Mac.** It warns you when memory runs low, unloads the model when idle, and keeps its prompt cache capped.
+- **Respects your Mac.** It warns you when memory runs low, unloads the model when idle (on a Mac with plenty of memory it keeps it ready instead), and keeps its prompt cache capped.
 - **Moves with you.** It backs up chats, memories, skills and connectors to one zip file and restores them on a new Mac.
 - **Updates itself.** Sparkle updates (optional), plus an update check on each launch for the model files.
 - **Counts the water you save.** About 1.1 mL per answer not served from a data center. The method is in [docs/WATER.md](docs/WATER.md).

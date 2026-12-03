@@ -286,3 +286,76 @@ struct GuardLoadTimeTests {
         #expect(d.unload == .now(.memoryCritical))
     }
 }
+
+@Suite("Guardrails: a Mac with room keeps the model")
+struct GuardRoomyTests {
+    private let GiB: Int64 = 1 << 30
+    private func picks(_ ram: Int64, _ share: Double, _ bandwidth: Double) -> Picks {
+        ModelFit.picks(ramBytes: ram * GiB, gpuWorkingSetBytes: Int64(Double(ram * GiB) * share), bandwidthGBs: bandwidth)
+    }
+    private func roomy(_ pick: ModelPick?, _ p: Picks) -> Bool {
+        Guardrails.roomy(footprintBytes: pick?.footprintBytes ?? 0, budgetBytes: p.budgetBytes)
+    }
+
+    @Test func whichMacsHaveRoom() {
+        // The 27B on Macs with 64 GB or more: it takes a third of the budget or less.
+        for (ram, bw) in [(Int64(64), 614.0), (96, 614), (128, 614), (256, 819)] {
+            let p = picks(ram, 0.8, bw)
+            #expect(p.recommended?.model.id == "qwen3.8-27b")
+            #expect(roomy(p.recommended, p), "the 27B on \(ram) GB")
+            #expect(roomy(p.lighter, p))
+        }
+        // A 16 GB Mac never: neither its 9B nor its lighter 4B.
+        let small = picks(16, 0.74, 153)
+        #expect(!roomy(small.recommended, small) && !roomy(small.lighter, small))
+        // 24 GB with the 9B: over half the budget.
+        let mid = picks(24, 0.74, 273)
+        #expect(!roomy(mid.recommended, mid))
+        // 32 and 36 GB: the 35B fills the budget; the lighter 9B does have room.
+        for (ram, bw) in [(Int64(32), 150.0), (36, 307)] {
+            let p = picks(ram, 0.78, bw)
+            #expect(!roomy(p.recommended, p))
+            #expect(roomy(p.lighter, p))
+        }
+        // The very large model someone chose on a 128 GB Mac is never roomy.
+        let big = picks(128, 0.8, 614)
+        #expect(big.bigger != nil && !roomy(big.bigger, big))
+        // Nothing known: no.
+        #expect(!Guardrails.roomy(footprintBytes: 0, budgetBytes: 100) && !Guardrails.roomy(footprintBytes: 10, budgetBytes: 0))
+        #expect(Guardrails.roomy(footprintBytes: 40, budgetBytes: 100) && !Guardrails.roomy(footprintBytes: 41, budgetBytes: 100))
+    }
+
+    @Test func theDefaultSettingMeansKeepItOnlyWithRoom() {
+        #expect(Guardrails.idleLimit(minutes: 15, roomy: false) == 900)
+        #expect(Guardrails.idleLimit(minutes: 15, roomy: true) == nil)
+        // A time the person picked is kept, room or not.
+        #expect(Guardrails.idleLimit(minutes: 5, roomy: true) == 300)
+        #expect(Guardrails.idleLimit(minutes: 60, roomy: true) == 3600)
+        #expect(Guardrails.idleLimit(minutes: 0, roomy: false) == nil && Guardrails.idleLimit(minutes: 0, roomy: true) == nil)
+        #expect(AppSettings().idleUnloadMinutes == AppSettings.defaultIdleUnloadMinutes)
+    }
+
+    @Test func aRoomyModelStaysWithNoWindow() {
+        // A day unused, no window, the setting at its default (so no limit): it stays.
+        let kept = calm { $0.roomy = true; $0.windowVisible = false; $0.idleLimitSeconds = nil; $0.idleSeconds = 86_400 }
+        #expect(Guardrails.decide(kept) == GuardDecision())
+        // The same Mac without room lets go after 5 minutes.
+        let gone = calm { $0.windowVisible = false; $0.idleLimitSeconds = nil; $0.idleSeconds = 300 }
+        #expect(Guardrails.decide(gone).unload == .now(.noWindow))
+    }
+
+    @Test func aChosenTimeStillAppliesWithRoom() {
+        let hidden = calm { $0.roomy = true; $0.windowVisible = false; $0.idleLimitSeconds = 300; $0.idleSeconds = 300 }
+        #expect(Guardrails.decide(hidden).unload == .now(.noWindow))
+        let shown = calm { $0.roomy = true; $0.idleLimitSeconds = 300; $0.idleSeconds = 300 }
+        #expect(Guardrails.decide(shown).unload == .now(.idle))
+        // Not yet: the 5-minute cap without a window is gone, only the chosen hour counts.
+        let hour = calm { $0.roomy = true; $0.windowVisible = false; $0.idleLimitSeconds = 3600; $0.idleSeconds = 3599 }
+        #expect(Guardrails.decide(hour).unload == .none)
+    }
+
+    @Test func memoryCriticalStillTakesARoomyModel() {
+        let d = Guardrails.decide(critical(15, free: 5) { $0.roomy = true; $0.idleLimitSeconds = nil })
+        #expect(d.unload == .now(.memoryCritical))
+    }
+}

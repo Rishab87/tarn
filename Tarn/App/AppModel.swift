@@ -340,6 +340,14 @@ final class AppModel {
         return [picks.recommended, picks.lighter, picks.bigger].compactMap { $0 }.first { $0.model.id == id }?.contextTokens ?? 8192
     }
 
+    /// The model in use is a small part of what this Mac can spare for the AI, so Tarn keeps it
+    /// in memory instead of unloading it when idle (Guardrails.roomy). Big Macs, in practice.
+    var keepsModelLoaded: Bool {
+        guard let id = activeModelId,
+              let p = [picks.recommended, picks.lighter, picks.bigger].compactMap({ $0 }).first(where: { $0.model.id == id }) else { return false }
+        return Guardrails.roomy(footprintBytes: p.footprintBytes, budgetBytes: picks.budgetBytes)
+    }
+
     /// Models larger than the memory budget let llama.cpp decide how many layers fit on the GPU.
     func needsFit(_ id: String) -> Bool {
         guard let p = [picks.recommended, picks.lighter, picks.bigger].compactMap({ $0 }).first(where: { $0.model.id == id }) else { return false }
@@ -655,7 +663,8 @@ final class AppModel {
         if case .ready = engineState { s.modelLoaded = !unloading }
         s.idleSeconds = engine.idleSeconds
         s.loadSeconds = engine.lastLoadSeconds
-        s.idleLimitSeconds = settings.idleUnloadMinutes > 0 ? Double(settings.idleUnloadMinutes * 60) : nil
+        s.roomy = keepsModelLoaded
+        s.idleLimitSeconds = Guardrails.idleLimit(minutes: settings.idleUnloadMinutes, roomy: s.roomy)
         s.memoryGuard = settings.memoryGuard
         return s
     }

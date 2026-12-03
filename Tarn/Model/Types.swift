@@ -55,8 +55,10 @@ struct AppSettings: Codable, Equatable {
     var keepMemoryOutOfSearches = true
     /// Let the model think step by step before answering.
     var thinking = false
-    /// Unload the model after this many idle minutes. 0 = never.
-    var idleUnloadMinutes = 15
+    /// Unload the model after this many idle minutes. 0 = never. Left at the default, a Mac
+    /// with room for the model keeps it loaded instead (Guardrails.roomy).
+    var idleUnloadMinutes = AppSettings.defaultIdleUnloadMinutes
+    static let defaultIdleUnloadMinutes = 15
     var memoryGuard = true
     /// Remember facts about the user across chats (stored only on this Mac).
     var memoryEnabled = true

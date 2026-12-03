@@ -64,7 +64,8 @@ private struct GeneralPane: View {
                 }
                 Picker(selection: Binding(get: { model.settings.idleUnloadMinutes }, set: { v in model.update { $0.idleUnloadMinutes = v } })) {
                     Text("After 5 minutes").tag(5)
-                    Text("After 15 minutes").tag(15)
+                    // On a Mac with room for the model, the default keeps it loaded (Guardrails.roomy).
+                    Text(model.keepsModelLoaded ? "Keep it loaded (this Mac has room)" : "After 15 minutes").tag(AppSettings.defaultIdleUnloadMinutes)
                     Text("After 30 minutes").tag(30)
                     Text("After 1 hour").tag(60)
                     Text("Never").tag(0)

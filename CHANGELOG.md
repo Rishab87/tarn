@@ -1,6 +1,6 @@
 # Tarn 0.4.0 (12)
 
-Not released yet. Tarn now types into the app you are in, listens, and takes files you drag.
+Released 3 December 2026. Tarn now lives outside the chat box: it types into the app you are in, listens, and takes files you drag.
 
 ## Options that fit what you circled
 
@@ -58,6 +58,26 @@ Eight mixed files (PDFs, scans, screenshots, notes) were named in 7.4 seconds, s
 - Finder stays in front while you drop.
 - It can be switched off under Settings → General → Shortcuts.
 
+## Big Macs keep the AI ready
+
+These three features are used from other apps, with no Tarn window open. Until now the AI left memory 5 minutes after its last use in that case, on every Mac, so the next ⌥⌘ had to load it again.
+
+- On a Mac with room, the AI now stays in memory while Tarn runs, so ⌥⌘, hold to talk and the notch answer at once.
+- "Room" means the model takes two fifths or less of the memory Tarn sets aside for the AI (which already leaves half your RAM, up to 12 GB, to macOS and your apps).
+
+| Mac | Model | Share of the AI's memory | Stays loaded |
+|---|---|---|---|
+| 16 GB | 9B | 81% | no, as before |
+| 24 GB | 9B | 54% | no, as before |
+| 32 to 36 GB | 35B | 73 to 88% | no, as before |
+| 32 GB and up | 9B (Lighter) | 33% or less | yes |
+| 64 GB and up | 27B | 34% or less | yes |
+| 128 GB and up | the very large models you can choose | about 90% | no: 30 minutes, as before |
+
+- Tarn still gives the memory back at once if your Mac truly runs out (memory critical for 15 seconds with 5% or less free).
+- A time you picked yourself under Settings → General → "Free memory when Tarn isn't in use" is always kept. On these Macs the default reads "Keep it loaded (this Mac has room)".
+- Not measured on such a Mac: the development Mac has 16 GB. The rule itself is covered by tests against the same example Macs the model picker uses.
+
 ## Settings got smaller
 
 Everything above is on from the start. Settings → General has one folded **Shortcuts** row for the four switches, and a permission line only while one is missing.
@@ -67,7 +87,7 @@ Everything above is on from the start. Settings → General has one folded **Sho
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 462 automated tests cover this release.
+- 467 automated tests cover this release.
 
 Needs macOS 26 or later on Apple silicon.
 
