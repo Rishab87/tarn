@@ -40,16 +40,21 @@ asked for tab-separated rows and Tarn writes the CSV itself, because the model d
 quote a comma inside a cell (measured: 8 rows, 4 of them broken, before the change).
 
 **Where the box opens** (`PanelPlacement`). At a click: at the pointer, where the hand already
-is, growing away from it. Round a circled region (`outside`): never on its outline, which now
-stays on screen. The box goes to the side nearest the pointer that has room, 24 points clear,
-level with the pointer along that side. Beside the circle it needs the box's width (400);
-under or over it, at least 260 points, and a conversation is squeezed to the room there
-(`tallLimit`; a wide message near the top of a 956-point screen leaves 435). When no side
-holds a conversation, the options still sit under or over the circle and only a conversation
-grows back across it. Only when nearly the whole screen was circled does it open at the
-pointer. Until 0.4.1 it always opened at the pointer, which after a circle is on the line
-(Rishab, 4 December 2026: "the chatbox should be outside the circled area not on the line
-exactly").
+is, growing away from it. Round a circled region (`forCircle`): never on its outline, which now
+stays on screen.
+
+- Beside the circle when there is room: on the side nearest the pointer, 24 points clear, level
+  with the pointer along that side. To the left or right it needs the box's width (400); under
+  or over, at least 260 points, and a conversation is squeezed to the room there (`tallLimit`;
+  a wide message near the top of a 956-point screen leaves 435).
+- Inside the circle when a big part of the screen was circled and no side has that room: 24
+  points in from the line, near the pointer, growing towards the middle, and no taller than
+  the circle allows.
+- At the pointer, as before, only on a display too small for either.
+
+Until 0.4.1 it always opened at the pointer, which after a circle is on the line (Rishab, 4
+December 2026: "the chatbox should be outside the circled area not on the line exactly", and
+"if the whole screen is circled or big chunk of screen then obv inside").
 
 The box shows three states in one piece of glass: the
 options; one line while Tarn writes ("Fixing…" and the words as they come); one line after

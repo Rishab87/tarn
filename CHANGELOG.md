@@ -6,7 +6,7 @@ Not released yet. Tarn now lives outside the chat box: it types into the app you
 
 ## Options that fit what you circled
 
-Hold **⌥⌘** for a moment and circle something. You can let go of the keys as soon as the screen pauses: it stays until you circle, and Esc or ⌥⌘ again cancels. The box now opens beside what you circled, on the side nearest your pointer and clear of its outline, with the two or three things that fit it instead of the same list every time.
+Hold **⌥⌘** for a moment and circle something. You can let go of the keys as soon as the screen pauses: it stays until you circle, and Esc or ⌥⌘ again cancels. The box now opens beside what you circled, on the side nearest your pointer and clear of its outline (inside it, when you circled most of the screen), with the two or three things that fit it instead of the same list every time.
 
 | You circled | Offered first |
 |---|---|
@@ -114,7 +114,7 @@ Everything above is on from the start. Settings → General has one folded **Sho
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 482 automated tests cover this release.
+- 483 automated tests cover this release.
 
 ## Fixed since 0.4.0
 

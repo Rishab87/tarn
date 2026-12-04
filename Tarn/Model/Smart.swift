@@ -279,22 +279,25 @@ enum PanelPlacement {
     static let leastTall: CGFloat = 260
     /// The height of the box while it shows only its options.
     static let small: CGFloat = 46
+    /// The least height a conversation needs inside a circle for the box to go there.
+    static let leastInside: CGFloat = 180
 
     private enum Side { case right, left, below, above }
 
-    /// Where the box opens for a circled region: outside it, never on its outline. It goes to the
-    /// side nearest the pointer that has room, level with the pointer along that side, and
-    /// `height` is how tall a conversation may grow there (squeezed, down to `leastTall`, when the
-    /// room under or over the circle is short). When no side has that much room, the options
-    /// still sit outside, under or over it, and only a conversation grows back across it. nil
-    /// for a click, and when nearly the whole screen was circled: then the box opens at the
-    /// pointer, as it always did.
-    static func outside(pointer p: CGPoint, selection s: CGRect, tall: CGSize, visible v: CGRect) -> (anchor: PanelAnchor, corner: CGPoint, height: CGFloat)? {
+    /// Where the box opens for a circled region: never on its outline.
+    ///
+    /// Beside the circle when there is room: on the side nearest the pointer, level with the
+    /// pointer along that side, with `height` how tall a conversation may grow there (squeezed,
+    /// down to `leastTall`, when the room under or over the circle is short). When a big part of
+    /// the screen was circled and no side has that room, inside the circle instead, clear of
+    /// the line, near the pointer and growing towards the middle. nil for a click, and on a
+    /// display too small for either: then the box opens at the pointer, as it always did.
+    static func forCircle(pointer p: CGPoint, selection s: CGRect, tall: CGSize, visible v: CGRect)
+        -> (anchor: PanelAnchor, corner: CGPoint, height: CGFloat, inside: Bool)? {
         guard s.width >= 2, s.height >= 2 else { return nil }
         // Coordinates are AppKit's: y grows upwards, so "below" is the smaller y.
         let full = min(tall.height, v.height)
         let roomBelow = s.minY - clear - v.minY, roomAbove = v.maxY - (s.maxY + clear)
-        let toBelow = abs(p.y - (s.minY - clear)), toAbove = abs(s.maxY + clear - p.y)
         // Under or over it the box starts at the pointer; leftwards when the width only fits that way.
         let level = min(max(p.x, s.minX), s.maxX)
         let right = level + tall.width <= v.maxX || level - tall.width < v.minX
@@ -303,8 +306,8 @@ enum PanelPlacement {
         var fits: [(move: CGFloat, side: Side, height: CGFloat)] = []
         if s.maxX + clear + tall.width <= v.maxX { fits.append((abs(s.maxX + clear - p.x), .right, full)) }
         if s.minX - clear - tall.width >= v.minX { fits.append((abs(p.x - (s.minX - clear)), .left, full)) }
-        if roomBelow >= leastTall { fits.append((toBelow, .below, min(full, roomBelow))) }
-        if roomAbove >= leastTall { fits.append((toAbove, .above, min(full, roomAbove))) }
+        if roomBelow >= leastTall { fits.append((abs(p.y - (s.minY - clear)), .below, min(full, roomBelow))) }
+        if roomAbove >= leastTall { fits.append((abs(s.maxY + clear - p.y), .above, min(full, roomAbove))) }
         if let best = fits.min(by: { $0.move < $1.move }) {
             switch best.side {
             case .right, .left:
@@ -314,25 +317,22 @@ enum PanelPlacement {
                 let down = at - full >= v.minY || at + full > v.maxY
                 let y = down ? max(min(at, v.maxY), min(v.maxY, v.minY + full)) : min(max(at, v.minY), max(v.minY, v.maxY - full))
                 return (down ? (leading ? .topLeading : .topTrailing) : (leading ? .bottomLeading : .bottomTrailing),
-                        CGPoint(x: leading ? s.maxX + clear : s.minX - clear, y: y), full)
+                        CGPoint(x: leading ? s.maxX + clear : s.minX - clear, y: y), full, false)
             case .below:
-                return (right ? .topLeading : .topTrailing, CGPoint(x: x, y: s.minY - clear), best.height)
+                return (right ? .topLeading : .topTrailing, CGPoint(x: x, y: s.minY - clear), best.height, false)
             case .above:
-                return (right ? .bottomLeading : .bottomTrailing, CGPoint(x: x, y: s.maxY + clear), best.height)
+                return (right ? .bottomLeading : .bottomTrailing, CGPoint(x: x, y: s.maxY + clear), best.height, false)
             }
         }
-        // No side holds a conversation. The options still fit outside; if a conversation comes,
-        // it grows back across what was circled, which nothing could avoid.
-        var tight: [(move: CGFloat, side: Side)] = []
-        if roomBelow >= small { tight.append((toBelow, .below)) }
-        if roomAbove >= small { tight.append((toAbove, .above)) }
-        guard let best = tight.min(by: { $0.move < $1.move }) else { return nil }
-        if best.side == .below {
-            let y = s.minY - clear - small
-            return (right ? .bottomLeading : .bottomTrailing, CGPoint(x: x, y: y), min(full, v.maxY - y))
-        }
-        let y = s.maxY + clear + small
-        return (right ? .topLeading : .topTrailing, CGPoint(x: x, y: y), min(full, y - v.minY))
+        // A big part of the screen was circled: the box goes inside it, clear of the line, near
+        // the pointer and growing towards the middle.
+        let room = s.insetBy(dx: clear, dy: clear).intersection(v)
+        guard !room.isNull, room.width >= tall.width, room.height >= leastInside else { return nil }
+        let height = min(full, room.height)
+        let rightwards = p.x < s.midX, down = p.y > s.midY
+        let ix = rightwards ? min(max(p.x, room.minX), room.maxX - tall.width) : max(min(p.x, room.maxX), room.minX + tall.width)
+        let iy = down ? min(max(p.y, room.minY + height), room.maxY) : max(min(p.y, room.maxY - height), room.minY)
+        return (down ? (rightwards ? .topLeading : .topTrailing) : (rightwards ? .bottomLeading : .bottomTrailing), CGPoint(x: ix, y: iy), height, true)
     }
 
     /// Grows away from the middle of what was circled (so it covers as little of it as it can),
