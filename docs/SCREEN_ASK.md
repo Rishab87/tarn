@@ -18,15 +18,15 @@ Tarn's own vision model on this Mac.
 ## Acting on it
 
 The box opens beside what was circled, clear of its outline (docs/OUTSIDE.md, "Where the box opens"), with the field (Return on an empty field still asks "What is
-this?") and at most three one-click options, with the rest behind a small "…" menu. Since
-December 2026 the options are picked for what was circled or clicked (a message, a table, another
-language, a text box with writing in it), and what Tarn writes is typed into your app when
+this?") and three one-click options, with the rest behind a small "…" menu. After a circle
+they are always the same three in the same places, Reply first (docs/OUTSIDE.md, "The options");
+at a click they depend on what the text box holds. What Tarn writes is typed into your app when
 Accessibility is allowed: see [OUTSIDE.md](OUTSIDE.md), which also covers hold to talk and the
-drop shelf. The lists below are what is offered when nothing more specific fits:
+drop shelf.
 
 | Box | Beside the field | Behind "…" |
 |---|---|---|
-| After a circle | Summarize, Copy text, Explain | Reply, Translate, Copy CSV |
+| After a circle | Reply, Summarize, Copy text | Explain, Translate, Copy CSV |
 | Write here (a click) | Fix, Shorter, Continue | More formal, Friendlier, Translate, Draft a reply |
 | Quick bar, with copied text | Fix, Reply, Summarize | Shorter, Translate |
 | *Tarn: Ask…* on selected text (Services menu) | Fix, Shorter, More formal | Friendlier, Longer, Translate |

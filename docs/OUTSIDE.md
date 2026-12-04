@@ -1,10 +1,10 @@
-# Smart options, typing in place, hold to talk, the drop shelf
+# The options, typing in place, hold to talk, the drop shelf
 
 Four things Tarn does inside other apps. All of it runs on this Mac.
 
 | | How | Needs |
 |---|---|---|
-| **Smart options** | Hold ⌥⌘, circle something or click in a text box: two or three options that fit it open beside the circle (at the pointer for a click) | Screen Recording (as before) |
+| **The options** | Hold ⌥⌘, circle something or click in a text box: three options open beside the circle (at the pointer for a click). After a circle they are always Reply, Summarize, Copy text | Screen Recording (as before) |
 | **Typing in place** | What Tarn writes goes into your app itself: at the cursor, or over your own text | Accessibility |
 | **Hold to talk** | Hold ⌃⌥, say it, let go: clean text is typed where the cursor is | Microphone (and Accessibility to type) |
 | **Drop shelf** | Start dragging files: a shelf slides out under the top of the screen. Drop them to rename and organize, summarize, or extract a table | Nothing |
@@ -13,23 +13,26 @@ Four things Tarn does inside other apps. All of it runs on this Mac.
 "Where the text goes" below). Without Accessibility it asks for that, in the box, and types once
 it is given.
 
-## Smart options
+## The options
 
-The box used to open with the same list every time. Now Tarn looks at what was circled first
-(`Sensing`, `Sense` in `Tarn/Model/Smart.swift`), with Apple's text and document recognition and
-a few plain rules. No AI runs for this.
+After a circle the box always offers the same three, in the same places: **Reply, Summarize,
+Copy text**, with Explain, Translate and Copy CSV behind "…" (`Sense.circleOptions`). It opens
+at once and waits for nothing.
 
-| What was circled | Offered first | How Tarn tells |
-|---|---|---|
-| A message | Reply, Summarize, Copy text | The app is Mail, Messages, Slack, WhatsApp and the like; or the window title says Gmail, Inbox…; or two "Name 10:02 AM" lines; or a greeting or sign-off plus something asked |
-| Another language | Translate first | The Mac's language recogniser, at least 4 words and 60% sure, and not a language the Mac is set to |
-| A table or a receipt | Copy CSV, Summarize, Copy text | Apple's document recognition finds rows and columns; or most lines end in an amount |
-| Code or an error | Explain first | Error words, or lines that look like code |
-| A label or a button (under 5 words) | Explain, Copy text | Word count |
-| A picture with nothing to read | Explain | No text found |
-| Anything else | Summarize when long (25 words or more), Explain when short | Word count |
+0.4.0 ranked them by what was circled (`Sense.options`: a message put Reply first, a table Copy
+CSV, another language Translate). That was withdrawn in 0.4.1 after Rishab's first morning with
+it (4 December 2026): the box had to wait for the picture to be read before it could open, and
+when the read was late it opened with a fallback list that had no Reply in it ("reply should
+always be the first one, positions shouldn't change… keep it same for now"). The ranking and
+its tests are still in `Tarn/Model/Smart.swift`, unused.
 
-Never more than three; the rest are behind "…".
+What was circled is still read behind the box (`Sensing`, with Apple's text and document
+recognition and a few plain rules; no AI): Copy text and Copy CSV need it, and whether it is a
+message decides what a typed tone means ("friendly" on a message is a reply in that tone, see
+docs/SCREEN_ASK.md). A message is: the app is Mail, Messages, Slack, WhatsApp and the like; or
+the window title says Gmail, Inbox…; or two "Name 10:02 AM" lines; or a greeting or sign-off
+plus something asked. A table (which is never a message) is rows with two columns that both
+hold text, or lines that mostly end in an amount.
 
 At a click in a text box: **Fix, Shorter, Continue** when it holds writing; **Fix, Shorter, More
 formal** when part of it is selected; **Draft a reply** when it is empty.
@@ -68,10 +71,10 @@ Measured on an M5 MacBook Air (9B), seven fixture screens:
 
 | | |
 |---|---|
-| A quick look at what was circled, before the box opens | 0.11 to 0.22 s when it runs first and alone (beside the careful read it took over 0.3 s in real use, so the careful read now starts after it); the box waits 0.4 s at most, then opens with the usual options |
-| The careful read of the same picture (for Copy text and the model) | 0.30 to 0.44 s on an idle Mac, over 0.45 s on a busy one; it no longer holds the box up (0.4.1) |
+| The box after a circle | Opens at once; it waits for nothing (0.4.0 waited for the read below) |
+| Reading what was circled (for Copy text, the model, and telling a message) | 0.30 to 0.44 s on an idle Mac, over 0.45 s on a busy one, behind the open box |
 | Copy CSV from a 5 × 5 table, and from an 8-row receipt | 32 to 34 ms |
-| Right options | 7 of 7 after two rule fixes (a dialog was taken for a message; a chat thread was missed) |
+| What was circled told right (message, table, language, code) | 7 of 7 after two rule fixes (a dialog was taken for a message; a chat thread was missed) |
 
 ## Typing in place
 

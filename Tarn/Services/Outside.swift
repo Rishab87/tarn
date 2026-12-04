@@ -30,41 +30,6 @@ enum TextRecognition {
         }
     }
 
-    /// A quick look at a picture, to choose what to offer: the fast recogniser on a smaller copy.
-    /// Rough (it misses small print and scripts other than Latin) and several times quicker than
-    /// `read`, which still runs for the text itself. The box must not wait for the careful read:
-    /// measured on a busy 16 GB Mac it took over 0.45 s even for a small circle.
-    static func glance(_ image: CGImage) async -> String {
-        await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in
-            DispatchQueue.global(qos: .userInteractive).async {
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .fast
-                request.usesLanguageCorrection = false
-                do {
-                    try VNImageRequestHandler(cgImage: smaller(image, longestSide: 1600), options: [:]).perform([request])
-                } catch {
-                    done.resume(returning: "")
-                    return
-                }
-                done.resume(returning: lines(request.results ?? []))
-            }
-        }
-    }
-
-    /// The picture scaled down so its longer side is at most `longestSide` pixels (itself if it
-    /// already is, or if it can't be redrawn).
-    static func smaller(_ image: CGImage, longestSide: Int) -> CGImage {
-        let longest = max(image.width, image.height)
-        guard longest > longestSide else { return image }
-        let k = Double(longestSide) / Double(longest)
-        let w = max(1, Int(Double(image.width) * k)), h = max(1, Int(Double(image.height) * k))
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return image }
-        ctx.interpolationQuality = .medium
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return ctx.makeImage() ?? image
-    }
-
     /// Vision returns pieces of text with their boxes (origin bottom-left, 0…1). Pieces whose
     /// boxes overlap vertically are one line, read left to right; lines are read top to bottom.
     static func lines(_ found: [VNRecognizedTextObservation]) -> String {

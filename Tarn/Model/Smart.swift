@@ -85,7 +85,16 @@ enum Sense {
         return s
     }
 
-    /// At most three options first, the rest behind "more".
+    /// The options under a circled region: the same three in the same places every time, Reply
+    /// first, and the rest behind "more". Rishab, 4 December 2026: "reply should always be the
+    /// first one, positions shouldn't change… keep it same for now". (0.4.0 ranked them by what
+    /// was circled, see `options`: the box had to wait for the picture to be read, and an option
+    /// was never where it had been.)
+    static let circleOptions: (primary: [ActChoice], more: [ActChoice]) =
+        ([.action(.reply), .action(.summarize), .copyText], [.action(.explain), .action(.translate), .copyCSV])
+
+    /// The options ranked by what was circled. Not used by the box since 0.4.1 (`circleOptions`);
+    /// kept, with its tests, for when the ranking comes back.
     static func options(_ s: CircleSense) -> (primary: [ActChoice], more: [ActChoice]) {
         // Nothing to read: text actions have nothing to work on.
         if s.words == 0 { return ([.action(.explain)], [.action(.summarize), .copyCSV]) }

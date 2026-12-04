@@ -25,6 +25,22 @@ struct SelectionMarkTests {
     }
 }
 
+@Suite("The options under a circle")
+struct CircleOptionsTests {
+    /// The same three, in the same places, whatever was circled: Reply first.
+    @Test func replyIsAlwaysFirstAndNothingMoves() {
+        #expect(Sense.circleOptions.primary == [.action(.reply), .action(.summarize), .copyText])
+        #expect(Sense.circleOptions.more == [.action(.explain), .action(.translate), .copyCSV])
+        // Every choice the ranked list could offer is still there, once.
+        let all = Sense.circleOptions.primary + Sense.circleOptions.more
+        #expect(Set(all.map { "\($0)" }).count == all.count)
+        for s in [CircleSense(words: 0), CircleSense(words: 40, message: true), CircleSense(words: 40, table: true), CircleSense(words: 12, foreign: "German")] {
+            let ranked = Sense.options(s)
+            for c in ranked.primary + ranked.more { #expect(all.contains(c), "\(c)") }
+        }
+    }
+}
+
 @Suite("What counts as a table")
 struct GridTests {
     @Test func aColumnOfParagraphsIsNotATable() {

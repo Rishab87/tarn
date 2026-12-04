@@ -4,22 +4,18 @@ Not released yet. Tarn now lives outside the chat box: it types into the app you
 
 0.4.0 (12) went out on 3 December 2026 and was withdrawn within the hour, before anyone else had installed it: on first real use, ⌥⌘ needed the keys held while circling and the options box opened late. This version is 0.4.0 with those fixed (see "Fixed since 0.4.0" at the end).
 
-## Options that fit what you circled
+## Circle and act
 
-Hold **⌥⌘** for a moment and circle something. You can let go of the keys as soon as the screen pauses: it stays until you circle, and Esc or ⌥⌘ again cancels. The box now opens beside what you circled, on the side nearest your pointer and clear of its outline (inside it, when you circled most of the screen), with the two or three things that fit it instead of the same list every time.
+Hold **⌥⌘** for a moment and circle something. You can let go of the keys as soon as the screen pauses: it stays until you circle, and Esc or ⌥⌘ again cancels. The box opens at once, beside what you circled and clear of its outline (inside it, when you circled most of the screen), always with the same three options in the same places:
 
-| You circled | Offered first |
+| Beside the field | Behind "more" |
 |---|---|
-| A message (Mail, Slack, WhatsApp, a Gmail tab) | Reply |
-| Text in another language | Translate |
-| A table or a receipt | Copy CSV |
-| Code or an error | Explain |
-| A text box you clicked in | Fix, Shorter, Continue |
+| Reply, Summarize, Copy text | Explain, Translate, Copy CSV |
 
-- Tarn works this out on your Mac with Apple's text recognition, with no AI, from a quick first look that takes 0.1 to 0.2 seconds. A careful read follows for the text itself and no longer holds the box up.
-- What you circled stays lit and outlined while the box is open on it, and the rest of that display goes a little darker, as it did on the paused screen. You can still click and scroll through it. It lifts the moment a result is ready, before Tarn types or copies it. After a question it stays, for the next one, until Esc or a click somewhere else.
 - **Copy CSV** is new: a circled table lands on your clipboard as rows and columns, ready for Numbers or Excel. A 5 × 5 table took 34 milliseconds.
+- What you circled stays lit and outlined while the box is open on it, and the rest of that display goes a little darker, as it did on the paused screen. You can still click and scroll through it. It lifts the moment a result is ready, before Tarn types or copies it. After a question it stays, for the next one, until Esc or a click somewhere else.
 - The box is smaller: just the options at first, one line while Tarn writes, one line when it is done. Start typing to ask something else. It grows only when there is an answer to read.
+- At a click in a text box the options are for your own words: Fix, Shorter, Continue.
 
 ## Or just say what you want
 
@@ -114,13 +110,13 @@ Everything above is on from the start. Settings → General has one folded **Sho
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 483 automated tests cover this release.
+- 484 automated tests cover this release.
 
 ## Fixed since 0.4.0
 
 - **⌥⌘ no longer needs the keys held.** Letting go before moving the pointer used to close the paused screen (0.3.0 did this too). It now stays until you circle or click. Esc, any other key, or ⌥⌘ again closes it; untouched for 10 seconds, it closes by itself.
-- **The options box opens at once.** It waited for the careful read of what was circled, which on a busy 16 GB Mac took over 0.45 seconds even for a small circle and far longer for a big one. It now opens on a quick look, which runs first and alone (0.1 to 0.2 seconds; beside the careful read it took over 0.3), and never waits more than 0.4.
-- **An email is offered Reply again.** Apple's table finder called an email's paragraphs a table with an empty second column, so Copy CSV came first and Reply sat behind "more". A table now needs two columns that both hold text.
+- **The options box opens at once, and its options stay put.** 0.4.0 chose the options by what you circled, so the box waited for the picture to be read (over 0.45 seconds on a busy 16 GB Mac even for a small circle) and an option was never where it had been. It now waits for nothing and always offers Reply, Summarize, Copy text, in that order.
+- **An email is no longer taken for a table.** Apple's table finder called an email's paragraphs a table with an empty second column. A table now needs two columns that both hold text.
 - **The notch adds files.** A second drop used to replace the first. Now each drop joins the files already waiting, each file once.
 - **Tarn never waits for another app before showing itself.** Reading the text field of the app in front happened before the overlay appeared; it now happens in the background, with a 0.3-second limit on each question (macOS's own limit is 6 seconds).
 - macOS shows its own screen-recording reminder again after an update. That box is the system's, not Tarn's; choose Allow and it stays quiet for a month.

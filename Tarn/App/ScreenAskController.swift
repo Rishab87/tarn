@@ -94,7 +94,8 @@ final class ScreenAskController {
     /// The options for what was circled or clicked: at most three, and the rest behind "more".
     var choices: (primary: [ActChoice], more: [ActChoice]) {
         switch session.kind {
-        case .ask: Sense.options(sense ?? CircleSense(words: 30))
+        // The same every time, Reply first: nobody should have to look for an option.
+        case .ask: Sense.circleOptions
         case .write: Sense.writeOptions(hasText: writeHasText, hasSelection: writeHasSelection)
         case .quick:
             // On a selection: the options for the person's own words.
@@ -594,26 +595,20 @@ final class ScreenAskController {
     func selected(_ rect: CGRect, in frame: ScreenFrame, mode: CaptureMode) {
         let pointer = currentPointer(start: CGPoint(x: frame.screenFrame.minX + rect.maxX, y: frame.screenFrame.maxY - rect.maxY))
         var read: Task<String, Never>?
-        var quick: Task<String, Never>?
         var rows: Task<[[String]]?, Never>?
         do {
             let capture = try frame.crop(rect, name: "Screen capture")
             if mode == .fresh || session.isEmpty || session.kind != .ask { start(.ask) }
             session.add(capture, mode: mode)
-            // Read the text now, while the person reads the box: Copy text and the options use it.
+            // Read the text now, while the person reads the box: Copy text and Copy CSV use it,
+            // and so does telling whether this is a message to answer.
             if let full = frame.cropImage(rect) {
-                // A quick look decides what the box offers. It runs first and alone: with the
-                // careful read and the table search running beside it, it took over 0.3 s on a
-                // real screen (hands-on, 4 December 2026), against 0.11 to 0.18 s by itself. The
-                // other two start the moment it is back; they are for Copy text and the model.
-                let q = Task { await TextRecognition.glance(full) }
-                let r = Task { () -> String in _ = await q.value; return await TextRecognition.read(full) }
-                let t = Task { () -> [[String]]? in _ = await q.value; return await Sensing.table(in: full) }
+                let r = Task { await TextRecognition.read(full) }
+                let t = Task { await Sensing.table(in: full) }
                 reads[capture.id] = ("Text read from the picture", false, r)
                 tables[capture.id] = t
                 read = r
                 rows = t
-                quick = q
             }
             notice = nil
             copied = nil
@@ -627,60 +622,36 @@ final class ScreenAskController {
         // The screen is live again, and what was circled stays marked while the box is open.
         mark.show(selection, quiet: quietWindows)
         let app = TextDelivery.shared.target
+        // The box opens at once, with the same options every time: it waits for nothing. (Until
+        // 0.4.1 it waited for the picture to be read, to rank the options by what was circled;
+        // that made it late, and the options moved about.)
+        showPanel(near: selection, visible: frame.visibleFrame, pointer: pointer)
+        #if DEBUG
+        Watch.note("BOX opened: \(choices.primary.map(label).joined(separator: " | "))")
+        #endif
+        // What was circled is still worked out behind the box: a message to the person makes a
+        // tone typed there ("friendly") mean a reply in it.
         senseTask?.cancel()
         senseTask = Task { [weak self] in
-            // What was circled decides the options. The box opens on a quick look at the picture
-            // (the fast recogniser: about a tenth of a second), and never waits longer than
-            // `senseWait` for anything: the careful read and the search for a table can take
-            // seconds for a big circle on a busy Mac, and until 0.4.1 the box waited for them.
             let t0 = Date()
-            var text: String?
-            var careful: String?
-            var grid: [[String]]??
-            let glancing = Task { @MainActor in text = await quick?.value ?? "" }
-            let reading = Task { @MainActor in careful = await read?.value ?? "" }
-            let finding = Task { @MainActor in grid = .some(await rows?.value ?? nil) }
-            while text == nil, careful == nil, Date().timeIntervalSince(t0) < Self.senseWait, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(8)) }
-            guard let self, !Task.isCancelled else { return }
-            let first = careful ?? text
-            self.sense = first.map { Sensing.circle(text: $0, rows: grid ?? nil, app: app) }
+            let text = await read?.value ?? ""
+            guard let self, !Task.isCancelled, self.session.kind == .ask else { return }
+            // First from the words alone; the search for a table can take seconds longer.
+            self.sense = Sensing.circle(text: text, rows: nil, app: app)
             self.senseMs = Int(Date().timeIntervalSince(t0) * 1000)
-            self.senseLate = first == nil
-            self.senseRefinedMs = nil
-            self.showPanel(near: selection, visible: frame.visibleFrame, pointer: pointer)
+            let grid = await rows?.value ?? nil
+            guard !Task.isCancelled, self.session.kind == .ask else { return }
+            self.sense = Sensing.circle(text: text, rows: grid, app: app)
             #if DEBUG
-            Watch.note("BOX opened \(self.senseMs) ms after the circle: \(self.choices.primary.map(self.label).joined(separator: " | "))")
-            #endif
-            _ = glancing
-            // The careful read and the table arrive after the box opened: the options are fitted
-            // to them then, unless the pointer is already on the box or one was chosen. Copy CSV
-            // is behind "more" either way.
-            await reading.value
-            if grid == nil {
-                let waited = Date()
-                while grid == nil, Date().timeIntervalSince(waited) < 1.5, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
-            }
-            _ = finding
-            guard !Task.isCancelled, let careful, self.stage == .pills, !self.hovering, self.session.kind == .ask else { return }
-            let better = Sensing.circle(text: careful, rows: grid ?? nil, app: app)
-            let before = self.choices.primary
-            self.sense = better
-            if self.choices.primary != before { self.senseRefinedMs = Int(Date().timeIntervalSince(t0) * 1000) }
-            #if DEBUG
-            Watch.note("BOX after the careful read (\(Int(Date().timeIntervalSince(t0) * 1000)) ms): \(self.choices.primary.map(self.label).joined(separator: " | "))\(self.senseRefinedMs == nil ? " (no change)" : " (changed)")")
+            if let s = self.sense { Watch.note("SENSE after \(self.senseMs) ms: words=\(s.words) message=\(s.message) table=\(s.table) foreign=\(s.foreign ?? "-")") }
             #endif
         }
     }
 
-    /// The longest the box waits for a look at the circled picture before it opens (seconds).
+    /// The longest "write here" waits for the words near a click before its box opens (seconds).
     static let senseWait = 0.4
-    /// How long reading the last circled picture took before the box opened (Debug runs log it).
+    /// How long reading the last circled picture took (Debug runs log it). The box does not wait for it.
     @ObservationIgnored private(set) var senseMs = 0
-    /// The box opened before the picture was read, with the usual options (Debug runs log it).
-    @ObservationIgnored private(set) var senseLate = false
-    /// When the careful read changed the options after the box had opened, in milliseconds from
-    /// the circle (Debug runs log it).
-    @ObservationIgnored private(set) var senseRefinedMs: Int?
 
     /// A click without a drag: "I'm writing here". Reads the window under the click and opens the
     /// write options at that spot. With Accessibility, a click in a text box that didn't have the
@@ -1695,7 +1666,7 @@ extension ScreenAskController {
             if let id = session.captures.last?.id, let grid = await tables[id]?.value {
                 log("GRID \(grid.count) rows × \(grid.map(\.count).max() ?? 0): \(grid.prefix(4).map { $0.map { String($0.prefix(28)) }.joined(separator: " ¦ ") }.joined(separator: " ⏎ "))")
             } else { log("GRID none") }
-            log("REFINED \(senseRefinedMs.map { "at \($0) ms" } ?? "no change"): \(c.primary.map(label).joined(separator: " | ")) words=\(sense?.words ?? -1) foreign=\(sense?.foreign ?? "-") table=\(sense?.table ?? false) message=\(sense?.message ?? false) hovering=\(hovering) stage=\(stage)")
+            log("REFINED \(c.primary.map(label).joined(separator: " | ")) words=\(sense?.words ?? -1) foreign=\(sense?.foreign ?? "-") table=\(sense?.table ?? false) message=\(sense?.message ?? false) hovering=\(hovering) stage=\(stage)")
         }
         if let name = d.string(forKey: "TarnScreenAskAction") {
             await hold("options", log: log)
@@ -1932,9 +1903,9 @@ extension ScreenAskController {
     private func logOptions(_ log: (String) -> Void) {
         let c = choices
         if let s = sense {
-            log("SENSE readMs=\(senseMs) late=\(senseLate) words=\(s.words) foreign=\(s.foreign ?? "-") table=\(s.table) message=\(s.message) code=\(s.code)")
+            log("SENSE readMs=\(senseMs) words=\(s.words) foreign=\(s.foreign ?? "-") table=\(s.table) message=\(s.message) code=\(s.code)")
         } else {
-            log("SENSE readMs=\(senseMs) late=\(senseLate): the box opened with the usual options, before the picture was read")
+            log("SENSE not back yet (the box never waits for it)")
         }
         log("MARK shown=\(mark.isShown)")
         log("OPTIONS \(c.primary.map(label).joined(separator: " | ")) … \(c.more.map(label).joined(separator: ", ")) stage=\(stage) anchor=\(anchor) box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
