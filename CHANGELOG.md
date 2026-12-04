@@ -1,139 +1,79 @@
 # Tarn 0.4.1 (13)
 
-Released 4 December 2026. Tarn now lives outside the chat box: it types into the app you are in, listens, and takes files you drag.
-
-0.4.0 (12) went out on 3 December 2026 and was withdrawn within the hour: on first real use, ⌥⌘ needed the keys held while circling, the options box opened late and the notch replaced files instead of adding them. This version is 0.4.0 with those fixed (see "Fixed since 0.4.0" at the end), and with replies, rewrites and summaries reworked after a day of real use.
+Released 4 December 2026. Tarn now works in whatever app you are in: it types for you, listens, and takes the files you drag.
 
 ## Circle and act
 
-Hold **⌥⌘** for a moment and circle something. You can let go of the keys as soon as the screen pauses: it stays until you circle, and Esc or ⌥⌘ again cancels. The box opens at once, beside what you circled and clear of its outline (inside it, when you circled most of the screen), always with the same three options in the same places:
+Hold **⌥⌘** for a moment and circle anything on screen. You can let go of the keys once the screen pauses; it stays until you circle, and Esc cancels.
 
-| Beside the field | Behind "more" |
-|---|---|
-| Reply, Summarize, Copy text | Explain, Translate, Copy CSV |
+- A small box opens beside what you circled with **Reply**, **Summarize** and **Copy text**. Explain, Translate and Copy CSV are under "more".
+- What you circled stays lit while the box is open, and the rest of the screen dims.
+- **Copy CSV** is new: a circled table lands on your clipboard as rows and columns, ready for Numbers or Excel.
 
-- **Copy CSV** is new: a circled table lands on your clipboard as rows and columns, ready for Numbers or Excel. A 5 × 5 table took 34 milliseconds.
-- What you circled stays lit and outlined while the box is open on it, and the rest of that display goes a little darker, as it did on the paused screen. You can still click and scroll through it. It lifts the moment a result is ready, before Tarn types or copies it. After a question it stays, for the next one, until Esc or a click somewhere else.
-- The box is smaller: just the options at first, one line while Tarn writes, one line when it is done. Start typing to ask something else. It grows only when there is an answer to read.
-- At a click in a text box the options are for your own words: Fix, Shorter, Continue.
-
-## Or just say what you want
-
-Start typing under the options. Tarn sorts what you typed by plain rules, with no AI, so it costs no time:
+Or type what you want instead of picking:
 
 | You type | Tarn |
 |---|---|
-| A question: "what does this error mean?" | answers in the box |
-| A tone, or what to say, on a message: "friendly", "a polite no", "yes, but ask for Friday" | writes that reply and types it |
-| A change: "in Hindi", "make it shorter", "turn this into a table" | shows it and copies it |
-| "copy" | copies the words, with no AI |
-| "copy as csv" | copies the table |
-| "copy the email address" | copies just that part |
+| A question | answers in the box |
+| A tone, or what to say: "friendly", "a polite no", "yes, but ask for Friday" | writes that reply and types it |
+| "in Hindi", "make it shorter" | shows the result and copies it |
+| "copy", "copy as csv", "copy the email address" | copies it |
 
-- When it can't tell, it answers in the box, which touches neither your clipboard nor your app.
-- The quick bar (⌥Space) opens as a plain question box. What you last copied is offered as a "Copied text" tick box, unticked; tick it and Fix, Reply and Summarize appear for that text. It ticks itself when what you type can only be about text ("fix this", "shorter", "in Hindi"), and stays out of everything else. Before, the copied text was ticked from the start and went along with every request.
-- On a circled email (9B, M5 MacBook Air): a reply in a tone was typed 3.1 to 3.9 seconds after Return, "copy the email address" took 2.0 seconds, and "copy" 0.16 seconds.
+## Better replies
 
-## Replies, summaries and rewrites that hold up
-
-- **A reply answers the message, at the length it calls for.** One line to a short note; a few sentences, with an answer to each thing asked, to a long email. In an email, a number, a date or an amount it cannot know is left as a short blank in [square brackets] for you to fill in, instead of being made up. Before, every reply was told to be short.
-- **A reply sounds like where it is going.** Tarn tells a chat (WhatsApp, Messages, Telegram, Discord) from a work chat (Slack, Teams, a LinkedIn message), an email and a public post, and writes each the way people write there. A WhatsApp message in Hinglish is answered in Hinglish, in a line or two, with no "Hi" and no sign-off; an email gets a greeting, an answer to each thing asked, and your name at the end.
-- **It knows which side of a chat is yours.** The conversation goes to the AI as words with your own messages (right side) marked, so it answers the other person instead of repeating the chat back.
-- **It does not reply to machines.** A one-time code, a bank alert or a newsletter gets "there is no one to reply to" instead of a made-up answer.
-- **Made-up figures are taken out.** If a reply states a number or a time that nobody in the conversation gave, Tarn has the AI write it again without it. The same if the AI starts talking to you instead of writing your message.
-- **Tell it what to say and it says that.** Type "haan bol de, 4 log, kabir ko nahi bola" or "decline politely, I'm building my own thing" under a circled message and the reply carries exactly those facts, in the conversation's own language.
-- **A reply to a public post is a remark on what it says**, with nothing invented about you, no sign-off and no placeholders.
-- **A big circle is read properly.** A circled picture reaches the AI at no more than 1,024 pixels across, so a long paragraph arrived unreadable and the reply was made up. The words your Mac reads in it now go along. A 280-word email with four asks got an answer to each of them in 10.7 seconds; a short email, in 4.1.
-- **Rewrites keep everything you wrote.** Fix, Shorter, More formal, Friendlier and Translate could come back as only a sentence your text was quoting. On such a message the old wording lost the writer's own words in 12 tries out of 12; the new one kept them in 24 out of 24.
-- **Summaries and explanations are sized to what is there**: a sentence or two for something short, up to six bullet points for something long.
-
-## Right-click: Tarn: Ask…
-
-Select text in any app, right-click, Services → **Tarn: Ask…**. The box opens at your pointer on that text. Say how to change it ("more formal", "in Hindi", "fix the grammar") and Tarn types the new version over your selection; ask about it and the answer is in the box.
-
-- A 16-word sentence was rewritten over the selection 1.2 seconds after Return (9B, M5 MacBook Air).
-- *Tarn: Fix*, *Shorter*, *More formal*, *Friendlier* and *Translate* are still there for one click, and still need no permission. Typing over a selection from the box needs Accessibility, like everything Tarn types.
-- Apps built on Electron (Slack, WhatsApp) don't put Services in their right-click menu. There it is in the app's own menu → Services.
+- Replies sound like where they are going. A WhatsApp message gets a short text back in the same language, Hinglish included. An email gets a greeting, an answer to each thing asked, and your name.
+- Tell it what to say ("decline politely, I'm building my own thing") and the reply says exactly that.
+- In an email, a number, a date or an amount Tarn can't know is left as a blank in [square brackets] for you to fill in.
+- One-time codes, bank alerts and newsletters don't get a reply.
+- Long text is read properly: circle a whole page and Reply or Summarize still work.
+- Fix, Shorter, More formal, Friendlier and Translate keep everything you wrote.
 
 ## Tarn types where you write
 
-Hold ⌥⌘ and **click in any text box**. Fix, Shorter and More formal now go straight over your own words, and Continue and Draft a reply are typed at your cursor. You never press ⌘V.
+Hold ⌥⌘ and **click in any text box**. Fix, Shorter and More formal go straight over your own words. Continue and Draft a reply are typed at your cursor. You never press ⌘V.
 
-- It works on what you selected, or on the whole box when nothing is selected. In a long document, only the paragraph at your cursor.
-- **⌘Z takes it back**, and the box has Undo. Shorter and More formal afterwards replace what Tarn typed.
-- Your clipboard is put back exactly as it was.
-- Fixing your own words is quick, because Tarn reads the exact text instead of a picture of it: 1.4 seconds, against 6.4 seconds before.
-- A reply to something you circled is typed too. If your cursor was not in a text box, Tarn finds the message box in that window (in Mail it presses Reply), and if there is none it asks you to click where the reply goes and types it there.
+- It works on what you selected, or on the whole box when nothing is selected.
+- ⌘Z takes it back, and your clipboard is left as it was.
 - Password fields are never read or typed into.
-
-This needs macOS's **Accessibility** permission. New installs are asked in onboarding; if you already use Tarn, you see a card once. If you skip it, Tarn asks again, right in the box, the first time it has something to type. There is no switch to find: it works as soon as macOS allows it.
+- Needs macOS's Accessibility permission. Tarn asks the first time it has something to type.
 
 ## Hold to talk
 
-Hold **⌃⌥** in any app, say what you mean, and let go. Your Mac writes it down, Tarn takes out the ums and false starts and fixes the grammar, and the clean text is typed at your cursor.
+Hold **⌃⌥** in any app, say what you mean, and let go. Tarn takes out the ums and false starts, fixes the grammar, and types the clean text at your cursor.
 
-- The speech is recognised on your Mac by Apple's own recogniser. The sound is never recorded and never leaves it.
-- 14 seconds of rambling was typed, clean, 2.6 seconds after letting go (9B, M5 MacBook Air).
-- A few plain words are typed as you said them, with no wait.
-- With a Bluetooth headset connected, Tarn listens with your Mac's own microphone, so your music keeps its quality.
-- ⌃⌥ with another key (a window manager's ⌃⌥→) does nothing.
-
-Needs the **Microphone** permission, asked with Accessibility. It can be switched off under Settings → General → Shortcuts.
+- Speech is recognised on your Mac. The sound is never recorded and never leaves it.
+- 14 seconds of rambling was typed, clean, 2.6 seconds after letting go (M5 MacBook Air).
+- Needs the Microphone permission.
 
 ## A shelf for files you drag
 
-Start dragging files in Finder and **the notch grows into a drop zone**. Drop them on it, all at once or a few at a time (each drop adds to what is there), and choose:
+Start dragging files in Finder and the notch opens into a drop zone. Drop them, a few at a time if you like, and choose:
 
-- **Rename & organize**: one click. Tarn renames and sorts them, shows what changed, and one Undo puts everything back.
+- **Rename & organize**: Tarn renames and sorts them. One Undo puts everything back.
 - **Summarize**: what the files are, with the names, dates and amounts that matter.
-- **Extract table**: one table from all of them, copied as CSV, or saved beside them.
+- **Extract table**: one table from all of them, copied as CSV or saved beside them.
 
-Eight mixed files (PDFs, scans, screenshots, notes) were named in 7.4 seconds, summarized in 12 and turned into a table in 14.5. Noticing the drag needs no permission.
+On a Mac without a notch, a small shelf slides out under the menu bar.
 
-- On a Mac without a notch, a small glass shelf slides out under the menu bar instead.
-- If another app already uses your notch (NotchNook, Alcove and the like), Tarn leaves it alone and uses the shelf under the menu bar.
-- Finder stays in front while you drop.
-- It can be switched off under Settings → General → Shortcuts.
+## Right-click: Tarn: Ask…
+
+Select text in any app, right-click, Services → **Tarn: Ask…**. Say how to change it ("more formal", "in Hindi") and Tarn types the new version over your selection. Ask about it and the answer is in the box.
+
+## Quick bar
+
+⌥Space opens a plain question box. What you last copied is offered as a "Copied text" tick box, unticked.
 
 ## Big Macs keep the AI ready
 
-These three features are used from other apps, with no Tarn window open. Until now the AI left memory 5 minutes after its last use in that case, on every Mac, so the next ⌥⌘ had to load it again.
+On a Mac with plenty of memory, the AI stays loaded while Tarn runs, so ⌥⌘, hold to talk and the notch answer at once. Tarn still gives the memory back if your Mac runs short.
 
-- On a Mac with room, the AI now stays in memory while Tarn runs, so ⌥⌘, hold to talk and the notch answer at once.
-- "Room" means the model takes two fifths or less of the memory Tarn sets aside for the AI (which already leaves half your RAM, up to 12 GB, to macOS and your apps).
+## Fixed
 
-| Mac | Model | Share of the AI's memory | Stays loaded |
-|---|---|---|---|
-| 16 GB | 9B | 81% | no, as before |
-| 24 GB | 9B | 54% | no, as before |
-| 32 to 36 GB | 35B | 73 to 88% | no, as before |
-| 32 GB and up | 9B (Lighter) | 33% or less | yes |
-| 64 GB and up | 27B | 34% or less | yes |
-| 128 GB and up | the very large models you can choose | about 90% | no: 30 minutes, as before |
+- You no longer have to keep ⌥⌘ held while you circle.
+- Tarn no longer waits on the app in front before it shows itself.
+- Settings are smaller: everything above is on from the start, with one folded Shortcuts row.
 
-- Tarn still gives the memory back at once if your Mac truly runs out (memory critical for 15 seconds with 5% or less free).
-- A time you picked yourself under Settings → General → "Free memory when Tarn isn't in use" is always kept. On these Macs the default reads "Keep it loaded (this Mac has room)".
-- Not measured on such a Mac: the development Mac has 16 GB. The rule itself is covered by tests against the same example Macs the model picker uses.
-
-## Settings got smaller
-
-Everything above is on from the start. Settings → General has one folded **Shortcuts** row for the four switches, and a permission line only while one is missing.
-
-## Under the hood
-
-- Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
-- Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
-- The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 496 automated tests cover this release.
-
-## Fixed since 0.4.0
-
-- **⌥⌘ no longer needs the keys held.** Letting go before moving the pointer used to close the paused screen (0.3.0 did this too). It now stays until you circle or click. Esc, any other key, or ⌥⌘ again closes it; untouched for 10 seconds, it closes by itself.
-- **The options box opens at once, and its options stay put.** 0.4.0 chose the options by what you circled, so the box waited for the picture to be read (over 0.45 seconds on a busy 16 GB Mac even for a small circle) and an option was never where it had been. It now waits for nothing and always offers Reply, Summarize, Copy text, in that order.
-- **An email is no longer taken for a table.** Apple's table finder called an email's paragraphs a table with an empty second column. A table now needs two columns that both hold text.
-- **The notch adds files.** A second drop used to replace the first. Now each drop joins the files already waiting, each file once.
-- **Tarn never waits for another app before showing itself.** Reading the text field of the app in front happened before the overlay appeared; it now happens in the background, with a 0.3-second limit on each question (macOS's own limit is 6 seconds).
-- macOS shows its own screen-recording reminder again after an update. That box is the system's, not Tarn's; choose Allow and it stays quiet for a month.
+After an update macOS may show its own screen-recording reminder. Choose Allow and it stays quiet for a month.
 
 Needs macOS 26 or later on Apple silicon.
 
