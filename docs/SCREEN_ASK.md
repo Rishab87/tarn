@@ -295,9 +295,32 @@ Apple's recogniser read in it go along as an attachment named as the exact words
 (`attachReadText`; the answer waits for that read). A readable picture still goes alone, as
 measured on 1 December ("read the text first?"), unless it holds 120 words or more.
 
-**Reply** no longer says "keep it short" (`TextAction.replyWording`): it says who writes to whom
-(as the user, to the sender, never to the user or about the instructions), that every question
-or request gets an answer, and that the length follows the message.
+**Reply** no longer says "keep it short". There are three wordings (`TextAction.reply(post:message:)`):
+
+- `replyToMessage`, for a message or email written to the person: who writes to whom ("someone
+  else wrote this; the user is answering them… never handing their own words or requests back
+  to them"), each thing asked gets an answer, the length follows the message, and a number, a
+  date, a name or an amount that is not in the message is a [placeholder], never made up.
+- `replyToPost`, for a public post: "written to everyone, not to the user", one or two sentences
+  about its idea, nothing about the user, no greeting, no sign-off, no placeholders.
+- `replyWording`, when Tarn can't tell: both, each under an "if it is…".
+
+The split came from a third failure the same afternoon. With one wording that said "every
+request gets an answer" and "put a [placeholder] for what only the user knows", a circled tweet
+of advice (Nikita Bier's "think about one subject matter that you know more about than anyone
+else… post one unexpected insight every day for 6 months") came back as "I'll pick plumbing—my
+dad taught me early—and I'm posting one unexpected insight… [insert your name or handle]": the
+post was answered as if it had asked the person to do something. `Sense.isPublicPost` tells a
+post by its window's title (X, Reddit, Hacker News and the like, not their message pages) or by
+what it carries (a handle with views or reposts; a subreddit with comments; "points by"). With
+`replyToPost` the same tweet got, three times out of three, a remark such as "This is the right
+move — focus on depth over trends. The only gap? You don't mention how to monetize after
+building that authority."
+
+What still goes wrong on the 9B: a reply to an email that asks for decisions picks one (which
+dates, yes or no to a cost), and now and then states something that was never said ("our launch
+has been rescheduled"). Numbers stopped being invented with the placeholder line (0 of 4 runs,
+against 2 of 3 before it). It is a draft to read before sending.
 
 **A rewrite gets the text first** (`TextAction.rewrite`). The request used to be the instruction
 followed by the text as an attachment. Measured on his message, three tries each, old layout

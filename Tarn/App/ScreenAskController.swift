@@ -652,7 +652,7 @@ final class ScreenAskController {
             guard !Task.isCancelled, self.session.kind == .ask else { return }
             self.sense = Sensing.circle(text: text, rows: grid, app: app)
             #if DEBUG
-            if let s = self.sense { Watch.note("SENSE after \(self.senseMs) ms: words=\(s.words) message=\(s.message) table=\(s.table) foreign=\(s.foreign ?? "-")") }
+            if let s = self.sense { Watch.note("SENSE after \(self.senseMs) ms: words=\(s.words) message=\(s.message) post=\(s.post) table=\(s.table) foreign=\(s.foreign ?? "-")") }
             #endif
         }
     }
@@ -974,6 +974,10 @@ final class ScreenAskController {
             if kind == .quick, onClip, a.rewritesOwnText, let clip = clipText {
                 instruction = TextAction.rewrite(a, of: ReadText.forModel(clip))
                 inline = true
+            } else if a == .reply, kind == .ask {
+                // A public post gets a remark on its idea; a message to the person gets its
+                // questions answered; when Tarn can't tell, the model is told both.
+                instruction = TextAction.reply(post: sense?.post ?? false, message: toMessage)
             } else {
                 instruction = a.instruction()
             }
@@ -989,7 +993,7 @@ final class ScreenAskController {
                     inline = true
                 } else {
                     // In the quick bar with nothing to work on, the request goes as it was typed.
-                    instruction = (kind == .quick && !onClip ? nil : ActIntent.instruction(trimmed, message: toMessage, ownText: onClip))
+                    instruction = (kind == .quick && !onClip ? nil : ActIntent.instruction(trimmed, message: toMessage, ownText: onClip, post: kind == .ask && (sense?.post ?? false)))
                         ?? TextAction.custom(trimmed, producesText: true)
                 }
             }
@@ -1963,7 +1967,7 @@ extension ScreenAskController {
     private func logOptions(_ log: (String) -> Void) {
         let c = choices
         if let s = sense {
-            log("SENSE readMs=\(senseMs) words=\(s.words) foreign=\(s.foreign ?? "-") table=\(s.table) message=\(s.message) code=\(s.code)")
+            log("SENSE readMs=\(senseMs) words=\(s.words) foreign=\(s.foreign ?? "-") table=\(s.table) message=\(s.message) post=\(s.post) code=\(s.code)")
         } else {
             log("SENSE not back yet (the box never waits for it)")
         }

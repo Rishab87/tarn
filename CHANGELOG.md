@@ -36,7 +36,8 @@ Start typing under the options. Tarn sorts what you typed by plain rules, with n
 
 ## Replies, summaries and rewrites that hold up
 
-- **A reply answers the message, at the length it calls for.** One line to a short note; a few sentences, with an answer to each thing asked, to a long email. Where the answer depends on something only you know, it leaves a short [placeholder]. Before, every reply was told to be short.
+- **A reply answers the message, at the length it calls for.** One line to a short note; a few sentences, with an answer to each thing asked, to a long email. A number, a date or an amount it cannot know is left as a short [placeholder] instead of being made up. Before, every reply was told to be short.
+- **A reply to a public post is a remark on its idea.** Tarn tells a tweet, a forum post or a comment from a message written to you (by the window it is in, or by what such a post carries: a handle and its counts). Under a post it writes a sentence or two about the idea, with nothing invented about you, no sign-off and no placeholders.
 - **A big circle is read properly.** A circled picture reaches the AI at no more than 1,024 pixels across, so a long paragraph arrived unreadable and the reply was made up. The words your Mac reads in it now go along. A 280-word email with four asks got an answer to each of them in 10.7 seconds; a short email, in 4.1.
 - **Rewrites keep everything you wrote.** Fix, Shorter, More formal, Friendlier and Translate could come back as only a sentence your text was quoting. On such a message the old wording lost the writer's own words in 12 tries out of 12; the new one kept them in 24 out of 24.
 - **Summaries and explanations are sized to what is there**: a sentence or two for something short, up to six bullet points for something long.
@@ -118,7 +119,7 @@ Everything above is on from the start. Settings → General has one folded **Sho
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 487 automated tests cover this release.
+- 490 automated tests cover this release.
 
 ## Fixed since 0.4.0
 

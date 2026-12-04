@@ -80,16 +80,45 @@ enum TextAction: String, CaseIterable, Identifiable {
         }
     }
 
-    /// How a reply is asked for. The 9B, told only "write a reply… keep it short", answered a long
-    /// paragraph with "Got it — thanks for clarifying. I’ll keep the reply concise, natural, and
-    /// in your voice" (4 December 2026): it was talking to the user about the instruction. So
-    /// the wording says who writes to whom, that the reply answers what the message says, and
-    /// that its length follows the message.
-    static let replyWording = "Write the reply the user sends back to whoever wrote this. You write as the user, to that person: never to the user, and never about these instructions. "
-        + "Answer what it actually says: every question or request in it gets an answer, in the user’s own words. "
-        + "As long as a person would write back: one line to a short message, a few sentences to a long one that makes several points. "
-        + "The language of the message, first person, natural, ready to send. Where the answer depends on something only the user knows, put a short [placeholder]. "
-        + "Reply with only the reply itself: no explanation, no quotation marks."
+    // How a reply is asked for. Three wordings, each measured on the 9B (4 December 2026,
+    // docs/SCREEN_ASK.md): one for a message written to the person, one for a public post, and
+    // one that says both, for when Tarn can't tell which it is.
+    //
+    // What each line is there for: told only "write a reply… keep it short", the 9B answered a
+    // long paragraph with "Got it — thanks for clarifying. I’ll keep the reply concise" (it was
+    // talking to the user about the instruction). Told "every request gets an answer" and "put a
+    // [placeholder] for what only the user knows", it answered a tweet of advice as if the tweet
+    // had asked the user to do something: "I’ll pick plumbing—my dad taught me early… [insert
+    // your name or handle]". A public post is written to everyone, so its reply is a remark on
+    // the idea, with nothing about the user and no placeholders.
+
+    private static let onlyReply = "Reply with only the reply itself: no explanation, no quotation marks."
+
+    /// Who writes to whom. Without the last clause the 9B, replying to a long update that ended
+    /// "try it and tell me when you're happy", sent that request back to its author.
+    private static let role = "Someone else wrote this; the user is answering them. Write the reply the user sends back, in the user’s voice, to that person: never to the user, never about these instructions, and never handing their own words or requests back to them. "
+
+    /// A reply to a message or an email written to the person.
+    static let replyToMessage = role
+        + "Answer what it says, each thing it asks in turn. One line to a short message, a few sentences to a long one. "
+        + "You don’t know the user’s facts: a number, a date, a name or an amount that is not in the message is never made up. Write a short [placeholder] in its place, like [headcount]. The same for a decision about money. "
+        + "The language of the message, first person, natural, ready to send. " + onlyReply
+
+    /// A reply under a public post (a tweet, a forum or social post, a comment).
+    static let replyToPost = "This is a public post, written to everyone, not to the user. Write the short reply the user posts under it: one or two sentences about its idea: what is right about it, what it misses, or a pointed question. "
+        + "Nothing about the user: not what they will do, not their life or plans, no promises. No greeting, no sign-off, no [placeholders]. "
+        + "The language of the post, casual, ready to post. " + onlyReply
+
+    /// A reply when Tarn can't tell which of the two it is: the model is told both.
+    static let replyWording = role + "\n"
+        + "If it is a public post (a tweet, a social or forum post, a comment), it is written to everyone: write one or two sentences about its idea (what is right about it, what it misses, or a pointed question), with nothing about the user, no greeting, no sign-off and no [placeholders].\n"
+        + "If it is a message or email written to the user: answer what it asks, each thing in turn, one line to a short message and a few sentences to a long one. A number, a date, a name or an amount that is not in the message is never made up: write a short [placeholder] in its place, like [headcount]; the same for a decision about money.\n"
+        + "Make nothing up about the user. The language of the message, natural, ready to send. " + onlyReply
+
+    /// The reply wording for what was circled: a public post, a message to the person, or unknown.
+    static func reply(post: Bool, message: Bool) -> String {
+        post ? replyToPost : message ? replyToMessage : replyWording
+    }
 
     /// The whole request for a change to text that is handed over (the person's own words in a
     /// text box, a selection, what they copied): the text first, in tags, then what to do with it.

@@ -25,6 +25,57 @@ struct SelectionMarkTests {
     }
 }
 
+@Suite("A public post is not a message to the person")
+struct PublicPostTests {
+    static let tweet = """
+    Nikita Bier @nikitabier Follow
+    If you want to get rich on X, it isn't going to be through creator revenue or meme coins.
+    Instead, think about one subject matter that you know more about than anyone else in the world.
+    Post one unexpected insight you picked from your experience in that area. Do this every day for 6 months.
+    9:05 AM · Sep 4, 2025 · 5.5M Views
+    """
+    static let email = "Hi Rishab,\nCould we move Thursday's design review to Friday at 11:15 AM? Please bring the Q3 mockups.\nThanks,\nPriya"
+
+    @Test func aTweetAForumPostAndAThreadAreToldByWhatTheyCarry() {
+        #expect(Sense.isPublicPost(text: Self.tweet, title: nil))
+        #expect(Sense.isPublicPost(text: "r/macapps · Posted by u/quietkernel · 3h\nIs there any local AI app for Mac?\n42 comments  Share  Save", title: nil))
+        #expect(Sense.isPublicPost(text: "Show HN: a tarn on your desk\n128 points by someone 3 hours ago | 57 comments", title: nil))
+        // An email, a chat and plain prose are not.
+        #expect(!Sense.isPublicPost(text: Self.email, title: "Inbox"))
+        #expect(!Sense.isPublicPost(text: "Arjun 2:14 PM\nhey are we still on for lunch tomorrow at 1?", title: nil))
+        #expect(!Sense.isPublicPost(text: "Write to me at priya@lumenworks.io and follow the steps below.", title: nil))
+    }
+
+    @Test func orByTheWindowTheyAreIn() {
+        #expect(Sense.isPublicPost(text: "anything at all here", title: "Nikita Bier on X: \"If you want to get rich on X\" / X"))
+        #expect(Sense.isPublicPost(text: "anything at all here", title: "Ask HN: who is hiring? | Hacker News"))
+        // The private side of the same places is a message.
+        #expect(!Sense.isPublicPost(text: "anything at all here", title: "Messages / X"))
+    }
+
+    /// A post is something to answer (so a typed tone means a reply), but its reply is worded
+    /// as a remark on the idea, with nothing made up about the person.
+    @Test func itsReplyIsARemarkOnTheIdea() {
+        let s = Sense.circle(text: Self.tweet, language: "en", confidence: 0.99, macLanguages: ["en"], tableRows: 0, tableColumns: 0, app: "com.google.Chrome", title: nil)
+        #expect(s.post && s.message)
+        let mail = Sense.circle(text: Self.email, language: "en", confidence: 0.99, macLanguages: ["en"], tableRows: 0, tableColumns: 0, app: "com.apple.mail", title: "Inbox")
+        #expect(mail.message && !mail.post)
+        #expect(TextAction.reply(post: true, message: true) == TextAction.replyToPost)
+        #expect(TextAction.reply(post: false, message: true) == TextAction.replyToMessage)
+        #expect(TextAction.reply(post: false, message: false) == TextAction.replyWording)
+        let post = TextAction.replyToPost
+        #expect(post.contains("written to everyone, not to the user") && post.contains("no [placeholders]") && post.contains("Nothing about the user"))
+        #expect(post.contains("one or two sentences"))
+        let message = TextAction.replyToMessage
+        #expect(message.contains("each thing it asks") && message.contains("is never made up") && message.contains("[headcount]"))
+        // Unsure: both are said, and still nothing is made up.
+        #expect(TextAction.replyWording.contains("If it is a public post") && TextAction.replyWording.contains("If it is a message or email") && TextAction.replyWording.contains("Make nothing up about the user"))
+        // A tone typed under a post asks for that remark in that tone.
+        let typed = ActIntent.instruction("funny", message: true, post: true) ?? ""
+        #expect(typed.contains("public post") && typed.contains("make it: funny") && typed.contains("no [placeholders]"))
+    }
+}
+
 @Suite("The options under a circle")
 struct CircleOptionsTests {
     /// The same three, in the same places, whatever was circled: Reply first.

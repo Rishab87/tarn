@@ -605,7 +605,7 @@ struct ActRequestTests {
     /// failure seen with the 9B on 4 December 2026).
     @Test func repliesAndRewritesAreAskedForPlainly() {
         let reply = TextAction.reply.instruction()
-        #expect(reply.contains("as the user") && reply.contains("never to the user"))
+        #expect(reply.contains("in the user’s voice") && reply.contains("never to the user") && reply.contains("never handing their own words or requests back"))
         #expect(reply.contains("one line to a short message") && reply.contains("a few sentences to a long one"))
         #expect(!reply.lowercased().contains("keep it short"))
         // A change to text that is handed over: the text first, in tags, then the task, then

@@ -49,8 +49,12 @@ struct CircleSense: Equatable {
     var foreign: String?
     /// Rows and columns, or a receipt's lines of amounts.
     var table = false
-    /// Someone wrote this to the person: an email, a chat message.
+    /// Someone wrote this to the person: an email, a chat message. Also true for a public post,
+    /// which is something to answer too.
     var message = false
+    /// A public post: a tweet, a forum or social post, a comment. Written to everyone, so a reply
+    /// to it is a remark on its idea, not an answer to something asked of the person.
+    var post = false
     /// Code, a terminal, or an error.
     var code = false
 }
@@ -81,7 +85,8 @@ enum Sense {
         }
         s.code = looksLikeCode(text)
         s.table = (tableRows >= 2 && tableColumns >= 2) || (!s.code && looksLikeAmounts(text))
-        s.message = !s.table && !s.code && isMessage(text: text, app: app, title: title)
+        s.post = !s.table && !s.code && isPublicPost(text: text, title: title)
+        s.message = s.post || (!s.table && !s.code && isMessage(text: text, app: app, title: title))
         return s
     }
 
@@ -124,6 +129,27 @@ enum Sense {
                     [.action(.formal), .action(.friendly), .action(.translate), .action(.reply)])
         }
         return ([.action(.reply)], [.action(.continueWriting)])
+    }
+
+    /// Window titles of places where what is on screen is public posts.
+    static let postTitles = [" / x", " on x:", "x.com", "twitter", "reddit", "hacker news", "threads", "bluesky", "mastodon", "instagram", "facebook", "youtube", "tiktok", "quora"]
+    /// Titles of the private side of those places.
+    static let privateTitles = ["messages", "direct", "inbox", "chat"]
+
+    /// A tweet, a forum or social post, a comment: by the window's title, or by what such a
+    /// post carries on screen (a handle with its counts, a subreddit with its comments).
+    static func isPublicPost(text: String, title: String?) -> Bool {
+        if let t = title?.lowercased(), postTitles.contains(where: { t.contains($0) }), !privateTitles.contains(where: { t.contains($0) }) { return true }
+        let lower = text.lowercased()
+        let has = { (words: [String]) in words.contains { lower.contains($0) } }
+        // "@nikitabier · Follow · 5.5M Views"
+        // (A handle, not the second half of an email address.)
+        if lower.firstMatch(of: /(^|[^a-z0-9._])@[a-z0-9_]{2,}/) != nil, has(["views", "repost", "retweet", "likes", "follow", "replying to"]) { return true }
+        // "r/macapps · Posted by u/someone · 42 comments"
+        if lower.firstMatch(of: /\br\/[a-z0-9_]{2,}/) != nil || lower.contains("posted by u/"), has(["comment", "upvote", "share"]) { return true }
+        // "128 points by someone 3 hours ago | 57 comments"
+        if lower.contains("points by"), lower.contains("comment") { return true }
+        return false
     }
 
     static func isMessage(text: String, app: String?, title: String?) -> Bool {

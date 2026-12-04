@@ -284,7 +284,7 @@ enum ActIntent {
     /// What the model is told for a typed request for text (nil for a question, which goes as it
     /// was typed). `ownText`: the request is about the person's own selected or copied words, not
     /// about something circled.
-    static func instruction(_ typed: String, message: Bool = false, ownText: Bool = false) -> String? {
+    static func instruction(_ typed: String, message: Bool = false, ownText: Bool = false, post: Bool = false) -> String? {
         let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         let r = read(t, message: message)
         let only = "Reply with only the text itself: no explanation, no quotation marks."
@@ -302,6 +302,9 @@ enum ActIntent {
             // Nothing says this is a message to them, and they gave only a manner: most often
             // it is something to answer.
             return "They said only how the text should be: “\(t)”. Write the reply they would send to what is shown, that way. Only if what is shown is plainly their own unfinished writing, rewrite it that way instead. \(only)"
+        case .write where r.bare && post:
+            // A public post: the remark people leave under it, the way they describe.
+            return "This is a public post, written to everyone, not to the user. Write the short reply the user posts under it, one or two sentences about its idea, \(r.says ? "saying: \(t)" : "and make it: \(t)"). Nothing about the user’s own life or plans, no greeting, no sign-off, no [placeholders]. The language of the post unless another is named, ready to post. \(only)"
         case .write where r.bare && message:
             // Plain "write a reply saying…" wording: given the words as a quoted note to follow,
             // the 9B typed the note itself back.
