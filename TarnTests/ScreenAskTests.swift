@@ -532,7 +532,7 @@ struct ActRequestTests {
             ("in the terminal", .question), ("no way this is real", .question), ("kind of confusing", .question),
             ("explain like i'm five", .question), ("tl;dr", .question), ("thoughts", .question), ("like what", .question),
             // New text to send is typed.
-            ("write a polite no", .write), ("reply in a friendly tone", .write), ("say I'll be ten minutes late", .write),
+            ("write a polite no", .write), ("type me a reply in hindi", .write), ("type that I'm busy today", .write), ("reply in a friendly tone", .write), ("say I'll be ten minutes late", .write),
             ("friendly reply", .write), ("a formal email declining", .write), ("funny tweet about this", .write),
             ("let him know I'm in", .write), ("ask for the invoice", .write), ("can you draft a reply?", .write),
             ("summarize this as an email", .write),

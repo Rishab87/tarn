@@ -110,7 +110,7 @@ enum ActIntent {
 
     /// Verbs that start a request for new text to send.
     static let composeVerbs: Set<String> = [
-        "write", "draft", "reply", "respond", "compose", "say", "tell", "decline", "accept", "thank", "apologize", "apologise",
+        "write", "type", "draft", "reply", "respond", "compose", "say", "tell", "decline", "accept", "thank", "apologize", "apologise",
         "continue", "finish", "complete", "ask", "let", "congratulate", "wish", "invite", "remind", "refuse", "reject",
     ]
     /// Verbs that start a request to change or pull out what is already there.
