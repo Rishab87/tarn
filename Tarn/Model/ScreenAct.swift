@@ -210,7 +210,9 @@ enum ActIntent {
         if s.contains("?") || questionStarts.contains(first) || !questionWords.isDisjoint(with: words) || !readingNouns.isDisjoint(with: words) {
             return Reading(route: .question)
         }
-        guard words.count <= bareLimit else { return Reading(route: .question) }
+        // Longer than a tone: with a message circled it is what the reply should say ("haan bol
+        // de, 4 log, kabir ko nahi bola"); with anything else it is taken for a question.
+        guard words.count <= bareLimit else { return message ? Reading(route: .write, bare: true, says: true) : Reading(route: .question) }
         // Only a language: a translation.
         let named = words.filter(languages.contains)
         if !named.isEmpty, words.allSatisfy({ languages.contains($0) || ["in", "to", "into", "translation"].contains($0) }) {
@@ -284,7 +286,8 @@ enum ActIntent {
     /// What the model is told for a typed request for text (nil for a question, which goes as it
     /// was typed). `ownText`: the request is about the person's own selected or copied words, not
     /// about something circled.
-    static func instruction(_ typed: String, message: Bool = false, ownText: Bool = false, post: Bool = false) -> String? {
+    static func instruction(_ typed: String, message: Bool = false, ownText: Bool = false, post: Bool = false,
+                            channel: Sense.Channel = .unknown, name: String? = nil) -> String? {
         let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         let r = read(t, message: message)
         let only = "Reply with only the text itself: no explanation, no quotation marks."
@@ -302,15 +305,9 @@ enum ActIntent {
             // Nothing says this is a message to them, and they gave only a manner: most often
             // it is something to answer.
             return "They said only how the text should be: “\(t)”. Write the reply they would send to what is shown, that way. Only if what is shown is plainly their own unfinished writing, rewrite it that way instead. \(only)"
-        case .write where r.bare && post:
-            // A public post: the remark people leave under it, the way they describe.
-            return "This is a public post, written to everyone, not to the user. Write the short reply the user posts under it, one or two sentences about its idea, \(r.says ? "saying: \(t)" : "and make it: \(t)"). Nothing about the user’s own life or plans, no greeting, no sign-off, no [placeholders]. The language of the post unless another is named, ready to post. \(only)"
-        case .write where r.bare && message:
-            // Plain "write a reply saying…" wording: given the words as a quoted note to follow,
-            // the 9B typed the note itself back.
-            let to = "Write a reply to this message, as the person who received it"
-            let how = "Write to the sender, in the first person, as long as a person would write back (a line to a short message, a few sentences to a long one), in the language of the message unless another is named, ready to send. Don’t repeat the message back, and never write to the user or about these instructions."
-            return r.says ? "\(to), saying: \(t). \(how) \(only)" : "\(to). Make the reply: \(t). \(how) \(only)"
+        case .write where r.bare && (post || message):
+            // A tone, or what to say: the reply for that place (TextAction.reply), told how.
+            return TextAction.reply(channel: post ? .post : channel, name: name, told: t)
         case .write where r.bare:
             return "Write what they describe, about what is here: “\(t)”. Ready to send. \(only)"
         case .write, .produce:
@@ -359,6 +356,78 @@ enum ReadText {
     /// picture alone was measured to be better (docs/SCREEN_ASK.md, "read the text first?").
     static func goesAlong(_ text: String, shrunk: Bool) -> Bool {
         meaningful(text) && (shrunk || words(text) >= manyWords)
+    }
+
+    /// One line of text in a picture and where it sits across it (0 is the left edge, 1 the right).
+    struct Row: Equatable, Sendable {
+        var text: String
+        var minX: CGFloat
+        var maxX: CGFloat
+    }
+
+    /// A chat as text with its two sides marked. In a chat app the person's own messages sit
+    /// against the right edge and the other side's against the left; read as plain lines, that is
+    /// lost, and the 9B then answers its own side or repeats the whole exchange. A line clearly
+    /// nearer the right edge is "You:", one clearly nearer the left is "Them:", and anything in
+    /// between (a date in the middle, a line as wide as the picture) is left unmarked.
+    static func sided(_ rows: [Row]) -> String {
+        let marked = rows.map { r -> (who: String, text: String) in
+            let left = r.minX, right = 1 - r.maxX
+            return (left - right > 0.12 ? "You: " : right - left > 0.12 ? "Them: " : "", r.text)
+        }
+        // Only one side was circled: marks would be noise (and "You:" with nothing under it
+        // made the 9B ask the user where their message was).
+        guard marked.contains(where: { $0.who == "You: " }) else { return marked.map(\.text).joined(separator: "\n") }
+        return marked.map { $0.who + $0.text }.joined(separator: "\n")
+    }
+
+    /// Numbers and times a reply states that nobody said. Asked "how many are coming?" or "what
+    /// time is the meeting?", the 9B answers "4 log" or "11 AM" from nowhere whatever it is told
+    /// beforehand (4 December 2026: three of eleven chats). Every figure in a reply must already
+    /// be in what the reply was written from (`source`: the conversation as read, and whatever
+    /// the person typed). Returns the figures that are not, in the order they appear.
+    static func madeUpNumbers(in reply: String, source: String) -> [String] {
+        let figures = { (s: String) in s.matches(of: /\d+(?:[.:,\/-]\d+)*/).map { String($0.output) } }
+        let known = Set(figures(source).flatMap { [$0] + $0.split(whereSeparator: { !$0.isNumber }).map(String.init) })
+        var made: [String] = []
+        for f in figures(reply) where !known.contains(f) && !made.contains(f) {
+            // "3-4" when neither 3 nor 4 was said; "1:10" when only 1 and 10 were is still made up.
+            made.append(f)
+        }
+        return made
+    }
+
+    /// Phrases of a model talking to the person it works for, or about the screen, instead of
+    /// writing their message ("Here's what to send:", "I don't see any post content… please share").
+    static let asides = ["here's your", "here’s your", "here is your", "sure, here", "here's what to send", "here’s what to send", "here is the reply", "here's the reply", "here’s the reply", "here is a reply", "you said to", "you asked me",
+                         "i can't see", "i can’t see", "i don't see", "i don’t see", "i cannot see", "please share", "please provide", "the screenshot", "the image", "the picture",
+                         "these instructions", "as an ai", "reply as ", "so i can reply", "want me to"]
+
+    /// What is wrong with a reply before it is typed, as the correction to give the model, or nil
+    /// when nothing is. Checked in this order: it talks to the user or about the screen; it is the
+    /// person's typed note sent back as it was; it states figures nobody gave.
+    /// `source`: what the reply was written from. `told`: what the person typed about it, if anything.
+    static func correction(for reply: String, source: String, told: String?) -> String? {
+        let lower = reply.lowercased()
+        if asides.contains(where: { lower.contains($0) }) {
+            return "That was written to the user, or about the screen. Write only the message the user sends to the other person: their words, nothing around them."
+        }
+        let plain = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        if let told, !told.isEmpty, plain(reply) == plain(told) {
+            return "That is the user’s note to you, sent back as it is. Write the message that says what the note asks, the way the conversation is written, with every fact in the note kept."
+        }
+        let made = madeUpNumbers(in: reply, source: source)
+        return made.isEmpty ? nil : withoutMadeUp(made)
+    }
+
+    /// What the model is told when its reply stated figures nobody gave.
+    static func withoutMadeUp(_ figures: [String]) -> String {
+        "Your message says \(figures.map { "“\($0)”" }.joined(separator: ", ")), which nobody in the conversation said: it is made up. Write the message again without it. Where it was, say that part will follow. Keep the same language and style, and reply with only the message."
+    }
+
+    /// What the attached words of a chat are called, for the model.
+    static func chatName(_ sided: String) -> String {
+        sided.contains("You: ") ? "The chat so far, read by the Mac (You = the user’s own messages, Them = the other person’s)" : "The other person’s messages, read by the Mac"
     }
 
     /// A short preview for the "Copied" confirmation: the first few lines, each cut short.

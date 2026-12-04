@@ -557,6 +557,12 @@ struct ActRequestTests {
             #expect(ActIntent.route(t, message: true) == .write, "\(t)")
             #expect(ActIntent.read(t, message: true).bare, "\(t)")
         }
+        // A longer note of what to say is still that, not a question (it used to be sent to the
+        // model as a question, which answered it or sent it back).
+        #expect(ActIntent.route("haan bol de, 4 log, kabir ko nahi bola", message: true) == .write)
+        #expect(ActIntent.route("tell her I already ate and I will come on saturday not friday", message: true) == .write)
+        #expect(ActIntent.route("haan bol de, 4 log, kabir ko nahi bola aur table 8 baje ki") == .question)
+        #expect(ActIntent.route("why is he asking about the invoice again when I sent it", message: true) == .question)
         // Still questions, still copies, still translations.
         #expect(ActIntent.route("who sent this", message: true) == .question)
         #expect(ActIntent.route("what should I say", message: true) == .question)
@@ -605,7 +611,7 @@ struct ActRequestTests {
     /// failure seen with the 9B on 4 December 2026).
     @Test func repliesAndRewritesAreAskedForPlainly() {
         let reply = TextAction.reply.instruction()
-        #expect(reply.contains("in the user’s voice") && reply.contains("never to the user") && reply.contains("never handing their own words or requests back"))
+        #expect(reply.contains("the user is answering them") && reply.contains("never write to the user") && reply.contains("don’t repeat anyone’s words back"))
         #expect(reply.contains("one line to a short message") && reply.contains("a few sentences to a long one"))
         #expect(!reply.lowercased().contains("keep it short"))
         // A change to text that is handed over: the text first, in tags, then the task, then
@@ -637,9 +643,9 @@ struct ActRequestTests {
         #expect(ActIntent.instruction("copy") == nil)
         // A tone alone, to a message: a reply in it, and only the reply.
         let reply = ActIntent.instruction("friendly", message: true) ?? ""
-        #expect(reply.hasPrefix("Write a reply to this message") && reply.contains("Make the reply: friendly.") && reply.contains("only the text itself"))
+        #expect(reply == TextAction.reply(told: "friendly") && reply.contains("says what the reply should do: friendly"))
         // What to say, rather than how: the plain "saying" form.
-        #expect((ActIntent.instruction("yes, but ask for Friday", message: true) ?? "").contains("saying: yes, but ask for Friday."))
+        #expect((ActIntent.instruction("yes, but ask for Friday", message: true) ?? "").contains("should do: yes, but ask for Friday."))
         // A tone alone on something else: the model is told both readings.
         let open = ActIntent.instruction("more formal") ?? ""
         #expect(open.contains("the reply they would send") && open.contains("their own unfinished writing") && open.contains("“more formal”"))

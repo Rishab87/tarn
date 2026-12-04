@@ -60,19 +60,112 @@ struct PublicPostTests {
         #expect(s.post && s.message)
         let mail = Sense.circle(text: Self.email, language: "en", confidence: 0.99, macLanguages: ["en"], tableRows: 0, tableColumns: 0, app: "com.apple.mail", title: "Inbox")
         #expect(mail.message && !mail.post)
-        #expect(TextAction.reply(post: true, message: true) == TextAction.replyToPost)
-        #expect(TextAction.reply(post: false, message: true) == TextAction.replyToMessage)
-        #expect(TextAction.reply(post: false, message: false) == TextAction.replyWording)
-        let post = TextAction.replyToPost
-        #expect(post.contains("written to everyone, not to the user") && post.contains("no [placeholders]") && post.contains("Nothing about the user"))
-        #expect(post.contains("one or two sentences"))
-        let message = TextAction.replyToMessage
-        #expect(message.contains("each thing it asks") && message.contains("is never made up") && message.contains("[headcount]"))
-        // Unsure: both are said, and still nothing is made up.
-        #expect(TextAction.replyWording.contains("If it is a public post") && TextAction.replyWording.contains("If it is a message or email") && TextAction.replyWording.contains("Make nothing up about the user"))
+        #expect(s.channel == .post && mail.channel == .email)
+        let post = TextAction.reply(channel: .post)
+        #expect(post.contains("public post") && post.contains("one or two sentences") && post.contains("nothing about their life or plans"))
         // A tone typed under a post asks for that remark in that tone.
         let typed = ActIntent.instruction("funny", message: true, post: true) ?? ""
-        #expect(typed.contains("public post") && typed.contains("make it: funny") && typed.contains("no [placeholders]"))
+        #expect(typed.contains("public post") && typed.contains("says what the reply should do: funny") && typed.contains("an instruction to you, not the message"))
+    }
+}
+
+@Suite("A reply is worded for where the message was written")
+struct ReplyChannelTests {
+    @Test func theChannelComesFromTheAppTheTitleOrTheText() {
+        #expect(Sense.channel(text: "kal milte hai", app: "net.whatsapp.WhatsApp", title: nil) == .chat)
+        #expect(Sense.channel(text: "x", app: "com.apple.MobileSMS", title: nil) == .chat)
+        #expect(Sense.channel(text: "x", app: "com.tinyspeck.slackmacgap", title: nil) == .work)
+        #expect(Sense.channel(text: "x", app: "com.apple.mail", title: nil) == .email)
+        // In a browser the window's title says.
+        #expect(Sense.channel(text: "x", app: "com.google.Chrome", title: "Re: Catch-up on the pilot - Gmail") == .email)
+        #expect(Sense.channel(text: "x", app: "com.google.Chrome", title: "WhatsApp") == .chat)
+        #expect(Sense.channel(text: "x", app: "com.google.Chrome", title: "Messaging | LinkedIn") == .work)
+        // Or the text reads like a letter.
+        #expect(Sense.channel(text: "From: Priya\nTo: Rishab\nSubject: Friday", app: nil, title: nil) == .email)
+        #expect(Sense.channel(text: "hello", app: nil, title: nil) == .unknown)
+    }
+
+    /// Each wording carries the lines that fixed an output seen on the 9B.
+    @Test func eachChannelHasItsOwnWording() {
+        let chat = TextAction.reply(channel: .chat, name: "Rishab")
+        #expect(chat.hasPrefix("Write the text message Rishab sends next in this chat") && chat.contains("Hinglish stays Hinglish") && chat.contains("no brackets"))
+        #expect(chat.contains("don’t guess it") && chat.contains("Agree to plans"))
+        let work = TextAction.reply(channel: .work, name: "Rishab")
+        #expect(work.contains("work chat") && work.contains("no greeting") && work.contains("Say yes to what is asked of Rishab") && work.contains("no brackets"))
+        let email = TextAction.reply(channel: .email, name: "Rishab")
+        #expect(email.contains("Answer each thing it asks") && email.contains("is never made up") && email.contains("close with Rishab") && email.contains("[square brackets] for Rishab to fill in"))
+        #expect(TextAction.reply(channel: .email).contains("close with the user’s first name"))
+        for c in [Sense.Channel.chat, .work, .email, .post, .unknown] {
+            let w = TextAction.reply(channel: c)
+            // No example to leak ("[headcount] is what Henrik needs"), no "keep it short", and
+            // the rules against talking about the screen or to the user.
+            #expect(!w.contains("headcount") && !w.lowercased().contains("keep it short"), "\(c)")
+            #expect(w.contains("never write to the user") && w.contains("never say what you can or can’t see") && w.contains("don’t repeat anyone’s words back"), "\(c)")
+        }
+        #expect(TextAction.replyWording == TextAction.reply())
+        // What the person typed is an instruction about the reply, not the reply.
+        let told = TextAction.reply(channel: .chat, name: "Rishab", told: "haan bol de, 4 log, kabir ko nahi bola")
+        #expect(told.contains("Rishab says what the reply should do: haan bol de, 4 log, kabir ko nahi bola.") && told.contains("an instruction to you, not the message") && told.contains("every fact as given"))
+        #expect(ActIntent.instruction("friendly", message: true, channel: .chat, name: "Rishab") == TextAction.reply(channel: .chat, name: "Rishab", told: "friendly"))
+    }
+
+    /// A reply may not state a number or a time that nobody gave.
+    @Test func figuresNobodySaidAreCaught() {
+        let chat = "Them: bhai kal ka plan pakka hai na? 6:02 PM\nThem: 7 baje CP, Social pe 6:02 PM\nThem: tu bata kitne log aa rhe, table book karni hai 6:11 PM"
+        #expect(ReadText.madeUpNumbers(in: "4 hain, haan Kabir ko bol diya.", source: chat) == ["4"])
+        #expect(ReadText.madeUpNumbers(in: "3-4 log aa rahe hain", source: chat) == ["3-4"])
+        // What was said may be said back, and so may a figure the person typed themselves.
+        #expect(ReadText.madeUpNumbers(in: "haan pakka, 7 baje milte hain", source: chat).isEmpty)
+        #expect(ReadText.madeUpNumbers(in: "4 log aa rahe", source: chat + "\nRishab says what the reply should do: haan bol de, 4 log").isEmpty)
+        #expect(ReadText.madeUpNumbers(in: "Friday at 11:15 works, I'll bring v7.", source: "Could we move it to Friday at 11:15 AM? Bring the Q3 mockups (v7).").isEmpty)
+        #expect(ReadText.madeUpNumbers(in: "The meeting is at 11 AM and I'll be there by 5:30.", source: "कल मीटिंग कितने बजे है? 5:20 PM") == ["11", "5:30"])
+        #expect(ReadText.madeUpNumbers(in: "no numbers here", source: "").isEmpty)
+        #expect(ReadText.withoutMadeUp(["4", "11 AM"]).contains("“4”, “11 AM”"))
+    }
+
+    /// A reply that talks to the user, or is their own note sent back, is caught too.
+    @Test func aRemarkToTheUserIsNotAReply() {
+        let chat = "Them: tu bata kitne log aa rhe 6:11 PM"
+        let aside = "Yes, you said to tell them it’s four people. Here’s what to send:\n\n4 log aa rahe hain."
+        #expect(ReadText.correction(for: aside, source: chat + " 4", told: nil)?.contains("written to the user") == true)
+        #expect(ReadText.correction(for: "I don’t see any post content to respond to. Please share what the post says.", source: "", told: nil) != nil)
+        // The typed note sent back as it was.
+        #expect(ReadText.correction(for: "haan bol de, 4 log, kabir ko nahi bola.", source: chat, told: "haan bol de, 4 log, kabir ko nahi bola")?.contains("note to you") == true)
+        // A proper message with a figure nobody gave, and one with nothing wrong.
+        #expect(ReadText.correction(for: "5 log aa rahe", source: chat, told: nil)?.contains("“5”") == true)
+        #expect(ReadText.correction(for: "thodi der me batata hu", source: chat, told: nil) == nil)
+        #expect(ReadText.correction(for: "4 log aa rahe, kabir ko nahi bola", source: chat + "\nsays what the reply should do: haan bol de, 4 log, kabir ko nahi bola", told: "haan bol de, 4 log, kabir ko nahi bola") == nil)
+    }
+
+    /// A machine's message gets no reply.
+    @Test func automatedMessagesAreTold() {
+        #expect(Sense.isAutomated("OTP is 482913 for txn of INR 2,499.00 at AMAZON. Valid for 10 mins. Do not share with anyone. - HDFC Bank"))
+        #expect(Sense.isAutomated("The Pragmatic Engineer <no-reply@newsletter.example>\nThis week: how Stripe migrated 300 services. Unsubscribe any time."))
+        #expect(Sense.isAutomated("Rs 1,200.00 debited from A/c XX4821 on 04-12 via UPI"))
+        #expect(!Sense.isAutomated("bhai kal ka plan pakka hai na? 7 baje CP"))
+        #expect(!Sense.isAutomated("Could you send over the deck and your current numbers? Are you free Thursday at 4pm?"))
+    }
+
+    /// In a chat the person's own messages sit against the right edge.
+    @Test func aChatIsReadWithItsSides() {
+        let rows = [ReadText.Row(text: "TODAY", minX: 0.46, maxX: 0.54),
+                    ReadText.Row(text: "bhai kal ka plan pakka hai na? 6:02 PM", minX: 0.06, maxX: 0.38),
+                    ReadText.Row(text: "haan pakka, bas thoda late ho sakta hu 6:10 PM", minX: 0.52, maxX: 0.94),
+                    ReadText.Row(text: "a long message of my own that fills most of the bubble's width 6:12 PM", minX: 0.33, maxX: 0.94),
+                    ReadText.Row(text: "koi ni. tu bata kitne log aa rhe, table book karni hai 6:11 PM", minX: 0.06, maxX: 0.6)]
+        let sided = ReadText.sided(rows)
+        #expect(sided == """
+        TODAY
+        Them: bhai kal ka plan pakka hai na? 6:02 PM
+        You: haan pakka, bas thoda late ho sakta hu 6:10 PM
+        You: a long message of my own that fills most of the bubble's width 6:12 PM
+        Them: koi ni. tu bata kitne log aa rhe, table book karni hai 6:11 PM
+        """)
+        #expect(ReadText.chatName(sided).contains("You = the user’s own messages"))
+        // Only the other person's messages circled: no marks at all.
+        let theirs = ReadText.sided([ReadText.Row(text: "sunday ko free hai? 7:33 PM", minX: 0.02, maxX: 0.7), ReadText.Row(text: "cricket khelne chalein", minX: 0.02, maxX: 0.5)])
+        #expect(theirs == "sunday ko free hai? 7:33 PM\ncricket khelne chalein")
+        #expect(ReadText.chatName(theirs) == "The other person’s messages, read by the Mac")
     }
 }
 

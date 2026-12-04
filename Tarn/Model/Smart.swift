@@ -55,6 +55,10 @@ struct CircleSense: Equatable {
     /// A public post: a tweet, a forum or social post, a comment. Written to everyone, so a reply
     /// to it is a remark on its idea, not an answer to something asked of the person.
     var post = false
+    /// Where it was written, which decides how a reply to it should sound.
+    var channel: Sense.Channel = .unknown
+    /// Sent by a machine (a one-time code, a bank alert, a newsletter): there is no one to answer.
+    var automated = false
     /// Code, a terminal, or an error.
     var code = false
 }
@@ -87,6 +91,8 @@ enum Sense {
         s.table = (tableRows >= 2 && tableColumns >= 2) || (!s.code && looksLikeAmounts(text))
         s.post = !s.table && !s.code && isPublicPost(text: text, title: title)
         s.message = s.post || (!s.table && !s.code && isMessage(text: text, app: app, title: title))
+        s.channel = s.post ? .post : s.message ? channel(text: text, app: app, title: title) : .unknown
+        s.automated = isAutomated(text)
         return s
     }
 
@@ -131,8 +137,52 @@ enum Sense {
         return ([.action(.reply)], [.action(.continueWriting)])
     }
 
+    /// Where a message was written. People write differently in each: a letter has a greeting
+    /// and a sign-off, a text has neither, a work chat is brief and plain, a post is public.
+    enum Channel: String { case email, chat, work, post, unknown }
+
+    static let emailApps: Set<String> = ["com.apple.mail", "com.microsoft.Outlook", "com.readdle.smartemail-Mac", "com.superhuman.electron"]
+    static let workApps: Set<String> = ["com.tinyspeck.slackmacgap", "com.microsoft.teams2", "com.microsoft.teams", "com.linear", "com.microsoft.SkypeForBusiness"]
+    static let chatApps: Set<String> = ["com.apple.MobileSMS", "net.whatsapp.WhatsApp", "ru.keepcoder.Telegram", "org.telegram.desktop", "com.hnc.Discord",
+                                        "org.whispersystems.signal-desktop", "com.facebook.archon"]
+    static let emailTitles = ["gmail", "inbox", "outlook", "proton mail", "fastmail", "yahoo mail"]
+    static let workTitles = ["slack", "microsoft teams", "linkedin"]
+    static let chatTitles = ["whatsapp", "telegram", "messenger", "discord", "messages", "instagram", "signal"]
+
+    /// The channel of something already known to be a message: by the app, then the window's
+    /// title, then how the text itself reads.
+    static func channel(text: String, app: String?, title: String?) -> Channel {
+        if let app {
+            if emailApps.contains(app) { return .email }
+            if workApps.contains(app) { return .work }
+            if chatApps.contains(app) { return .chat }
+        }
+        if let t = title?.lowercased() {
+            if emailTitles.contains(where: { t.contains($0) }) { return .email }
+            if workTitles.contains(where: { t.contains($0) }) { return .work }
+            if chatTitles.contains(where: { t.contains($0) }) { return .chat }
+        }
+        let lower = text.lowercased()
+        // A letter: "From:", "Subject:", or a greeting line and a sign-off.
+        if lower.contains("subject:") || (lower.contains("from:") && lower.contains("to:")) { return .email }
+        if ["regards", "sincerely", "best,", "thanks,"].contains(where: { lower.contains($0) }), lower.count > 200 { return .email }
+        return .unknown
+    }
+
+    /// A message no person wrote and no person will read an answer to: a one-time code, a bank
+    /// or delivery alert, a newsletter. Asked to reply to one, the 9B wrote "I did not authorize
+    /// this transaction and have blocked my card" to a bank's OTP text (4 December 2026).
+    static func isAutomated(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let has = { (words: [String]) in words.contains { lower.contains($0) } }
+        if has(["no-reply", "noreply", "do-not-reply", "donotreply", "do not reply to this", "this is an automated", "auto-generated", "unsubscribe"]) { return true }
+        if has(["otp", "one-time password", "one time password", "verification code", "security code"]), has(["do not share", "don't share", "valid for", "expires", "is your"]) { return true }
+        if has(["debited", "credited", "txn of", "transaction of"]), has(["a/c", "acct", "account", "upi", "card ending"]) { return true }
+        return false
+    }
+
     /// Window titles of places where what is on screen is public posts.
-    static let postTitles = [" / x", " on x:", "x.com", "twitter", "reddit", "hacker news", "threads", "bluesky", "mastodon", "instagram", "facebook", "youtube", "tiktok", "quora"]
+    static let postTitles = [" / x", " on x:", "x.com", "twitter", "reddit", " : r/", "hacker news", "threads", "bluesky", "mastodon", "instagram", "facebook", "youtube", "tiktok", "quora"]
     /// Titles of the private side of those places.
     static let privateTitles = ["messages", "direct", "inbox", "chat"]
 
@@ -146,7 +196,7 @@ enum Sense {
         // (A handle, not the second half of an email address.)
         if lower.firstMatch(of: /(^|[^a-z0-9._])@[a-z0-9_]{2,}/) != nil, has(["views", "repost", "retweet", "likes", "follow", "replying to"]) { return true }
         // "r/macapps · Posted by u/someone · 42 comments"
-        if lower.firstMatch(of: /\br\/[a-z0-9_]{2,}/) != nil || lower.contains("posted by u/"), has(["comment", "upvote", "share"]) { return true }
+        if lower.firstMatch(of: /\b[ru]\/[a-z0-9_]{2,}/) != nil, has(["comment", "upvote", "share", "reply"]) { return true }
         // "128 points by someone 3 hours ago | 57 comments"
         if lower.contains("points by"), lower.contains("comment") { return true }
         return false

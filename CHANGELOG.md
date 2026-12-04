@@ -37,7 +37,12 @@ Start typing under the options. Tarn sorts what you typed by plain rules, with n
 ## Replies, summaries and rewrites that hold up
 
 - **A reply answers the message, at the length it calls for.** One line to a short note; a few sentences, with an answer to each thing asked, to a long email. A number, a date or an amount it cannot know is left as a short [placeholder] instead of being made up. Before, every reply was told to be short.
-- **A reply to a public post is a remark on its idea.** Tarn tells a tweet, a forum post or a comment from a message written to you (by the window it is in, or by what such a post carries: a handle and its counts). Under a post it writes a sentence or two about the idea, with nothing invented about you, no sign-off and no placeholders.
+- **A reply sounds like where it is going.** Tarn tells a chat (WhatsApp, Messages, Telegram, Discord) from a work chat (Slack, Teams, a LinkedIn message), an email and a public post, and writes each the way people write there. A WhatsApp message in Hinglish is answered in Hinglish, in a line or two, with no "Hi" and no sign-off; an email gets a greeting, an answer to each thing asked, and your name at the end.
+- **It knows which side of a chat is yours.** The conversation goes to the AI as words with your own messages (right side) marked, so it answers the other person instead of repeating the chat back.
+- **It does not reply to machines.** A one-time code, a bank alert or a newsletter gets "there is no one to reply to" instead of a made-up answer.
+- **Made-up figures are taken out.** If a reply states a number or a time that nobody in the conversation gave, Tarn has the AI write it again without it. The same if the AI starts talking to you instead of writing your message.
+- **Tell it what to say and it says that.** Type "haan bol de, 4 log, kabir ko nahi bola" or "decline politely, I'm building my own thing" under a circled message and the reply carries exactly those facts, in the conversation's own language.
+- **A reply to a public post is a remark on what it says**, with nothing invented about you, no sign-off and no placeholders.
 - **A big circle is read properly.** A circled picture reaches the AI at no more than 1,024 pixels across, so a long paragraph arrived unreadable and the reply was made up. The words your Mac reads in it now go along. A 280-word email with four asks got an answer to each of them in 10.7 seconds; a short email, in 4.1.
 - **Rewrites keep everything you wrote.** Fix, Shorter, More formal, Friendlier and Translate could come back as only a sentence your text was quoting. On such a message the old wording lost the writer's own words in 12 tries out of 12; the new one kept them in 24 out of 24.
 - **Summaries and explanations are sized to what is there**: a sentence or two for something short, up to six bullet points for something long.
@@ -119,7 +124,7 @@ Everything above is on from the start. Settings → General has one folded **Sho
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 490 automated tests cover this release.
+- 496 automated tests cover this release.
 
 ## Fixed since 0.4.0
 

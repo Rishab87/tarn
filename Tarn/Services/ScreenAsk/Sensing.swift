@@ -45,6 +45,14 @@ enum Sensing {
         return nil
     }
 
+    /// The same for an app given by its bundle id and window title (fixture runs, which have no
+    /// real app in front).
+    static func circle(text: String, rows: [[String]]?, bundleId: String?, title: String?) -> CircleSense {
+        let lang = language(of: text)
+        return Sense.circle(text: text, language: lang.code, confidence: lang.confidence, macLanguages: macLanguages,
+                            tableRows: rows?.count ?? 0, tableColumns: rows?.map(\.count).max() ?? 0, app: bundleId, title: title)
+    }
+
     /// Everything `Sense.circle` needs about one circled picture.
     static func circle(text: String, rows: [[String]]?, app: NSRunningApplication?) -> CircleSense {
         let lang = language(of: text)

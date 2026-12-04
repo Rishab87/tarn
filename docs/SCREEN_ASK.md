@@ -354,6 +354,48 @@ Through the app afterwards (9B, M5 MacBook Air, typing faked):
 
 Not measured: other model sizes (2B, 4B, the larger ones) with the new wording.
 
+### Replies on real screens (4 December 2026)
+
+Rishab: "test urself not on basic msgs but to real whatsapp replies n everything mails n all".
+The clean fixtures had hidden most of what goes wrong. `build/reply-eval/gen.py` (local, not in
+the repo; it needs `uv` and Playwright) draws 24 screens the way the apps look, with both sides
+of a conversation: WhatsApp one-to-one in Hinglish, a mother, a landlord, a group chat, a
+client, an angry customer, Hindi in Devanagari; iMessage; an OTP text; Slack (a review request,
+an announcement, an incident thread); Gmail (a recruiter, a bug report, a rescheduled thread
+with quoted mail, a sales pitch, an investor, a newsletter); a LinkedIn message; X (a question
+under his own post, a hot take); a Reddit comment; Discord. Each is circled two ways (just the
+last messages, and the whole conversation) and run through the app's own Reply with
+`-TarnScreenAskBatch` (which now follows the real circle: words read, big pictures marked, the
+app and window title given per item), 54 runs a pass, typing faked. Every reply was read by hand.
+
+What the first pass got wrong (19 of 54 unusable), and what was changed for each:
+
+| Seen | Change |
+|---|---|
+| Hinglish answered in stiff English ("I don't know how many people are coming… those details aren't in my notes") | One wording per channel (`Sense.channel`, `TextAction.reply(channel:name:told:)`); the chat one says "same language and script (Hinglish stays Hinglish)" |
+| The whole chat repeated back, or the other person's angry message sent to them as the reply | The chat goes along as words with sides marked (`ReadText.sided`: a line nearer the right edge is "You:"), and the user's first name is given |
+| A bank's OTP text answered "I did not authorize this transaction and have blocked my card"; a newsletter "replied" to | `Sense.isAutomated`: no reply, a line in the box instead |
+| "Yes, it works on Intel Macs and needs 8 GB" to a question about his own app; "4 log", "11 AM", "live tomorrow morning" from nowhere | After writing, `ReadText.correction`: a figure that is nowhere in the conversation, a remark to the user, or the typed note sent back as it was, gets one rewrite |
+| "[insert your name or handle]", "[Can't see the migration status in the screenshot]" | Brackets only in email, as a blank to fill in ("[amount]"); nowhere else |
+| A typed "haan bol de, 4 log, kabir ko nahi bola" answered as a question, or with the facts reversed | A note longer than seven words on a circled message is what to say (it was routed as a question); it is given as "an instruction to you, not the message", facts kept |
+
+Wordings that were tried and were worse: explaining the "You:/Them:" marks at length (with only
+one side circled the model asked the user where their message was: marks are now left out
+unless both sides are there); "if you can't know, say you'll check" as the way out of every
+unknown (every reply became "I'll check and tell you"); making the model list what it cannot
+know before writing (it listed it, then guessed anyway); notes in brackets in chats and posts
+(they came back as remarks about the screenshot).
+
+Last pass, by hand, one run each: 4 of 54 unusable (19 before), about a dozen usable with one
+detail to check, the rest good. Median 6.0 s, slowest 12.7 s (9B, M5 MacBook Air). Typed notes
+after the routing fix: 16 of 18 kept every fact; 2 were too literal ("no busy this weekend next
+week maybe").
+
+What the 9B still does, and no wording stopped: asked something only the person knows that is
+not a figure (was Kabir told, when does the fix go live, are you free Thursday), it picks an
+answer about half the time; to a public question about the person's own app it has nothing to
+say ("The details will follow"). Both are fixed by typing the fact, which now works.
+
 ### What closes the overlay
 
 `OverlayExit` (pure). Until 0.4.1, letting go of ⌥ or ⌘ before the pointer had moved 6 points

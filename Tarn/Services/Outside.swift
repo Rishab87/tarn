@@ -13,7 +13,13 @@ enum TextRecognition {
     /// where the picture is clear, and far quicker than asking the model to read pixels. Empty
     /// when there is no text.
     static func read(_ image: CGImage) async -> String {
-        await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in
+        await rows(image).map(\.text).joined(separator: "\n")
+    }
+
+    /// The same lines with where each sits across the picture, which tells the two sides of a
+    /// chat apart (ReadText.sided).
+    static func rows(_ image: CGImage) async -> [ReadText.Row] {
+        await withCheckedContinuation { (done: CheckedContinuation<[ReadText.Row], Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .accurate
@@ -22,17 +28,17 @@ enum TextRecognition {
                 do {
                     try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
                 } catch {
-                    done.resume(returning: "")
+                    done.resume(returning: [])
                     return
                 }
-                done.resume(returning: lines(request.results ?? []))
+                done.resume(returning: rows(request.results ?? []))
             }
         }
     }
 
     /// Vision returns pieces of text with their boxes (origin bottom-left, 0…1). Pieces whose
     /// boxes overlap vertically are one line, read left to right; lines are read top to bottom.
-    static func lines(_ found: [VNRecognizedTextObservation]) -> String {
+    static func rows(_ found: [VNRecognizedTextObservation]) -> [ReadText.Row] {
         let pieces = found.compactMap { o in o.topCandidates(1).first.map { (box: o.boundingBox, text: $0.string) } }
             .sorted { $0.box.midY > $1.box.midY }
         var rows: [[(box: CGRect, text: String)]] = []
@@ -43,7 +49,14 @@ enum TextRecognition {
                 rows.append([piece])
             }
         }
-        return rows.map { $0.sorted { $0.box.minX < $1.box.minX }.map(\.text).joined(separator: " ") }.joined(separator: "\n")
+        return rows.map { row in
+            let sorted = row.sorted { $0.box.minX < $1.box.minX }
+            return ReadText.Row(text: sorted.map(\.text).joined(separator: " "), minX: sorted.first?.box.minX ?? 0, maxX: sorted.map(\.box.maxX).max() ?? 1)
+        }
+    }
+
+    static func lines(_ found: [VNRecognizedTextObservation]) -> String {
+        rows(found).map(\.text).joined(separator: "\n")
     }
 }
 

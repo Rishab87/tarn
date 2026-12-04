@@ -200,8 +200,23 @@ final class ScreenAskController {
     /// Circled pictures too big to reach the model readable (ReadText.shrunkPastReading), by
     /// attachment id: the words read from them go along.
     @ObservationIgnored private var shrunk: Set<String> = []
+    /// The same words with where each line sits across the picture, by attachment id: in a chat
+    /// that tells the person's own messages (right) from the other side's (left).
+    @ObservationIgnored private var rowsRead: [String: Task<[ReadText.Row], Never>] = [:]
+    /// The Mac user's first name: it tells their own messages apart in a thread ("Rishab 2:05 PM").
+    /// It goes only to the model on this Mac.
+    static let firstName: String? = {
+        let first = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+        return first.count >= 2 ? first : nil
+    }()
     /// Answers whose text goes to another app when they finish.
     @ObservationIgnored private var toDeliver: Set<String> = []
+    /// Replies, by answer id: checked for figures nobody gave before they are typed.
+    @ObservationIgnored private var checked: Set<String> = []
+    /// What the person typed about a reply (a tone, what to say), by answer id.
+    @ObservationIgnored private var tolds: [String: String] = [:]
+    /// The figures the last reply had made up and was told to take out (Debug runs log them).
+    @ObservationIgnored private(set) var madeUp: [String] = []
     /// Answers that replace what Tarn typed last (a rewrite of it): undo first, then type.
     @ObservationIgnored private var retyping: Set<String> = []
     /// For a continuation: the text it follows, to space the two apart.
@@ -572,6 +587,8 @@ final class ScreenAskController {
         copied = nil
         deliveries = [:]
         toDeliver = []
+        checked = []
+        tolds = [:]
         retyping = []
         joins = [:]
         typing = [:]
@@ -588,6 +605,7 @@ final class ScreenAskController {
         dismissTask?.cancel()
         reads = [:]
         shrunk = []
+        rowsRead = [:]
         clipText = nil
         useClip = false
         clipSent = false
@@ -607,8 +625,10 @@ final class ScreenAskController {
             // Read the text now, while the person reads the box: Copy text and Copy CSV use it,
             // and so does telling whether this is a message to answer.
             if let full = frame.cropImage(rect) {
-                let r = Task { await TextRecognition.read(full) }
+                let lines = Task { await TextRecognition.rows(full) }
+                let r = Task { await lines.value.map(\.text).joined(separator: "\n") }
                 let t = Task { await Sensing.table(in: full) }
+                rowsRead[capture.id] = lines
                 reads[capture.id] = ("Text read from the picture", false, r)
                 if ReadText.shrunkPastReading(pixels: CGSize(width: full.width, height: full.height)) { shrunk.insert(capture.id) }
                 tables[capture.id] = t
@@ -954,6 +974,12 @@ final class ScreenAskController {
             if case .typed(let t) = request { return ActIntent.refersToText(t) }
             return true
         }()
+        // A one-time code, a bank alert, a newsletter: no one reads an answer to those.
+        if kind == .ask, sense?.automated == true, request.action == .reply || route == .write {
+            notice = "That looks like an automated message, so there is no one to reply to. Summarize or Copy text still work."
+            draft = ""
+            return
+        }
         let deliver = request.producesText(in: kind, message: toMessage)
         var typed = ""
         var instruction: String?
@@ -975,9 +1001,8 @@ final class ScreenAskController {
                 instruction = TextAction.rewrite(a, of: ReadText.forModel(clip))
                 inline = true
             } else if a == .reply, kind == .ask {
-                // A public post gets a remark on its idea; a message to the person gets its
-                // questions answered; when Tarn can't tell, the model is told both.
-                instruction = TextAction.reply(post: sense?.post ?? false, message: toMessage)
+                // Worded for where it was written: a chat, a work chat, an email, a public post.
+                instruction = TextAction.reply(channel: sense?.channel ?? .unknown, name: Self.firstName)
             } else {
                 instruction = a.instruction()
             }
@@ -993,7 +1018,8 @@ final class ScreenAskController {
                     inline = true
                 } else {
                     // In the quick bar with nothing to work on, the request goes as it was typed.
-                    instruction = (kind == .quick && !onClip ? nil : ActIntent.instruction(trimmed, message: toMessage, ownText: onClip, post: kind == .ask && (sense?.post ?? false)))
+                    instruction = (kind == .quick && !onClip ? nil : ActIntent.instruction(trimmed, message: toMessage, ownText: onClip, post: kind == .ask && (sense?.post ?? false),
+                                                                                           channel: sense?.channel ?? .unknown, name: Self.firstName))
                         ?? TextAction.custom(trimmed, producesText: true)
                 }
             }
@@ -1019,7 +1045,9 @@ final class ScreenAskController {
         }()
         let placement: Placement = (field?.hasSelection == true || onSelection) && kind != .ask ? .overSelection : .atCaret
         fieldOpen = false
-        ask(typed: typed, instruction: instruction, label: label, context: context, deliver: deliver, placement: type ? placement : nil)
+        // A reply to something circled (the button, or a tone or what to say typed for it).
+        let isReply = kind == .ask && (request.action == .reply || route == .write)
+        ask(typed: typed, instruction: instruction, label: label, context: context, deliver: deliver, placement: type ? placement : nil, isReply: isReply)
     }
 
     /// Fix, Shorter, Continue and the like at a click: reads the person's own text (from the app,
@@ -1083,7 +1111,7 @@ final class ScreenAskController {
 
     /// `placement`: where the answer is typed in the person's app (nil: copied instead).
     private func ask(typed: String, instruction: String?, label: String, context: [Attachment], deliver: Bool,
-                     placement: Placement? = nil, withCaptures: Bool = true, join: String? = nil, retype: Bool = false) {
+                     placement: Placement? = nil, withCaptures: Bool = true, join: String? = nil, retype: Bool = false, isReply: Bool = false) {
         guard let user = session.submit(typed, instruction: instruction, label: label, context: context, withCaptures: withCaptures) else { return }
         if !context.isEmpty, session.kind == .quick { clipSent = true }
         draft = ""
@@ -1097,6 +1125,10 @@ final class ScreenAskController {
             if let placement { typing[answer.id] = placement }
             if let join { joins[answer.id] = join }
             if retype { retyping.insert(answer.id) }
+            if isReply {
+                checked.insert(answer.id)
+                if !typed.isEmpty { tolds[answer.id] = typed }
+            }
         }
         answeringId = answer.id
         runTask = Task { await self.answer(answer.id, question: user.id) }
@@ -1252,8 +1284,10 @@ final class ScreenAskController {
         for image in (m.attachments ?? []) where image.kind == .image {
             guard let read = reads[image.id] else { continue }
             let small = shrunk.contains(image.id)
+            // A conversation always goes with its words: who said what decides the reply.
+            let talk = !read.always && (sense?.message ?? false)
             let text: String
-            if read.always || readTextFirst || small {
+            if read.always || readTextFirst || small || talk {
                 // The answer depends on these words: wait for them.
                 text = await read.task.value
             } else {
@@ -1262,10 +1296,17 @@ final class ScreenAskController {
                 guard let ready = await Self.value(of: read.task, within: 0.25) else { continue }
                 text = ready
             }
-            let goes = read.always ? !text.isEmpty : (readTextFirst ? ReadText.meaningful(text) : ReadText.goesAlong(text, shrunk: small))
+            let goes = read.always ? !text.isEmpty : (readTextFirst || talk ? ReadText.meaningful(text) || (talk && !text.isEmpty) : ReadText.goesAlong(text, shrunk: small))
             guard goes else { continue }
-            let body = read.always ? text : ReadText.forModel(text)
-            let name = read.always || !small ? read.name : "The exact words in the picture, read by the Mac (the picture is too small to read them from)"
+            var body = read.always ? text : ReadText.forModel(text)
+            var name = read.always || !small ? read.name : "The exact words in the picture, read by the Mac (the picture is too small to read them from)"
+            if sense?.channel == .chat, !read.always, let rows = await rowsRead[image.id]?.value, !rows.isEmpty {
+                let sided = ReadText.sided(rows)
+                body = ReadText.forModel(sided)
+                name = ReadText.chatName(sided)
+            } else if sense?.channel == .work, !read.always {
+                name = "The conversation, read by the Mac"
+            }
             session.attach(Attachment(id: newId(), name: name, kind: .text, size: Int64(body.utf8.count), text: body), to: question)
             chars += body.count
         }
@@ -1291,6 +1332,7 @@ final class ScreenAskController {
         var genMs = 0.0
         var readMs: Int?
         var readChars: Int?
+        madeUp = []
         let deliver = toDeliver.contains(id)
         // Someone is waiting for this answer: memory guardrails let it finish before unloading.
         let owner = model
@@ -1337,6 +1379,30 @@ final class ScreenAskController {
                     }
                 }
                 if let n = chunk.predictedTokens { tokens += n; genMs += chunk.predictedMs ?? 0 }
+            }
+            // A reply may not state a number or a time that nobody gave (ReadText.madeUpNumbers):
+            // one more pass takes it out. Only when the conversation went along as words, so
+            // there is something exact to check against.
+            if checked.contains(id), let q = session.messages.last(where: { $0.id == question }),
+               (q.attachments ?? []).contains(where: { $0.kind != .image }) {
+                let draft = session.messages.last(where: { $0.id == id })?.visibleText ?? ""
+                let source = Prompt.userContent(q, attachmentChars: 20_000)
+                if let fix = ReadText.correction(for: draft, source: source, told: tolds[id]) {
+                    madeUp = ReadText.madeUpNumbers(in: draft, source: source)
+                    if madeUp.isEmpty { madeUp = ["(rewritten)"] }
+                    body["messages"] = messages + [["role": "assistant", "content": draft], ["role": "user", "content": fix]]
+                    session.updateAnswer(id) { $0.blocks = [] }
+                    for try await chunk in LLM.stream(baseURL: model.engine.baseURL, apiKey: model.engine.apiKey, body: body) {
+                        try Task.checkCancellation()
+                        if let e = chunk.error { throw ToolFailure(e) }
+                        if let c = chunk.content, !c.isEmpty {
+                            session.updateAnswer(id) { m in
+                                if case .text(let old) = m.blocks.last { m.blocks[m.blocks.count - 1] = .text(old + c) } else { m.blocks.append(.text(c)) }
+                            }
+                        }
+                        if let n = chunk.predictedTokens { tokens += n; genMs += chunk.predictedMs ?? 0 }
+                    }
+                }
             }
             model.engine.markActive()
             session.updateAnswer(id) { $0.status = .done }
@@ -1451,6 +1517,9 @@ extension ScreenAskController {
         var followUp: String?
         /// A one-click action instead of the question (TextAction raw value).
         var action: String?
+        /// The app the fixture stands for (bundle id) and its window title, for telling a message from a post.
+        var app: String?
+        var title: String?
     }
 
     struct BatchResult: Encodable {
@@ -1459,6 +1528,8 @@ extension ScreenAskController {
         var answer: String
         var status: String
         var error: String?
+        /// What Tarn took the circled thing for.
+        var sense: String?
         var cropPixels: [Int]
         var timing: Timing?
         var followUp: String?
@@ -1623,7 +1694,15 @@ extension ScreenAskController {
                 let capture = try frame.crop(sel, name: "Screen capture")
                 session.add(capture, mode: .fresh)
                 if let full = frame.cropImage(sel) {
-                    reads[capture.id] = ("Text read from the picture", false, Task { await TextRecognition.read(full) })
+                    // As after a real circle: the words are read, a big picture is marked as one
+                    // the model can't read, and what was circled is told (a message, a post)
+                    // with the app and window title the fixture stands for.
+                    let lines = Task { await TextRecognition.rows(full) }
+                    let reading = Task { await lines.value.map(\.text).joined(separator: "\n") }
+                    rowsRead[capture.id] = lines
+                    reads[capture.id] = ("Text read from the picture", false, reading)
+                    if ReadText.shrunkPastReading(pixels: CGSize(width: full.width, height: full.height)) { shrunk.insert(capture.id) }
+                    sense = Sensing.circle(text: await reading.value, rows: nil, bundleId: item.app, title: item.title)
                 }
             } catch {
                 log("ERROR crop \(item.id): \(error.localizedDescription)"); continue
@@ -1642,7 +1721,8 @@ extension ScreenAskController {
             }
             await waitForAnswer()
             let a = session.messages.last
-            var r = BatchResult(id: item.id, question: item.question, answer: a?.visibleText ?? "", status: a?.status?.rawValue ?? "?", error: a?.error,
+            let told = (sense.map { "words=\($0.words) message=\($0.message) post=\($0.post) automated=\($0.automated) channel=\($0.channel)" } ?? "-") + (notice.map { " notice=\($0)" } ?? "") + (madeUp.isEmpty ? "" : " retried-without=\(madeUp.joined(separator: ","))")
+            var r = BatchResult(id: item.id, question: item.question, answer: a?.visibleText ?? "", status: a?.status?.rawValue ?? "?", error: a?.error, sense: told,
                                 cropPixels: [Int(crop.minX), Int(crop.minY), Int(crop.width), Int(crop.height)], timing: lastTiming,
                                 readText: read, pass: both ? pass : nil)
             log("ANSWER \(item.id) ttft=\(lastTiming?.firstTokenMs ?? -1)ms total=\(lastTiming?.totalMs ?? -1)ms read=\(lastTiming?.readMs ?? -1)ms/\(lastTiming?.readChars ?? 0)ch tokens=\(lastTiming?.tokens ?? 0) \(r.answer.replacingOccurrences(of: "\n", with: " ").prefix(300))")
