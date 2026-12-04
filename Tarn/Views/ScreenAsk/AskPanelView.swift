@@ -377,7 +377,8 @@ struct AskPanelView: View {
                         .disabled(ctl.busy)
                 }
                 Spacer(minLength: 0)
-                // Quiet, not a fourth option: whether the options work on the copied text.
+                // Quiet, not a fourth option: whether the options work on the copied text. Off
+                // when the box opens; ticking it brings the options for that text.
                 Toggle(isOn: $ctl.useClip) {
                     Text("\(ctl.onSelection ? "Selected text" : "Copied text") · \(ReadText.words(clip)) \(ReadText.words(clip) == 1 ? "word" : "words")")
                 }

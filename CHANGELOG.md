@@ -31,7 +31,7 @@ Start typing under the options. Tarn sorts what you typed by plain rules, with n
 | "copy the email address" | copies just that part |
 
 - When it can't tell, it answers in the box, which touches neither your clipboard nor your app.
-- The quick bar (⌥Space) takes any question, whatever is on your clipboard. The text you last copied is used only when what you type is about it ("fix this", "shorter", "in Hindi", "what does this mean"); anything else is asked on its own. Before, the copied text went along with every request.
+- The quick bar (⌥Space) opens as a plain question box. What you last copied is offered as a "Copied text" tick box, unticked; tick it and Fix, Reply and Summarize appear for that text. It ticks itself when what you type can only be about text ("fix this", "shorter", "in Hindi"), and stays out of everything else. Before, the copied text was ticked from the start and went along with every request.
 - On a circled email (9B, M5 MacBook Air): a reply in a tone was typed 3.1 to 3.9 seconds after Return, "copy the email address" took 2.0 seconds, and "copy" 0.16 seconds.
 
 ## Replies, summaries and rewrites that hold up

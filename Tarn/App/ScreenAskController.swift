@@ -310,7 +310,11 @@ final class ScreenAskController {
         start(.quick)
         let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
         clipText = clip?.isEmpty == false ? clip : nil
-        useClip = clipText != nil
+        // What was copied last is offered, not assumed: the box starts as a plain question box,
+        // and the person ticks "Copied text" when that is what they mean. (Until 0.4.1 it started
+        // ticked, so whatever was on the clipboard went along. Rishab, 4 December 2026: "in quick
+        // bar by default do not select copied text".)
+        useClip = false
         let pointer = pointerOverride ?? NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
         showPanel(near: nil, visible: screen?.visibleFrame ?? .zero)
@@ -968,6 +972,17 @@ final class ScreenAskController {
         // does something typed that is about it ("fix this", "shorter"). Anything else typed
         // stands by itself, and the copied text is left out of it. Text selected on purpose
         // (Tarn: Ask…) always goes along.
+        // "Copied text" starts unticked. Typing something that can only be about text ("fix this",
+        // "shorter", "in Hindi") is asking for it: it ticks itself, so the request has something
+        // to work on. With nothing copied at all, Tarn says so instead of writing something.
+        if kind == .quick, !onSelection, !useClip, case .typed(let t) = request, ActIntent.refersToText(t) {
+            if clipText != nil {
+                useClip = true
+            } else if ActIntent.asksForText(t) {
+                notice = "There is no text to work on yet. Copy some first, or type it here."
+                return
+            }
+        }
         let onClip: Bool = {
             guard kind == .quick, useClip, clipText != nil else { return false }
             if onSelection { return true }
@@ -2126,6 +2141,10 @@ extension ScreenAskController {
             board.noteOurs()
         }
         if let selected = UserDefaults.standard.string(forKey: "TarnQuickBarSelection") { openOnSelection(selected) } else { openQuickBar() }
+        log("INFO copied text ticked when the box opened: \(useClip)")
+        // -TarnQuickBarTick NO leaves "Copied text" as it opened (unticked); otherwise the script
+        // ticks it, as a person does who wants the options to work on what they copied.
+        if !onSelection, clipText != nil, UserDefaults.standard.object(forKey: "TarnQuickBarTick") == nil || UserDefaults.standard.bool(forKey: "TarnQuickBarTick") { useClip = true }
         try? await Task.sleep(for: .seconds(0.6))
         log("INFO options \(choices.primary.map(label).joined(separator: " | ")) onSelection=\(onSelection)")
         log("INFO quick open clip=\(clipText.map { "\(ReadText.words($0)) words" } ?? "none") useClip=\(useClip) panel=\(panel.map { NSStringFromRect($0.frame) } ?? "-") screen=\(NSScreen.main.map { NSStringFromRect($0.visibleFrame) } ?? "-")")

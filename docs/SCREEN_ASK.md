@@ -90,9 +90,12 @@ drop shelf.
   the pointer, on the selected text instead of the clipboard (`openOnSelection`). What Tarn
   writes goes over the selection (`Placement.overSelection`); a question is answered in the box.
   The app is never asked to wait: the service hands nothing back.
-- **The quick bar and the clipboard.** The quick bar opens with whatever was copied last,
-  which often has nothing to do with the next question. A one-click option works on it. What
-  is typed uses it only when it is about it (`ActIntent.refersToText`): it points at it ("fix
+- **The quick bar and the clipboard.** What was copied last often has nothing to do with the
+  next question, so "Copied text" starts unticked and the box is a plain question box. It
+  ticks itself when what is typed can only be about text ("fix this", "shorter", "in Hindi":
+  unticked, the 9B answered "fix this" with "Hello! I'm Tarn…" and that was typed into the
+  app); with nothing copied at all, such a request gets a line saying so. Once ticked, a
+  one-click option works on that text, and what is typed uses it only when it is about it (`ActIntent.refersToText`): it points at it ("fix
   this", "what does it mean", "reply to the email"), or it is a manner or a bare verb with
   nothing of its own to work on ("shorter", "in Hindi", "translate", "rewrite more casually").
   A request that stands by itself ("what is the capital of France", "write an email to my
@@ -102,8 +105,8 @@ drop shelf.
   something else too there"). Text selected on purpose (*Tarn: Ask…*) always goes along.
 - **Quick bar**: a global shortcut (Settings → Screen, default ⌥Space; also ⌃Space, ⌥⌘Space,
   ⇧⌘Space) opens the same box with no picture, in the upper third of the screen the pointer is on.
-  With text on the clipboard, the options work on that text ("Copied text · N words", a checkbox
-  to stop using it). The shortcut again closes it. Registered with Carbon `RegisterEventHotKey`,
+  With text on the clipboard it offers it ("Copied text · N words", a checkbox, unticked when
+  the box opens); ticked, the options appear and work on that text. The shortcut again closes it. Registered with Carbon `RegisterEventHotKey`,
   which needs no permission; only while the quick bar is on.
 - **Type for me** (Settings → General → In other apps, on): Tarn puts what it writes into your app
   itself, then puts your clipboard back. macOS requires Accessibility for that, asked in
