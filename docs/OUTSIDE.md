@@ -4,7 +4,7 @@ Four things Tarn does inside other apps. All of it runs on this Mac.
 
 | | How | Needs |
 |---|---|---|
-| **Smart options** | Hold ⌥⌘, circle something or click in a text box: two or three options that fit it open right at the pointer | Screen Recording (as before) |
+| **Smart options** | Hold ⌥⌘, circle something or click in a text box: two or three options that fit it open beside the circle (at the pointer for a click) | Screen Recording (as before) |
 | **Typing in place** | What Tarn writes goes into your app itself: at the cursor, or over your own text | Accessibility |
 | **Hold to talk** | Hold ⌃⌥, say it, let go: clean text is typed where the cursor is | Microphone (and Accessibility to type) |
 | **Drop shelf** | Start dragging files: a shelf slides out under the top of the screen. Drop them to rename and organize, summarize, or extract a table | Nothing |
@@ -39,8 +39,19 @@ picture is clear. When there is no grid (a list of prices), the model reads the 
 asked for tab-separated rows and Tarn writes the CSV itself, because the model does not reliably
 quote a comma inside a cell (measured: 8 rows, 4 of them broken, before the change).
 
-**Where the box opens** (`PanelPlacement`): at the pointer, where the hand already is, growing
-away from the middle of what was circled. It shows three states in one piece of glass: the
+**Where the box opens** (`PanelPlacement`). At a click: at the pointer, where the hand already
+is, growing away from it. Round a circled region (`outside`): never on its outline, which now
+stays on screen. The box goes to the side nearest the pointer that has room, 24 points clear,
+level with the pointer along that side. Beside the circle it needs the box's width (400);
+under or over it, at least 260 points, and a conversation is squeezed to the room there
+(`tallLimit`; a wide message near the top of a 956-point screen leaves 435). When no side
+holds a conversation, the options still sit under or over the circle and only a conversation
+grows back across it. Only when nearly the whole screen was circled does it open at the
+pointer. Until 0.4.1 it always opened at the pointer, which after a circle is on the line
+(Rishab, 4 December 2026: "the chatbox should be outside the circled area not on the line
+exactly").
+
+The box shows three states in one piece of glass: the
 options; one line while Tarn writes ("Fixing…" and the words as they come); one line after
 ("Replaced in Mail", Undo, Shorter, More formal), which leaves by itself after 7 seconds. It
 grows into the old conversation box only when there is an answer to read. The window is a fixed

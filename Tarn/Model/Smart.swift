@@ -273,6 +273,68 @@ enum PanelPlacement {
     static let margin: CGFloat = 30
     static let canvas = CGSize(width: 600, height: 580)
 
+    /// Between what was circled and the box: the outline round it and its glow stay clear.
+    static let clear: CGFloat = 24
+    /// The least height a conversation is squeezed to so that it fits under or over what was circled.
+    static let leastTall: CGFloat = 260
+    /// The height of the box while it shows only its options.
+    static let small: CGFloat = 46
+
+    private enum Side { case right, left, below, above }
+
+    /// Where the box opens for a circled region: outside it, never on its outline. It goes to the
+    /// side nearest the pointer that has room, level with the pointer along that side, and
+    /// `height` is how tall a conversation may grow there (squeezed, down to `leastTall`, when the
+    /// room under or over the circle is short). When no side has that much room, the options
+    /// still sit outside, under or over it, and only a conversation grows back across it. nil
+    /// for a click, and when nearly the whole screen was circled: then the box opens at the
+    /// pointer, as it always did.
+    static func outside(pointer p: CGPoint, selection s: CGRect, tall: CGSize, visible v: CGRect) -> (anchor: PanelAnchor, corner: CGPoint, height: CGFloat)? {
+        guard s.width >= 2, s.height >= 2 else { return nil }
+        // Coordinates are AppKit's: y grows upwards, so "below" is the smaller y.
+        let full = min(tall.height, v.height)
+        let roomBelow = s.minY - clear - v.minY, roomAbove = v.maxY - (s.maxY + clear)
+        let toBelow = abs(p.y - (s.minY - clear)), toAbove = abs(s.maxY + clear - p.y)
+        // Under or over it the box starts at the pointer; leftwards when the width only fits that way.
+        let level = min(max(p.x, s.minX), s.maxX)
+        let right = level + tall.width <= v.maxX || level - tall.width < v.minX
+        let x = right ? min(max(level, v.minX), max(v.minX, v.maxX - tall.width)) : max(min(level, v.maxX), min(v.maxX, v.minX + tall.width))
+
+        var fits: [(move: CGFloat, side: Side, height: CGFloat)] = []
+        if s.maxX + clear + tall.width <= v.maxX { fits.append((abs(s.maxX + clear - p.x), .right, full)) }
+        if s.minX - clear - tall.width >= v.minX { fits.append((abs(p.x - (s.minX - clear)), .left, full)) }
+        if roomBelow >= leastTall { fits.append((toBelow, .below, min(full, roomBelow))) }
+        if roomAbove >= leastTall { fits.append((toAbove, .above, min(full, roomAbove))) }
+        if let best = fits.min(by: { $0.move < $1.move }) {
+            switch best.side {
+            case .right, .left:
+                // Beside it, its top level with the pointer; upwards when the height only fits that way.
+                let leading = best.side == .right
+                let at = min(max(p.y, s.minY), s.maxY)
+                let down = at - full >= v.minY || at + full > v.maxY
+                let y = down ? max(min(at, v.maxY), min(v.maxY, v.minY + full)) : min(max(at, v.minY), max(v.minY, v.maxY - full))
+                return (down ? (leading ? .topLeading : .topTrailing) : (leading ? .bottomLeading : .bottomTrailing),
+                        CGPoint(x: leading ? s.maxX + clear : s.minX - clear, y: y), full)
+            case .below:
+                return (right ? .topLeading : .topTrailing, CGPoint(x: x, y: s.minY - clear), best.height)
+            case .above:
+                return (right ? .bottomLeading : .bottomTrailing, CGPoint(x: x, y: s.maxY + clear), best.height)
+            }
+        }
+        // No side holds a conversation. The options still fit outside; if a conversation comes,
+        // it grows back across what was circled, which nothing could avoid.
+        var tight: [(move: CGFloat, side: Side)] = []
+        if roomBelow >= small { tight.append((toBelow, .below)) }
+        if roomAbove >= small { tight.append((toAbove, .above)) }
+        guard let best = tight.min(by: { $0.move < $1.move }) else { return nil }
+        if best.side == .below {
+            let y = s.minY - clear - small
+            return (right ? .bottomLeading : .bottomTrailing, CGPoint(x: x, y: y), min(full, v.maxY - y))
+        }
+        let y = s.maxY + clear + small
+        return (right ? .topLeading : .topTrailing, CGPoint(x: x, y: y), min(full, y - v.minY))
+    }
+
     /// Grows away from the middle of what was circled (so it covers as little of it as it can),
     /// down and to the right when there is nothing circled, and always the way that keeps the
     /// box's tall size on the display.

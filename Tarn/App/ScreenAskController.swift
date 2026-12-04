@@ -772,23 +772,36 @@ final class ScreenAskController {
     }
 
     var tallHeight: CGFloat {
-        switch session.kind {
+        let most: CGFloat = switch session.kind {
         case .ask: 500
         case .write, .quick: 460
         }
+        return min(most, tallLimit ?? most)
     }
 
-    /// Opens the box. With something circled or clicked it springs out right at `pointer` (where
-    /// the hand already is) and grows away from it; the quick bar sits like Spotlight; a notice
-    /// with nothing to point at sits in the middle.
+    /// How tall a conversation may grow where the box opened: less than usual when it sits under
+    /// or over a circled region with little room (PanelPlacement.outside).
+    private(set) var tallLimit: CGFloat?
+
+    /// Opens the box. With something circled it springs out beside that, on the side nearest
+    /// `pointer` (where the hand already is), never on the outline; at a click it opens right at
+    /// the pointer and grows away from it; the quick bar sits like Spotlight; a notice with
+    /// nothing to point at sits in the middle.
     func showPanel(near selection: CGRect?, visible: CGRect, pointer: CGPoint? = nil) {
         let p = panel ?? makePanel()
         panelVisible = visible
+        tallLimit = nil
         let tall = CGSize(width: panelWidth, height: tallHeight)
         if session.kind == .quick && !showPermissions && !onSelection {
             // Like Spotlight: centred, in the upper third of the screen the pointer is on.
             anchor = .top
             corner = CGPoint(x: visible.midX, y: visible.maxY - visible.height * 0.2)
+        } else if let selection, let out = PanelPlacement.outside(pointer: pointer ?? CGPoint(x: selection.maxX, y: selection.minY),
+                                                                  selection: selection, tall: tall, visible: visible) {
+            // Something was circled: the box sits beside it, clear of the outline that stays round it.
+            anchor = out.anchor
+            corner = out.corner
+            tallLimit = out.height
         } else if let at = pointer ?? selection.map({ CGPoint(x: $0.maxX, y: $0.minY) }) {
             anchor = PanelPlacement.anchor(pointer: at, selection: selection, tall: tall, visible: visible)
             corner = PanelPlacement.corner(pointer: at, anchor: anchor, tall: tall, visible: visible)

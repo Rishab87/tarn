@@ -17,7 +17,7 @@ Tarn's own vision model on this Mac.
 
 ## Acting on it
 
-The box opens right at the pointer with the field (Return on an empty field still asks "What is
+The box opens beside what was circled, clear of its outline (docs/OUTSIDE.md, "Where the box opens"), with the field (Return on an empty field still asks "What is
 this?") and at most three one-click options, with the rest behind a small "…" menu. Since
 December 2026 the options are picked for what was circled or clicked (a message, a table, another
 language, a text box with writing in it), and what Tarn writes is typed into your app when

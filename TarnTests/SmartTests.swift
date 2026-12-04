@@ -362,6 +362,77 @@ struct PanelPlacementTests {
         #expect(PanelPlacement.anchor(pointer: CGPoint(x: 690, y: 410), selection: circled, tall: CGSize(width: 300, height: 90), visible: screen) == .topLeading)
     }
 
+    /// The box opens beside what was circled, never on its outline, on the side nearest the pointer.
+    @Test func aCircledPartKeepsTheBoxOutsideIt() {
+        let gap = PanelPlacement.clear
+        // Room on both sides only. Let go on the right edge: to the right, level with the pointer.
+        let mid = CGRect(x: 600, y: 380, width: 300, height: 160)
+        let r = PanelPlacement.outside(pointer: CGPoint(x: 898, y: 500), selection: mid, tall: tall, visible: screen)
+        #expect(r?.anchor == .topLeading && r?.corner == CGPoint(x: 900 + gap, y: 500))
+        // Let go on the left edge: to the left. Low on the screen the tall size only fits upwards.
+        let l = PanelPlacement.outside(pointer: CGPoint(x: 602, y: 400), selection: mid, tall: tall, visible: screen)
+        #expect(l?.anchor == .bottomTrailing && l?.corner == CGPoint(x: 600 - gap, y: 400))
+        // High on the screen, let go on the bottom edge: under it, starting at the pointer.
+        let high = CGRect(x: 500, y: 700, width: 300, height: 150)
+        let b = PanelPlacement.outside(pointer: CGPoint(x: 650, y: 702), selection: high, tall: tall, visible: screen)
+        #expect(b?.anchor == .topLeading && b?.corner == CGPoint(x: 650, y: 700 - gap))
+        // Low on the screen, let go on the top edge: over it.
+        let low = CGRect(x: 500, y: 60, width: 300, height: 150)
+        let a = PanelPlacement.outside(pointer: CGPoint(x: 640, y: 208), selection: low, tall: tall, visible: screen)
+        #expect(a?.anchor == .bottomLeading && a?.corner == CGPoint(x: 640, y: 210 + gap))
+        // A wide message near the top, let go at its bottom right: under it, growing leftwards.
+        let wide = CGRect(x: 20, y: 541, width: 1400, height: 340)
+        let w = PanelPlacement.outside(pointer: CGPoint(x: 1420, y: 541), selection: wide, tall: tall, visible: screen)
+        #expect(w?.anchor == .topTrailing && w?.corner == CGPoint(x: 1420, y: 541 - gap))
+        #expect([r, l, b, a, w].allSatisfy { $0?.height == 500 })
+        // A click, and a circle round nearly the whole screen: the old rule (at the pointer) applies.
+        #expect(PanelPlacement.outside(pointer: CGPoint(x: 500, y: 500), selection: CGRect(x: 500, y: 500, width: 1, height: 1), tall: tall, visible: screen) == nil)
+        #expect(PanelPlacement.outside(pointer: CGPoint(x: 700, y: 500), selection: screen.insetBy(dx: 40, dy: 40), tall: tall, visible: screen) == nil)
+    }
+
+    /// With the Dock and the menu bar taking room, a wide circle leaves less than the box's full
+    /// height under it: the box is squeezed to fit there rather than opening on the line.
+    @Test func aConversationIsSqueezedToFitUnderAWideCircle() {
+        let visible = CGRect(x: 0, y: 82, width: 1470, height: 841)
+        let wide = CGRect(x: 20, y: 541, width: 1400, height: 340)
+        let out = PanelPlacement.outside(pointer: CGPoint(x: 1420, y: 541), selection: wide, tall: tall, visible: visible)
+        #expect(out?.anchor == .topTrailing && out?.corner == CGPoint(x: 1420, y: 517))
+        #expect(out?.height == 435)
+        // A big circle in the middle: no side holds a conversation, but the options still sit
+        // under it, clear of the outline, and a conversation grows back up across it.
+        let big = CGRect(x: 300, y: 250, width: 870, height: 520)
+        let tight = PanelPlacement.outside(pointer: CGPoint(x: 700, y: 252), selection: big, tall: tall, visible: visible)
+        #expect(tight?.anchor == .bottomLeading && tight?.corner == CGPoint(x: 700, y: 250 - PanelPlacement.clear - PanelPlacement.small))
+        #expect(tight?.height == 500)
+        let options = PanelPlacement.box(corner: tight?.corner ?? .zero, anchor: tight?.anchor ?? .center, size: CGSize(width: 400, height: PanelPlacement.small))
+        #expect(options.maxY == big.minY - PanelPlacement.clear && visible.contains(options))
+    }
+
+    /// Wherever the circle is and wherever the hand ends, the options are clear of it and the
+    /// box, at the height it may grow to, is on the display.
+    @Test func theBoxNeverOpensOnWhatWasCircled() {
+        var placed = 0
+        for visible in [screen, CGRect(x: 0, y: 82, width: 1470, height: 841)] {
+            for sx in stride(from: 0.0, through: 1100, by: 137) {
+                for sy in stride(from: 90.0, through: 700, by: 113) {
+                    for size in [CGSize(width: 120, height: 60), CGSize(width: 360, height: 220), CGSize(width: 700, height: 300), CGSize(width: 900, height: 480)] {
+                        let s = CGRect(origin: CGPoint(x: sx, y: sy), size: size).intersection(visible)
+                        for p in [CGPoint(x: s.minX, y: s.midY), CGPoint(x: s.maxX, y: s.midY), CGPoint(x: s.midX, y: s.minY), CGPoint(x: s.midX, y: s.maxY), CGPoint(x: s.maxX, y: s.minY)] {
+                            guard let out = PanelPlacement.outside(pointer: p, selection: s, tall: tall, visible: visible) else { continue }
+                            placed += 1
+                            let options = PanelPlacement.box(corner: out.corner, anchor: out.anchor, size: CGSize(width: 400, height: PanelPlacement.small))
+                            let grown = PanelPlacement.box(corner: out.corner, anchor: out.anchor, size: CGSize(width: 400, height: out.height))
+                            #expect(!options.intersects(s.insetBy(dx: -(PanelPlacement.clear - 1), dy: -(PanelPlacement.clear - 1))), "\(s) \(p) -> \(options)")
+                            #expect(visible.contains(options) && visible.contains(grown), "\(s) \(p) -> \(grown)")
+                            #expect(out.height >= PanelPlacement.leastTall)
+                        }
+                    }
+                }
+            }
+        }
+        #expect(placed > 800)
+    }
+
     @Test func theTallBoxAlwaysFitsOnTheDisplay() {
         for p in [CGPoint(x: 5, y: 5), CGPoint(x: 1465, y: 915), CGPoint(x: 5, y: 915), CGPoint(x: 1465, y: 5), CGPoint(x: 735, y: 460)] {
             let a = PanelPlacement.anchor(pointer: p, selection: nil, tall: tall, visible: screen)
