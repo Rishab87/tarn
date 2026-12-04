@@ -145,7 +145,13 @@ final class ShelfController {
         guard !files.isEmpty, !busy else { return }
         hide?.cancel()
         work?.cancel()
-        urls = files
+        // Files already waiting on the shelf with nothing done to them yet: the new ones join
+        // them, so dropping one by one ends the same as dropping them all at once. After a
+        // result, a drop starts afresh.
+        urls = Shelf.taking(files, onto: urls, adding: phase == .choose)
+        #if DEBUG
+        Watch.note("SHELF dropped \(files.count), now holds \(urls.count): \(urls.map(\.lastPathComponent).joined(separator: ", "))")
+        #endif
         answer = ""
         targeted = false
         droppedAt = Date()
@@ -180,6 +186,9 @@ final class ShelfController {
     // MARK: What to do with them
 
     func run(_ action: ShelfAction) {
+        #if DEBUG
+        Watch.note("SHELF chose \(action) for \(urls.count) files")
+        #endif
         guard !busy, !urls.isEmpty else { return }
         hide?.cancel()
         switch action {
@@ -216,6 +225,9 @@ final class ShelfController {
             self.lastSeconds = Date().timeIntervalSince(t0)
             guard files.plannedChanges > 0 else {
                 self.phase = .note("These already have clear names. Nothing to change.")
+                #if DEBUG
+                Watch.note("SHELF: these already have clear names")
+                #endif
                 files.closePlan()
                 return
             }
@@ -224,6 +236,9 @@ final class ShelfController {
             }
             let outcome = files.applyTidy()
             self.phase = .tidied(files.tidyMessage ?? "Tidied \(outcome.moved) files.")
+            #if DEBUG
+            Watch.note("SHELF tidied: \(outcome.moved) moved")
+            #endif
             self.closeSoon(after: 14)
         }
     }
@@ -232,10 +247,16 @@ final class ShelfController {
         guard phase == .plan, let files else { return }
         let outcome = files.applyTidy()
         phase = .tidied(files.tidyMessage ?? "Tidied \(outcome.moved) files.")
+        #if DEBUG
+        Watch.note("SHELF tidied: \(outcome.moved) moved")
+        #endif
         closeSoon(after: 9)
     }
 
     func undoTidy() {
+        #if DEBUG
+        Watch.note("SHELF undo")
+        #endif
         guard let files, let outcome = files.undoLastTidy() else { return }
         phase = .note(FilesController.describe(outcome))
         closeSoon(after: 3.5)

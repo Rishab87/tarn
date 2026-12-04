@@ -1,4 +1,18 @@
 #if DEBUG
+
+/// -TarnWatch YES: one line per thing the person does with ⌥⌘ and the notch, appended to
+/// watch.log in the data folder, so a hands-on check can be followed from outside.
+enum Watch {
+    private static let on = UserDefaults.standard.bool(forKey: "TarnWatch")
+    private static let t0 = Date()
+    static func note(_ line: String) {
+        guard on, let dir = ProcessInfo.processInfo.environment["TARN_DATA_DIR"] else { return }
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("watch.log")
+        let text = String(format: "%7.2f  %@\n", Date().timeIntervalSince(t0), line)
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() }
+        else { try? Data(text.utf8).write(to: url) }
+    }
+}
 import AppKit
 import AVFoundation
 import ApplicationServices
@@ -92,7 +106,7 @@ enum SmartDebug {
             board.clearContents()
             board.setString("the person's own clipboard", forType: .string)
             delivery.rememberFrontApp()
-            guard let field = delivery.field else { log("CHECK field FAIL: macOS described no text field in Demo Note"); return }
+            guard let field = await delivery.settledField(within: 2) else { log("CHECK field FAIL: macOS described no text field in Demo Note"); return }
             let start = field.value ?? ""
             log("CHECK field PASS role=\(field.role) chars=\((start as NSString).length) cursor=\(field.selection.map { "\($0.location)" } ?? "-") canSelect=\(field.canSelect) frame=\(field.frame.map { NSStringFromRect($0) } ?? "-")")
             func value() -> String { field.refreshed()?.value ?? "<none>" }
@@ -107,7 +121,7 @@ enum SmartDebug {
 
             outcome = await delivery.deliver("Everything replaced.", type: true, placement: .overAll)
             check("replace-all", outcome == .typed && value() == "Everything replaced.", "now=\(value().prefix(40))")
-            delivery.refreshField()
+            await delivery.refreshField()
             outcome = await delivery.retype("Replaced again, shorter.")
             check("rewrite-replaces-it", outcome == .typed && value() == "Replaced again, shorter.", "now=\(value().prefix(40))")
             await delivery.undo()
@@ -118,7 +132,7 @@ enum SmartDebug {
             let word = (start as NSString).range(of: start.split(separator: " ").first.map(String.init) ?? "")
             if word.length > 0, AX.select(field.element, word) {
                 try? await Task.sleep(for: .milliseconds(150))
-                delivery.refreshField()
+                await delivery.refreshField()
                 let picked = delivery.field?.selectedText ?? ""
                 outcome = await delivery.deliver("CHANGED", type: true, placement: .overSelection)
                 check("replace-selection", outcome == .typed && value() == (start as NSString).replacingCharacters(in: word, with: "CHANGED"), "selected=\(picked) now=\(value().prefix(30))")
@@ -175,6 +189,48 @@ enum SmartDebug {
                 let focus = FocusedField.focused(in: app.processIdentifier)
                 let reply = TextDelivery.replyOpens.contains(app.bundleIdentifier ?? "") ? " (Reply opens one)" : ""
                 log("PROBE \(app.localizedName ?? "?") [\(app.bundleIdentifier ?? "-")] messageBox=\(spot.map { "\(Int($0.x)),\(Int($0.y))" } ?? "none")\(reply) in \(ms)ms focusedField=\(focus.map { "\($0.role) value=\($0.value == nil ? "hidden" : "readable") canSelect=\($0.canSelect)" } ?? "none")")
+            }
+            log("DONE")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+        }
+        return true
+    }
+
+    /// -TarnFieldProbe YES: for every app with a window open, times the question Tarn asks when
+    /// ⌥⌘ or ⌃⌥ goes down ("which text field has the keyboard?"), first the way 0.4.0 asked it
+    /// (macOS's own long waits) and then with Tarn's limits. Reads only: nothing is clicked,
+    /// typed or brought forward. Logs one FIELD line per app and quits.
+    @MainActor
+    static func fieldProbe(log: @escaping (String) -> Void) -> Bool {
+        guard UserDefaults.standard.bool(forKey: "TarnFieldProbe") else { return false }
+        Task { @MainActor in
+            log("INFO accessibility=\(AXIsProcessTrusted())")
+            let system = AXUIElementCreateSystemWide()
+            for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                let pid = app.processIdentifier
+                func time(_ work: @escaping () -> FocusedField?) async -> (Int, FocusedField?) {
+                    let t0 = Date()
+                    let f = await AX.background(within: 30, work)
+                    return (Int(Date().timeIntervalSince(t0) * 1000), f)
+                }
+                // As 0.4.0 did: no limit of Tarn's on each question but the app's own 0.35 s.
+                AXUIElementSetMessagingTimeout(system, 0)
+                let old = await time {
+                    let a = AXUIElementCreateApplication(pid)
+                    AXUIElementSetMessagingTimeout(a, 0.35)
+                    guard let e = AX.element(a, kAXFocusedUIElementAttribute) else { FocusedField.wakeAccessibility(a); return nil }
+                    AXUIElementSetMessagingTimeout(e, 0)
+                    let role = AX.string(e, kAXRoleAttribute) ?? ""
+                    _ = AX.string(e, kAXSubroleAttribute)
+                    let selection = AX.range(e, kAXSelectedTextRangeAttribute)
+                    guard FocusedField.textRoles.contains(role) || selection != nil else { return nil }
+                    return FocusedField(pid: pid, element: e, role: role, value: AX.string(e, kAXValueAttribute), selectedText: AX.string(e, kAXSelectedTextAttribute) ?? "",
+                                        selection: selection, frame: AX.frame(e), canSelect: AX.settable(e, kAXSelectedTextRangeAttribute))
+                }
+                AX.boundWaits()
+                let new = await time { FocusedField.focused(in: pid) }
+                let again = await time { FocusedField.focused(in: pid) }
+                log("FIELD \(app.localizedName ?? "?") [\(app.bundleIdentifier ?? "-")] asIn040=\(old.0)ms (twice before the overlay: \(old.0 * 2)ms) now=\(new.0)ms again=\(again.0)ms, off the main thread; field=\(again.1.map { "\($0.role) chars=\((($0.value ?? "") as NSString).length)" } ?? "none")")
             }
             log("DONE")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }

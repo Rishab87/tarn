@@ -30,7 +30,7 @@ enum Sensing {
         guard let found = try? await request.perform(on: image) else { return nil }
         let tables = found.flatMap { $0.document.tables }
         let rows = tables.map { t in t.rows.map { row in row.map { $0.content.text.transcript } } }
-            .filter { $0.count >= 2 && ($0.map(\.count).max() ?? 0) >= 2 }
+            .filter(Sense.isGrid)
             .max { $0.count * ($0.first?.count ?? 0) < $1.count * ($1.first?.count ?? 0) }
         return rows
     }

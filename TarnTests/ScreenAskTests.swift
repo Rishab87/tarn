@@ -401,34 +401,45 @@ struct PointerGestureTests {
     }
 }
 
-@Suite("Acting on the screen: let go to cancel")
+@Suite("Acting on the screen: what closes the overlay")
 struct OverlayExitTests {
     let start = CGPoint(x: 500, y: 400)
 
-    @Test func lettingGoBeforeMovingCancels() {
+    @Test func lettingGoOfTheKeysNeverClosesIt() {
+        // Nothing in the rule looks at the keys any more: it stays until it is used, cancelled
+        // or left alone.
         let e = OverlayExit(start: start, shownAt: 10)
-        #expect(!e.cancels(mods: [.option, .command]))
-        #expect(e.cancels(mods: []))
-        // Either key coming up counts: people rarely lift both at once.
-        #expect(e.cancels(mods: [.option]))
-        #expect(e.cancels(mods: [.command]))
-        // Adding ⇧ while holding isn't letting go.
-        #expect(!e.cancels(mods: [.shift, .option, .command]))
+        #expect(!e.abandoned(at: 10.4))
+        #expect(!e.abandoned(at: 19.9))
     }
 
-    @Test func aSmallDriftStillCancelsButARealMoveDoesNot() {
+    @Test func leftUntouchedItGoesAwayAfterTenSeconds() {
         var e = OverlayExit(start: start, shownAt: 10)
-        e.pointer(CGPoint(x: 504, y: 402)) // 4.5 pt: a hand resting on the trackpad
-        #expect(e.cancels(mods: []))
+        #expect(OverlayExit.untouched == 10)
+        #expect(e.abandoned(at: 20))
+        // A hand resting on the trackpad (4.5 pt) is not using it.
+        e.pointer(CGPoint(x: 504, y: 402))
+        #expect(e.abandoned(at: 20))
+        // A real move is: it stays for the circle, however long that takes to start.
         e.pointer(CGPoint(x: 510, y: 400))
-        #expect(!e.cancels(mods: []))
-        #expect(e.engaged)
+        #expect(e.engaged && !e.abandoned(at: 25))
     }
 
-    @Test func pressingKeepsTheOverlayWhenTheKeysComeUp() {
+    @Test func pressingCountsAsUsingIt() {
         var e = OverlayExit(start: start, shownAt: 10)
-        e.pressed() // a click or the start of a circle, still holding ⌥⌘
-        #expect(!e.cancels(mods: []))
+        e.pressed() // a click or the start of a circle
+        #expect(!e.abandoned(at: 60))
+    }
+
+    @Test func holdingTheKeysAgainClosesItUnlessACircleIsBeingDrawn() {
+        var e = OverlayExit(start: start, shownAt: 10)
+        #expect(e.chordCloses)
+        e.pointer(CGPoint(x: 600, y: 400))
+        #expect(e.chordCloses)
+        e.pressed()
+        #expect(!e.chordCloses)
+        e.strokeDiscarded()
+        #expect(e.chordCloses)
     }
 
     @Test func aKeyPressCancelsOnlyWhileNothingIsDrawn() {
@@ -509,6 +520,74 @@ struct ActRequestTests {
                          "is this a scam", "tell me what this does", "Can you see the total?", "summarize this", "", "   ",
                          "explain the second paragraph", "which one is cheaper"]
         for q in questions { #expect(!ActIntent.asksForText(q), "\(q)") }
+    }
+
+    /// What is typed under "ask something else" is sorted by plain rules: a question is answered
+    /// in the box, new text is typed, a change to what is there is copied, "copy" just copies.
+    @Test func whatIsTypedGoesToTheRightPlace() {
+        let routes: [(String, ActIntent.Route)] = [
+            // Questions stay in the box.
+            ("what is this", .question), ("is this email formal enough?", .question), ("why so formal", .question),
+            ("a simple explanation", .question), ("tell me if this is friendly", .question), ("a bug in the code", .question),
+            ("in the terminal", .question), ("no way this is real", .question), ("kind of confusing", .question),
+            ("explain like i'm five", .question), ("tl;dr", .question), ("thoughts", .question), ("like what", .question),
+            // New text to send is typed.
+            ("write a polite no", .write), ("reply in a friendly tone", .write), ("say I'll be ten minutes late", .write),
+            ("friendly reply", .write), ("a formal email declining", .write), ("funny tweet about this", .write),
+            ("let him know I'm in", .write), ("ask for the invoice", .write), ("can you draft a reply?", .write),
+            ("summarize this as an email", .write),
+            // A change to what is there is shown and copied.
+            ("translate to hindi", .produce), ("in hindi", .produce), ("hindi", .produce), ("make it shorter", .produce),
+            ("fix the typos", .produce), ("shorter", .produce), ("more formal", .produce), ("friendly tone", .produce),
+            ("keep it brief", .produce), ("extract the dates", .produce), ("turn this into a table", .produce),
+            ("list the names as bullets", .produce),
+            // Copying.
+            ("copy", .copyAll), ("copy this", .copyAll), ("Copy the text", .copyAll), ("just copy all of it", .copyAll),
+            ("copy to clipboard", .copyAll), ("copy as csv", .copyTable), ("copy the table", .copyTable), ("csv", .copyTable),
+            ("as csv", .copyTable), ("copy the phone number", .copyPart), ("copy just the second paragraph", .copyPart),
+            ("copy the error code", .copyPart),
+        ]
+        for (typed, want) in routes { #expect(ActIntent.route(typed) == want, "\(typed)") }
+    }
+
+    /// With a message circled, a tone alone (or what to say) means a reply, typed into the app.
+    @Test func aToneAloneRepliesToACircledMessage() {
+        for t in ["friendly", "formal", "more excited", "shorter", "in two lines", "like a pirate", "yes, but ask for Friday",
+                  "sorry, can't make it", "funny", "friendly, in hindi", "with emojis", "something warm"] {
+            #expect(ActIntent.route(t, message: true) == .write, "\(t)")
+            #expect(ActIntent.read(t, message: true).bare, "\(t)")
+        }
+        // Still questions, still copies, still translations.
+        #expect(ActIntent.route("who sent this", message: true) == .question)
+        #expect(ActIntent.route("what should I say", message: true) == .question)
+        #expect(ActIntent.route("no idea what this means", message: true) == .question)
+        #expect(ActIntent.route("copy", message: true) == .copyAll)
+        #expect(ActIntent.route("in english", message: true) == .produce)
+        #expect(ActIntent.route("translate this", message: true) == .produce)
+        // Without a message, what to say is not guessed at.
+        #expect(ActIntent.route("yes, but ask for Friday") == .question)
+        #expect(ActIntent.route("in two lines") == .question)
+    }
+
+    @Test func theModelIsToldWhatKindOfTextIsWanted() {
+        // A question goes as it was typed.
+        #expect(ActIntent.instruction("what is this") == nil)
+        #expect(ActIntent.instruction("copy") == nil)
+        // A tone alone, to a message: a reply in it, and only the reply.
+        let reply = ActIntent.instruction("friendly", message: true) ?? ""
+        #expect(reply.hasPrefix("Write a reply to this message") && reply.contains("Make the reply: friendly.") && reply.contains("only the text itself"))
+        // What to say, rather than how: the plain "saying" form.
+        #expect((ActIntent.instruction("yes, but ask for Friday", message: true) ?? "").contains("saying: yes, but ask for Friday."))
+        // A tone alone on something else: the model is told both readings.
+        let open = ActIntent.instruction("more formal") ?? ""
+        #expect(open.contains("the reply they would send") && open.contains("their own unfinished writing") && open.contains("“more formal”"))
+        // On the person's own selected words it is a rewrite of them.
+        let own = ActIntent.instruction("friendlier", ownText: true) ?? ""
+        #expect(own.hasPrefix("Rewrite their text") && own.contains("“friendlier”"))
+        #expect((ActIntent.instruction("in hindi") ?? "").hasPrefix("Translate this"))
+        #expect((ActIntent.instruction("copy the phone number") ?? "").contains("character for character"))
+        // A request with its own verb goes as it was typed, with the "only the text" ending.
+        #expect(ActIntent.instruction("write a polite no") == TextAction.custom("write a polite no", producesText: true))
     }
 
     @Test func eachActionDeliversOrAnswers() {

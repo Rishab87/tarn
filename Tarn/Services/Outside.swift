@@ -30,6 +30,41 @@ enum TextRecognition {
         }
     }
 
+    /// A quick look at a picture, to choose what to offer: the fast recogniser on a smaller copy.
+    /// Rough (it misses small print and scripts other than Latin) and several times quicker than
+    /// `read`, which still runs for the text itself. The box must not wait for the careful read:
+    /// measured on a busy 16 GB Mac it took over 0.45 s even for a small circle.
+    static func glance(_ image: CGImage) async -> String {
+        await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in
+            DispatchQueue.global(qos: .userInteractive).async {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .fast
+                request.usesLanguageCorrection = false
+                do {
+                    try VNImageRequestHandler(cgImage: smaller(image, longestSide: 1600), options: [:]).perform([request])
+                } catch {
+                    done.resume(returning: "")
+                    return
+                }
+                done.resume(returning: lines(request.results ?? []))
+            }
+        }
+    }
+
+    /// The picture scaled down so its longer side is at most `longestSide` pixels (itself if it
+    /// already is, or if it can't be redrawn).
+    static func smaller(_ image: CGImage, longestSide: Int) -> CGImage {
+        let longest = max(image.width, image.height)
+        guard longest > longestSide else { return image }
+        let k = Double(longestSide) / Double(longest)
+        let w = max(1, Int(Double(image.width) * k)), h = max(1, Int(Double(image.height) * k))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return image }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage() ?? image
+    }
+
     /// Vision returns pieces of text with their boxes (origin bottom-left, 0…1). Pieces whose
     /// boxes overlap vertically are one line, read left to right; lines are read top to bottom.
     static func lines(_ found: [VNRecognizedTextObservation]) -> String {
@@ -75,21 +110,67 @@ final class TextDelivery {
     var activates = true
 
     /// Call when Tarn is summoned, before any of its own windows take the keyboard.
+    /// Notes the app in front, at once, and starts reading its text field in the background.
+    /// Asking another app about its text field can take seconds (a browser, an Electron app),
+    /// so nothing here waits for it: `field` fills in when the app has answered, and
+    /// `settledField` waits a moment for it where a decision needs it.
     func rememberFrontApp() {
         let front = NSWorkspace.shared.frontmostApplication
         guard let front, front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         target = front
-        field = standIn ?? FocusedField.focused(in: front.processIdentifier)
         last = nil
+        field = standIn
+        if standIn == nil { readField() } else { reading = nil }
+    }
+
+    /// The read of the field that is under way (or the last one finished).
+    private var reading: Task<FocusedField?, Never>?
+    private var readCount = 0
+    /// How long the last read of a field took, in milliseconds (Debug runs log it).
+    private(set) var lastFieldReadMs = 0
+
+    @discardableResult
+    private func readField() -> Task<FocusedField?, Never>? {
+        guard let pid = target?.processIdentifier else { return nil }
+        readCount += 1
+        let n = readCount
+        let t0 = Date()
+        let task = Task { [weak self] () -> FocusedField? in
+            let f = await AX.background(within: 1.2) { FocusedField.focused(in: pid) }
+            guard let self, self.readCount == n else { return f }
+            self.field = f
+            self.lastFieldReadMs = Int(Date().timeIntervalSince(t0) * 1000)
+            return f
+        }
+        reading = task
+        return task
+    }
+
+    /// The field, after giving a read that is under way up to `seconds` to finish.
+    func settledField(within seconds: Double = 0.3) async -> FocusedField? {
+        if let standIn { return standIn }
+        guard let reading else { return field }
+        let n = readCount
+        return await withTaskGroup(of: FocusedField??.self) { group -> FocusedField? in
+            group.addTask { .some(await reading.value) }
+            group.addTask { try? await Task.sleep(for: .seconds(seconds)); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            if let first { return first }
+            return self.readCount == n ? self.field : nil
+        }
     }
 
     /// Scripted dry runs: a made-up field used in place of asking macOS (which needs the permission).
     var standIn: FocusedField?
 
-    /// Reads the field again (after Tarn clicked into a text box for the person).
-    func refreshField() {
-        guard let target else { return }
-        field = standIn ?? FocusedField.focused(in: target.processIdentifier)
+    /// Reads the field again (after Tarn clicked into a text box for the person), waiting at most
+    /// `seconds` for the app to answer.
+    func refreshField(within seconds: Double = 0.6) async {
+        guard target != nil else { return }
+        if let standIn { field = standIn; return }
+        readField()
+        _ = await settledField(within: seconds)
     }
 
     /// Scripted runs and tests: a field and an app to deliver to, without a real one.
@@ -177,16 +258,17 @@ final class TextDelivery {
     func findPlaceToType() async -> Bool {
         guard Self.canType, let target else { return false }
         guard await bringForward(target) else { return false }
-        if let spot = FocusedField.composer(in: target.processIdentifier) {
+        let pid = target.processIdentifier
+        if let spot = await AX.background(within: 1.0, { FocusedField.composer(in: pid) }) {
             Keys.click(at: spot)
             try? await Task.sleep(for: .milliseconds(220))
-            refreshField()
+            await refreshField()
             return true
         }
         if Self.replyOpens.contains(target.bundleIdentifier ?? "") {
             Keys.press(Keys.r)
             try? await Task.sleep(for: .milliseconds(1100))
-            refreshField()
+            await refreshField(within: 1.0)
             return field != nil
         }
         return false

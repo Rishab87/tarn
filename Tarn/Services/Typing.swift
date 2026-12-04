@@ -6,6 +6,37 @@ import ApplicationServices
 
 /// Thin wrappers over macOS's C Accessibility calls.
 enum AX {
+    /// The longest one question to another app may take. macOS's own default is 6 seconds, and a
+    /// browser or an Electron app that is building its accessibility tree can use all of it.
+    static let callTimeout: Float = 0.3
+
+    /// Once, at launch: every question Tarn asks another app gives up after `callTimeout`.
+    static func boundWaits() {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), callTimeout)
+    }
+
+    private static let queue = DispatchQueue(label: "app.tarn.accessibility", qos: .userInitiated, attributes: .concurrent)
+    private final class Once<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiting: CheckedContinuation<T?, Never>?
+        init(_ c: CheckedContinuation<T?, Never>) { waiting = c }
+        func resume(_ v: T?) {
+            lock.lock(); let c = waiting; waiting = nil; lock.unlock()
+            c?.resume(returning: v)
+        }
+    }
+
+    /// Asks another app something away from the main thread and stops waiting after `seconds`
+    /// (nil then). Nothing of Tarn's own, its overlay or its box, may wait for another app:
+    /// 0.4.0 asked the app in front about its text field before showing the overlay, and with a
+    /// browser in front that took seconds.
+    static func background<T>(within seconds: Double, _ work: @escaping () -> T?) async -> T? {
+        await withCheckedContinuation { (c: CheckedContinuation<T?, Never>) in
+            let once = Once(c)
+            queue.async { once.resume(work()) }
+            queue.asyncAfter(deadline: .now() + seconds) { once.resume(nil) }
+        }
+    }
     static var trusted: Bool {
         #if DEBUG
         if let forcedTrust { return forcedTrust }
@@ -63,7 +94,7 @@ enum AX {
 }
 
 /// The text field the person was in when they called Tarn, as macOS's Accessibility describes it.
-struct FocusedField {
+struct FocusedField: @unchecked Sendable {
     var pid: pid_t
     var element: AXUIElement
     var role: String
@@ -84,24 +115,30 @@ struct FocusedField {
 
     /// The field with the keyboard in the app `pid`. nil without the permission, when nothing
     /// that takes text has the keyboard, and always for a password field.
-    static func focused(in pid: pid_t) -> FocusedField? {
+    /// Several questions to the app, each of which may time out: call it through
+    /// `AX.background`, never on the main thread. `budget` is the most the whole read may take.
+    static func focused(in pid: pid_t, budget: Double = 1.0) -> FocusedField? {
         guard AXIsProcessTrusted() else { return nil }
+        let deadline = CFAbsoluteTimeGetCurrent() + budget
         let app = AXUIElementCreateApplication(pid)
         // An app that is busy must not hold Tarn's box up.
-        AXUIElementSetMessagingTimeout(app, 0.35)
+        AXUIElementSetMessagingTimeout(app, AX.callTimeout)
         guard let e = AX.element(app, kAXFocusedUIElementAttribute) else {
             wakeAccessibility(app)
             return nil
         }
-        return describe(e, pid: pid)
+        return describe(e, pid: pid, deadline: deadline)
     }
 
-    static func describe(_ e: AXUIElement, pid: pid_t) -> FocusedField? {
+    static func describe(_ e: AXUIElement, pid: pid_t, deadline: CFAbsoluteTime = .infinity) -> FocusedField? {
+        AXUIElementSetMessagingTimeout(e, AX.callTimeout)
+        func late() -> Bool { CFAbsoluteTimeGetCurrent() > deadline }
         let role = AX.string(e, kAXRoleAttribute) ?? ""
+        if late() { return nil }
         if AX.string(e, kAXSubroleAttribute) == "AXSecureTextField" { return nil }
         let selection = AX.range(e, kAXSelectedTextRangeAttribute)
         // A text field by name, or anything with a cursor in it (a web page's editable area).
-        guard textRoles.contains(role) || selection != nil else { return nil }
+        guard textRoles.contains(role) || selection != nil, !late() else { return nil }
         return FocusedField(pid: pid, element: e, role: role, value: AX.string(e, kAXValueAttribute),
                             selectedText: AX.string(e, kAXSelectedTextAttribute) ?? "", selection: selection, frame: AX.frame(e),
                             canSelect: AX.settable(e, kAXSelectedTextRangeAttribute))

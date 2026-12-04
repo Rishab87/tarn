@@ -33,6 +33,9 @@ final class ScreenAskController {
     var useClip = false
     /// Why the quick bar's shortcut isn't working (taken by another app), for Settings.
     private(set) var quickBarProblem: String?
+    /// The box is open on text selected in another app ("Tarn: Ask…" in the Services menu):
+    /// `clipText` is that text, and what Tarn writes goes over the selection.
+    private(set) var onSelection = false
 
     struct CopyNote: Equatable {
         /// "Copied 84 words", "Copied 6 rows as CSV".
@@ -93,7 +96,10 @@ final class ScreenAskController {
         switch session.kind {
         case .ask: Sense.options(sense ?? CircleSense(words: 30))
         case .write: Sense.writeOptions(hasText: writeHasText, hasSelection: writeHasSelection)
-        case .quick: (ActMenu.quickPrimary.map { .action($0) }, ActMenu.quickMore.map { .action($0) })
+        case .quick:
+            // On a selection: the options for the person's own words.
+            onSelection ? Sense.writeOptions(hasText: true, hasSelection: true)
+                : (ActMenu.quickPrimary.map { .action($0) }, ActMenu.quickMore.map { .action($0) })
         }
     }
 
@@ -102,6 +108,9 @@ final class ScreenAskController {
     }
 
     func choose(_ c: ActChoice) {
+        #if DEBUG
+        Watch.note("CHOSE \(label(c))")
+        #endif
         switch c {
         case .copyText: copyText()
         case .copyCSV: copyCSV()
@@ -164,8 +173,14 @@ final class ScreenAskController {
     @ObservationIgnored private var failsafe: OverlayFailsafe?
     @ObservationIgnored private var failsafeTimer: Timer?
     @ObservationIgnored private var overlayDrawing = false
-    /// Let go of ⌥⌘ or press a key before drawing: the overlay closes (see OverlayExit).
+    /// What closes the overlay without a selection: a key before drawing, ⌥⌘ again, or nobody
+    /// touching it (see OverlayExit). Letting go of ⌥⌘ does not.
     @ObservationIgnored private var exit: OverlayExit?
+    /// Scripted runs: how long the overlay may sit untouched, in place of 10 seconds.
+    @ObservationIgnored var untouchedOverride: TimeInterval?
+    /// The outline that stays round what was circled while the box is open on it. It goes once
+    /// the result is typed or copied; after a question it stays, for the next one.
+    @ObservationIgnored let mark = SelectionMark()
     @ObservationIgnored private var exitTimer: Timer?
     /// The overlay was opened by holding ⌥⌘ (not the menu), so letting go of the keys counts.
     @ObservationIgnored private var overlayViaChord = false
@@ -233,11 +248,24 @@ final class ScreenAskController {
     init(model: AppModel) {
         self.model = model
         chord.onChord = { [weak self] mode in
+            // ⌥⌘ again while the paused screen is up, with nothing drawn: it goes away.
+            if let self, self.overlay != nil {
+                if self.exit?.chordCloses ?? true { self.dismissOverlay(reason: "chord again") }
+                return
+            }
             // Before Tarn's overlay or box takes the keyboard: results go back to this app.
             TextDelivery.shared.rememberFrontApp()
             Task { await self?.begin(mode, viaChord: true) }
         }
         hotKey.onPress = { [weak self] in self?.openQuickBar() }
+        // The outline belongs to the app it was drawn over: switching to another app takes it away.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated {
+                guard let self, self.mark.isShown, !self.quietWindows, let pid else { return }
+                if pid != ProcessInfo.processInfo.processIdentifier, pid != TextDelivery.shared.target?.processIdentifier { self.mark.hide() }
+            }
+        }
     }
 
     // MARK: Quick bar
@@ -245,6 +273,7 @@ final class ScreenAskController {
     /// Opens Tarn's small box with no picture, from the global shortcut or the menu bar: ask
     /// anything, or act on the text that was just copied. The shortcut again closes it.
     func openQuickBar() {
+        mark.hide()
         TextDelivery.shared.rememberFrontApp()
         if overlay != nil { dismissOverlay(reason: "quick bar") }
         if session.kind == .quick, panel?.isVisible == true, !answering {
@@ -260,6 +289,26 @@ final class ScreenAskController {
         let pointer = pointerOverride ?? NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
         showPanel(near: nil, visible: screen?.visibleFrame ?? .zero)
+    }
+
+    /// "Tarn: Ask…" in the Services menu (right-click on selected text, in any app): the box opens
+    /// at the pointer on that text. Say what to do with it ("friendlier", "fix the grammar") and
+    /// Tarn writes it over the selection; ask about it and the answer is in the box.
+    func openOnSelection(_ text: String) {
+        mark.hide()
+        TextDelivery.shared.rememberFrontApp()
+        if overlay != nil { dismissOverlay(reason: "selection") }
+        model?.prewarm()
+        start(.quick)
+        clipText = text
+        useClip = true
+        onSelection = true
+        let pointer = pointerOverride ?? NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
+        #if DEBUG
+        Watch.note("SELECTION box opened on \(ReadText.words(text)) words, for \(TextDelivery.shared.targetName ?? "?")")
+        #endif
+        showPanel(near: nil, visible: screen?.visibleFrame ?? .zero, pointer: pointer)
     }
 
     /// Matches the quick bar's global shortcut to Settings: registered only while it is on.
@@ -342,7 +391,9 @@ final class ScreenAskController {
     /// before drawing cancels.
     func begin(_ mode: CaptureMode, viaChord: Bool = false) async {
         guard !capturing, overlay == nil else { return }
-        TextDelivery.shared.rememberFrontApp()
+        // The chord's handler has already noted the app in front. Noting it costs nothing now: its
+        // text field is read in the background, never before the overlay is up.
+        if !viaChord { TextDelivery.shared.rememberFrontApp() }
         refreshPermissions()
         guard screenRecording || fixtureFrame != nil else {
             if mayPrompt {
@@ -362,8 +413,9 @@ final class ScreenAskController {
         do {
             let frame: ScreenFrame
             if let fixtureFrame { frame = fixtureFrame } else {
-                frame = try await ScreenCapture.capture(screen, excludingWindowNumbers: [panel?.windowNumber].compactMap { $0 })
+                frame = try await ScreenCapture.capture(screen, excludingWindowNumbers: [panel?.windowNumber, mark.windowNumber].compactMap { $0 })
             }
+            if mode == .fresh { mark.hide() }
             showOverlay(frame, mode: mode, pointer: pointer, viaChord: viaChord)
         } catch {
             notice = "Tarn couldn’t capture the screen. \(error.localizedDescription)"
@@ -372,15 +424,16 @@ final class ScreenAskController {
     }
 
     func showOverlay(_ frame: ScreenFrame, mode: CaptureMode, pointer: CGPoint, viaChord: Bool = false) {
+        // It opens even if ⌥⌘ came up while the screen was being captured, and stays after the
+        // keys are let go (OverlayExit).
         var watch = OverlayExit(start: pointer, shownAt: ProcessInfo.processInfo.systemUptime)
+        if let untouchedOverride { watch.untouchedAfter = untouchedOverride }
         watch.pointer(currentPointer(start: pointer))
-        // Let go during the capture: don't flash a frozen screen that would close at once.
-        if viaChord, watch.cancels(mods: heldMods()) {
-            lastOverlayExit = "let go before it opened"
-            return
-        }
         exit = watch
         overlayViaChord = viaChord
+        #if DEBUG
+        Watch.note("OVERLAY opened (keys held now: \(heldMods().isSuperset(of: [.option, .command])))")
+        #endif
         let window = OverlayPanel(frame: frame.screenFrame)
         let local = CGPoint(x: pointer.x - frame.screenFrame.minX, y: frame.screenFrame.maxY - pointer.y)
         let view = OverlayView(image: frame.image, pixelsPerPoint: frame.pixelsPerPoint, origin: local, mode: mode,
@@ -424,9 +477,10 @@ final class ScreenAskController {
         pointerOverride ?? (takeFocus ? NSEvent.mouseLocation : start)
     }
 
-    /// Checks the keys and the pointer while the overlay is up: letting go of ⌥⌘ before moving,
-    /// or pressing a key before drawing, closes it (OverlayExit). Polled, like ChordMonitor,
-    /// because watching keys any other way needs a permission.
+    /// Checks the keys and the pointer while the overlay is up: a key pressed before drawing
+    /// closes it, and so does nobody touching the pointer for 10 seconds (OverlayExit). Letting
+    /// go of ⌥⌘ does not. Polled, like ChordMonitor, because watching keys any other way needs
+    /// a permission.
     private func armExitWatch() {
         exitTimer?.invalidate()
         let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
@@ -435,8 +489,8 @@ final class ScreenAskController {
                 self.exitTicks += 1
                 e.pointer(self.currentPointer(start: e.start))
                 self.exit = e
-                if self.overlayViaChord, e.cancels(mods: self.heldMods()) {
-                    self.dismissOverlay(reason: "let go")
+                if e.abandoned(at: ProcessInfo.processInfo.systemUptime) {
+                    self.dismissOverlay(reason: "untouched")
                     return
                 }
                 // A key pressed anywhere (the overlay may not have the keyboard). Scripted runs
@@ -486,6 +540,9 @@ final class ScreenAskController {
         // While it fades, clicks go to the app underneath (Tarn may click a text box for the person).
         w.ignoresMouseEvents = true
         lastOverlayExit = reason
+        #if DEBUG
+        Watch.note("OVERLAY closed: \(reason)")
+        #endif
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.18
             w.animator().alphaValue = 0
@@ -523,6 +580,7 @@ final class ScreenAskController {
         clipText = nil
         useClip = false
         clipSent = false
+        onSelection = false
     }
 
     /// The user finished a loop: keep that part of the frozen frame, read it, and open the box at
@@ -530,6 +588,7 @@ final class ScreenAskController {
     func selected(_ rect: CGRect, in frame: ScreenFrame, mode: CaptureMode) {
         let pointer = currentPointer(start: CGPoint(x: frame.screenFrame.minX + rect.maxX, y: frame.screenFrame.maxY - rect.maxY))
         var read: Task<String, Never>?
+        var quick: Task<String, Never>?
         var rows: Task<[[String]]?, Never>?
         do {
             let capture = try frame.crop(rect, name: "Screen capture")
@@ -537,12 +596,18 @@ final class ScreenAskController {
             session.add(capture, mode: mode)
             // Read the text now, while the person reads the box: Copy text and the options use it.
             if let full = frame.cropImage(rect) {
-                let r = Task { await TextRecognition.read(full) }
-                let t = Task { await Sensing.table(in: full) }
+                // A quick look decides what the box offers. It runs first and alone: with the
+                // careful read and the table search running beside it, it took over 0.3 s on a
+                // real screen (hands-on, 4 December 2026), against 0.11 to 0.18 s by itself. The
+                // other two start the moment it is back; they are for Copy text and the model.
+                let q = Task { await TextRecognition.glance(full) }
+                let r = Task { () -> String in _ = await q.value; return await TextRecognition.read(full) }
+                let t = Task { () -> [[String]]? in _ = await q.value; return await Sensing.table(in: full) }
                 reads[capture.id] = ("Text read from the picture", false, r)
                 tables[capture.id] = t
                 read = r
                 rows = t
+                quick = q
             }
             notice = nil
             copied = nil
@@ -553,37 +618,70 @@ final class ScreenAskController {
         dismissOverlay(reason: "circle")
         let selection = ScreenGeometry.toGlobal(rect, screenFrame: frame.screenFrame)
         lastSelection = selection
+        // The screen is live again, and what was circled stays marked while the box is open.
+        mark.show(selection, quiet: quietWindows)
         let app = TextDelivery.shared.target
         senseTask?.cancel()
         senseTask = Task { [weak self] in
-            // What was circled decides the options, and reading it takes a fraction of a second:
-            // the box opens when the text is read. A table takes longer to find, so it gets a
-            // little more time and no more.
+            // What was circled decides the options. The box opens on a quick look at the picture
+            // (the fast recogniser: about a tenth of a second), and never waits longer than
+            // `senseWait` for anything: the careful read and the search for a table can take
+            // seconds for a big circle on a busy Mac, and until 0.4.1 the box waited for them.
             let t0 = Date()
-            let text = await read?.value ?? ""
+            var text: String?
+            var careful: String?
             var grid: [[String]]??
+            let glancing = Task { @MainActor in text = await quick?.value ?? "" }
+            let reading = Task { @MainActor in careful = await read?.value ?? "" }
             let finding = Task { @MainActor in grid = .some(await rows?.value ?? nil) }
-            while grid == nil, Date().timeIntervalSince(t0) < Self.senseWait, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(12)) }
+            while text == nil, careful == nil, Date().timeIntervalSince(t0) < Self.senseWait, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(8)) }
             guard let self, !Task.isCancelled else { return }
-            self.sense = Sensing.circle(text: text, rows: grid ?? nil, app: app)
+            let first = careful ?? text
+            self.sense = first.map { Sensing.circle(text: $0, rows: grid ?? nil, app: app) }
             self.senseMs = Int(Date().timeIntervalSince(t0) * 1000)
+            self.senseLate = first == nil
+            self.senseRefinedMs = nil
             self.showPanel(near: selection, visible: frame.visibleFrame, pointer: pointer)
-            // Found after the box opened: Copy CSV is behind "more" either way, so nothing moves
-            // under the pointer.
+            #if DEBUG
+            Watch.note("BOX opened \(self.senseMs) ms after the circle: \(self.choices.primary.map(self.label).joined(separator: " | "))")
+            #endif
+            _ = glancing
+            // The careful read and the table arrive after the box opened: the options are fitted
+            // to them then, unless the pointer is already on the box or one was chosen. Copy CSV
+            // is behind "more" either way.
+            await reading.value
+            if grid == nil {
+                let waited = Date()
+                while grid == nil, Date().timeIntervalSince(waited) < 1.5, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+            }
             _ = finding
+            guard !Task.isCancelled, let careful, self.stage == .pills, !self.hovering, self.session.kind == .ask else { return }
+            let better = Sensing.circle(text: careful, rows: grid ?? nil, app: app)
+            let before = self.choices.primary
+            self.sense = better
+            if self.choices.primary != before { self.senseRefinedMs = Int(Date().timeIntervalSince(t0) * 1000) }
+            #if DEBUG
+            Watch.note("BOX after the careful read (\(Int(Date().timeIntervalSince(t0) * 1000)) ms): \(self.choices.primary.map(self.label).joined(separator: " | "))\(self.senseRefinedMs == nil ? " (no change)" : " (changed)")")
+            #endif
         }
     }
 
-    /// The longest the box waits for the circled picture to be read before it opens (seconds).
-    static let senseWait = 0.45
+    /// The longest the box waits for a look at the circled picture before it opens (seconds).
+    static let senseWait = 0.4
     /// How long reading the last circled picture took before the box opened (Debug runs log it).
     @ObservationIgnored private(set) var senseMs = 0
+    /// The box opened before the picture was read, with the usual options (Debug runs log it).
+    @ObservationIgnored private(set) var senseLate = false
+    /// When the careful read changed the options after the box had opened, in milliseconds from
+    /// the circle (Debug runs log it).
+    @ObservationIgnored private(set) var senseRefinedMs: Int?
 
     /// A click without a drag: "I'm writing here". Reads the window under the click and opens the
     /// write options at that spot. With Accessibility, a click in a text box that didn't have the
     /// keyboard is passed on to the app, so the cursor is where the person clicked.
     func clicked(_ point: CGPoint, in frame: ScreenFrame) {
         dismissOverlay(reason: "click")
+        mark.hide()
         let mainHeight = NSScreen.screens.first?.frame.height ?? frame.screenFrame.height
         let quartz = WriteGeometry.localToQuartz(point, screenFrame: frame.screenFrame, mainHeight: mainHeight)
         let window: CGRect?
@@ -613,21 +711,28 @@ final class ScreenAskController {
         let types = model?.typesForYou ?? false
         senseTask?.cancel()
         senseTask = Task { [weak self] in
+            let began = Date()
             let delivery = TextDelivery.shared
+            // What the app says about its text box, if it answers in time: every question to it
+            // is asked off the main thread and has a limit, so the box always opens.
+            var field = types ? await delivery.settledField(within: 0.3) : nil
             if types, let pid = delivery.target?.processIdentifier, self?.clicksForPerson ?? false,
-               !(delivery.field?.frame?.contains(quartz) ?? false), FocusedField.takesText(at: quartz, pid: pid) {
+               !(field?.frame?.contains(quartz) ?? false),
+               await AX.background(within: 0.35, { FocusedField.takesText(at: quartz, pid: pid) }) == true {
                 // The text box clicked wasn't the one with the keyboard: click it for the person.
                 Keys.click(at: quartz)
                 try? await Task.sleep(for: .milliseconds(180))
-                delivery.refreshField()
+                await delivery.refreshField(within: 0.4)
+                field = delivery.field
             }
             guard let self, !Task.isCancelled else { return }
-            if let f = delivery.field, f.value != nil {
+            if let f = field ?? delivery.field, f.value != nil {
                 self.writeHasText = f.hasText
                 self.writeHasSelection = f.hasSelection
             } else {
-                // The app doesn't say what is in its text box: go by the words read near the click.
-                let t0 = Date()
+                // The app doesn't say what is in its text box: go by the words read near the click
+                // (they have been being read since the click).
+                let t0 = began
                 var words: String?
                 let reading = Task { @MainActor in words = await near?.value.near ?? "" }
                 while words == nil, Date().timeIntervalSince(t0) < Self.senseWait, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(12)) }
@@ -680,7 +785,7 @@ final class ScreenAskController {
         let p = panel ?? makePanel()
         panelVisible = visible
         let tall = CGSize(width: panelWidth, height: tallHeight)
-        if session.kind == .quick && !showPermissions {
+        if session.kind == .quick && !showPermissions && !onSelection {
             // Like Spotlight: centred, in the upper third of the screen the pointer is on.
             anchor = .top
             corner = CGPoint(x: visible.midX, y: visible.maxY - visible.height * 0.2)
@@ -734,8 +839,16 @@ final class ScreenAskController {
                 guard let self, self.panel?.isVisible == true else { return }
                 // "Click where it should go": this click is the answer.
                 if self.awaiting == .click { self.typeAtClick(); return }
+                // A click on what was circled (to scroll it, to select in it) keeps the box and
+                // the outline; a click anywhere else is the person moving on.
+                if self.mark.isShown, self.mark.contains(NSEvent.mouseLocation) { return }
                 guard !self.busy, self.awaiting == nil else { return }
-                if self.stage == .pills || self.stage == .done { self.close() }
+                if self.stage == .pills || self.stage == .done { self.close() } else if self.mark.isShown {
+                    self.mark.hide()
+                    #if DEBUG
+                    Watch.note("MARK gone (a click somewhere else)")
+                    #endif
+                }
             }
         }
     }
@@ -778,6 +891,7 @@ final class ScreenAskController {
     func close() {
         stopAnswer()
         permissionTask?.cancel()
+        mark.hide()
         dismissOverlay(reason: "close")
         panel?.orderOut(nil)
         panel?.alphaValue = 1
@@ -810,7 +924,25 @@ final class ScreenAskController {
             Task { await self.sendOnOwnText(a) }
             return
         }
-        let deliver = request.producesText(in: kind)
+        // What was circled is a message to the person: a tone alone then means a reply in it.
+        let toMessage = kind == .ask && (sense?.message ?? false)
+        // What is typed is sorted by plain rules (ActIntent): a question is answered in the box,
+        // new text is typed into the person's app, a change to what is there is shown and copied,
+        // and "copy" is the Copy text button.
+        var route: ActIntent.Route?
+        if case .typed(let t) = request, kind != .write {
+            route = ActIntent.route(t, message: toMessage)
+            #if DEBUG
+            Watch.note("TYPED “\(t.prefix(60))” -> \(route.map { "\($0)" } ?? "?")\(toMessage ? " (a message)" : "")")
+            #endif
+            if kind == .ask, route == .copyAll || route == .copyTable {
+                draft = ""
+                fieldOpen = false
+                if route == .copyAll { copyText() } else { copyCSV() }
+                return
+            }
+        }
+        let deliver = request.producesText(in: kind, message: toMessage)
         var typed = ""
         var instruction: String?
         var context: [Attachment] = []
@@ -830,12 +962,15 @@ final class ScreenAskController {
             let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
             // The quick bar has no picture: an empty field asks nothing.
             if kind == .quick, trimmed.isEmpty { return }
-            if deliver { instruction = TextAction.custom(trimmed, producesText: true) }
+            if deliver {
+                instruction = ActIntent.instruction(trimmed, message: toMessage, ownText: kind == .quick && useClip && clipText != nil)
+                    ?? TextAction.custom(trimmed, producesText: true)
+            }
         }
         // The copied text goes with the first request, and with every action on it (a second "Fix"
         // must work on the copied text, not on whatever was said last).
         if kind == .quick, useClip, let clip = clipText, !clipSent || request.action != nil {
-            context.append(Attachment(id: newId(), name: "Copied text", kind: .text, size: Int64(clip.utf8.count), text: ReadText.forModel(clip)))
+            context.append(Attachment(id: newId(), name: onSelection ? "Their selected text" : "Copied text", kind: .text, size: Int64(clip.utf8.count), text: ReadText.forModel(clip)))
         }
         let label = kind == .write ? (request.action.map(ActMenu.writeLabel) ?? request.label) : request.label
         // Text written to be sent (a reply, anything asked for at a click or in the quick bar) is
@@ -845,10 +980,12 @@ final class ScreenAskController {
         let type: Bool = deliver && model.settings.typeForMe && {
             switch kind {
             case .write, .quick: true
-            case .ask: request.action == .reply || request.action == nil
+            // Typed in place: a reply, and new text asked for in words. Anything made from
+            // what was circled (a translation, a part of it) is shown and copied.
+            case .ask: request.action == .reply || route == .write
             }
         }()
-        let placement: Placement = field?.hasSelection == true && kind != .ask ? .overSelection : .atCaret
+        let placement: Placement = (field?.hasSelection == true || onSelection) && kind != .ask ? .overSelection : .atCaret
         fieldOpen = false
         ask(typed: typed, instruction: instruction, label: label, context: context, deliver: deliver, placement: type ? placement : nil)
     }
@@ -941,6 +1078,7 @@ final class ScreenAskController {
                 notice = "Tarn didn’t find any text in that part of the screen."
                 return
             }
+            await unmark()
             let outcome = await hand(text)
             let words = ReadText.words(text)
             copied = CopyNote(title: "Copied \(words) \(words == 1 ? "word" : "words")", words: words, preview: ReadText.preview(text, lines: 2, width: 46), outcome: outcome)
@@ -960,6 +1098,7 @@ final class ScreenAskController {
             preparing = false
             if let rows, rows.count >= 2 {
                 let csv = CSV.encode(rows)
+                await unmark()
                 let outcome = await hand(csv)
                 let columns = rows.map(\.count).max() ?? 0
                 copied = CopyNote(title: "Copied \(rows.count) rows × \(columns) columns as CSV", words: ReadText.words(csv),
@@ -980,6 +1119,8 @@ final class ScreenAskController {
     /// text goes and types it there. Without the Accessibility permission it asks for that first,
     /// and types once it is given. It never asks anyone to press ⌘V.
     private func place(_ text: String, id: String, placement: Placement) async {
+        // The text is ready: the outline round what was circled goes first, then Tarn types.
+        await unmark()
         releaseKeyboard()
         let delivery = TextDelivery.shared
         pending = (id, text, placement)
@@ -988,7 +1129,7 @@ final class ScreenAskController {
             return
         }
         var spot = placement
-        if session.kind != .write, delivery.field == nil, !retyping.contains(id) {
+        if session.kind != .write, !onSelection, delivery.field == nil, !retyping.contains(id) {
             guard await delivery.findPlaceToType() else {
                 awaiting = .click
                 return
@@ -1033,10 +1174,24 @@ final class ScreenAskController {
             guard let target = delivery.target else { return }
             let mouse = NSEvent.mouseLocation
             let quartz = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mouse.y)
-            guard delivery.field != nil || !FocusedField.refusesText(at: quartz, pid: target.processIdentifier) else { return }
+            let field = await delivery.settledField(within: 0.4)
+            let pid = target.processIdentifier
+            if field == nil, await AX.background(within: 0.35, { FocusedField.refusesText(at: quartz, pid: pid) }) == true { return }
             guard awaiting == .click, pending?.id == p.id else { return }
             if await delivery.deliver(p.text, type: true, placement: .atCaret) == .typed { typed(p.id) }
         }
+    }
+
+    /// The work on what was circled is done (a reply is written, text is about to be copied): its
+    /// outline goes, and is gone before Tarn types or copies. After a question it stays instead,
+    /// until Esc or a click somewhere else, because another question may follow.
+    private func unmark() async {
+        guard mark.isShown else { return }
+        mark.hide(fast: true)
+        #if DEBUG
+        Watch.note("MARK gone (the result is ready)")
+        #endif
+        try? await Task.sleep(for: .milliseconds(140))
     }
 
     /// Puts text on the clipboard for the app the person was in (TextDelivery). The box stops
@@ -1155,6 +1310,7 @@ final class ScreenAskController {
                 if let before = joins[id] { text = FieldScope.joined(text, after: before) }
                 await place(text, id: id, placement: placement)
             } else {
+                await unmark()
                 deliveries[id] = await hand(text)
             }
         } else if typing[id] != nil {
@@ -1211,6 +1367,8 @@ final class ScreenAskController {
 //                                   [-TarnScreenAskWindow "x,y,w,h"] is the window under the
 //                                   click in the fixture (else the fallback region is used).
 //   -TarnQuickBar fix -TarnQuickBarClipboard "text"
+//   -TarnQuickBar "friendlier" -TarnQuickBarSelection "text"   the box "Tarn: Ask…" opens on selected text
+//   -TarnServiceWait 20        stays up, quietly, for a real Services request (NSPerformService), then says what came
 //                                   Opens the quick bar with that text on the clipboard and runs
 //                                   an action (fix, shorter, reply, translate, summarize) or, for
 //                                   other words, sends them as typed.
@@ -1258,7 +1416,7 @@ extension ScreenAskController {
     /// The launch arguments that start one of the hooks below.
     nonisolated static let automationKeys = ["TarnScreenAskBatch", "TarnScreenAskRender", "TarnScreenAskOverlayFixture",
                                              "TarnScreenAskFindTest", "TarnScreenAskProbe", "TarnScreenAskTrigger",
-                                             "TarnScreenAskLetGo", "TarnQuickBar", "TarnQuickBarHotKey", "TarnScreenAskLook"]
+                                             "TarnScreenAskLetGo", "TarnQuickBar", "TarnQuickBarHotKey", "TarnScreenAskLook", "TarnServiceWait"]
     /// False for a plain launch. A Debug build opened by a person must then behave like a Release
     /// build: the overlay takes the mouse and Esc, and turning the setting on may raise macOS's
     /// permission prompts. (It used to switch both off on every launch, so a person holding ⌥⌘
@@ -1293,6 +1451,21 @@ extension ScreenAskController {
         log("INFO readTextFirst=\(readTextFirst)")
         if let fixture = d.string(forKey: "TarnScreenAskLetGo") {
             Task { await runLetGo(fixture, log: log) }
+            return true
+        }
+        if d.object(forKey: "TarnServiceWait") != nil {
+            Task {
+                // A real request through macOS's Services (a script calls NSPerformService): the
+                // box must open on the text that came, without anything waiting on Tarn.
+                let seconds = max(5, d.double(forKey: "TarnServiceWait"))
+                log("INFO waiting \(Int(seconds)) s for a Services request")
+                let came = await until(seconds) { self.onSelection }
+                try? await Task.sleep(for: .seconds(0.4))
+                log(came ? "SERVICE box opened: \(ReadText.words(self.clipText ?? "")) words, options \(self.choices.primary.map(self.label).joined(separator: " | ")), panel=\(self.panel?.isVisible ?? false) stage=\(self.stage)"
+                    : "SERVICE nothing came")
+                log("DONE")
+                NSApp.terminate(nil)
+            }
             return true
         }
         if let what = d.string(forKey: "TarnQuickBar") {
@@ -1485,6 +1658,15 @@ extension ScreenAskController {
         _ = await until(3) { self.panel?.isVisible == true }
         try? await Task.sleep(for: .seconds(0.7))
         logOptions(log)
+        // -TarnScreenAskRefine YES: also what the careful read made of it, once it has landed.
+        if d.bool(forKey: "TarnScreenAskRefine") {
+            try? await Task.sleep(for: .seconds(3))
+            let c = choices
+            if let id = session.captures.last?.id, let grid = await tables[id]?.value {
+                log("GRID \(grid.count) rows × \(grid.map(\.count).max() ?? 0): \(grid.prefix(4).map { $0.map { String($0.prefix(28)) }.joined(separator: " ¦ ") }.joined(separator: " ⏎ "))")
+            } else { log("GRID none") }
+            log("REFINED \(senseRefinedMs.map { "at \($0) ms" } ?? "no change"): \(c.primary.map(label).joined(separator: " | ")) words=\(sense?.words ?? -1) foreign=\(sense?.foreign ?? "-") table=\(sense?.table ?? false) message=\(sense?.message ?? false) hovering=\(hovering) stage=\(stage)")
+        }
         if let name = d.string(forKey: "TarnScreenAskAction") {
             await hold("options", log: log)
             await runAction(name, log: log)
@@ -1691,13 +1873,25 @@ extension ScreenAskController {
             }
             try? await Task.sleep(for: .seconds(0.6))
         } else {
-            if let a = TextAction(rawValue: name) { send(.action(a)) } else { draft = name; submit() }
+            if let a = TextAction(rawValue: name) { send(.action(a)) } else {
+                log("ROUTE “\(name)” -> \(ActIntent.route(name, message: sense?.message ?? false)) message=\(sense?.message ?? false)")
+                draft = name
+                submit()
+            }
+            // Something typed may be one of the no-AI copies.
+            _ = await until(3) { self.answering || self.copied != nil || self.notice != nil }
             await holdWorking(log)
             await waitForAnswer()
             try? await Task.sleep(for: .seconds(0.3))
-            logResult(name, board: board, log: log)
+            if let copied {
+                board.noteOurs()
+                log("COPIED \(copied.title)")
+                log("CLIPBOARD \(name) \(TextDelivery.shared.board.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
+            } else {
+                logResult(name, board: board, log: log)
+            }
         }
-        log("INFO stage=\(stage) box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
+        log("INFO stage=\(stage) mark=\(mark.isShown) box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
         snapshot("panel-action-\(name)", log: log)
         await runFollowUp(board: board, log: log)
         await hold("panel", log: log)
@@ -1708,8 +1902,11 @@ extension ScreenAskController {
     private func logOptions(_ log: (String) -> Void) {
         let c = choices
         if let s = sense {
-            log("SENSE readMs=\(senseMs) words=\(s.words) foreign=\(s.foreign ?? "-") table=\(s.table) message=\(s.message) code=\(s.code)")
+            log("SENSE readMs=\(senseMs) late=\(senseLate) words=\(s.words) foreign=\(s.foreign ?? "-") table=\(s.table) message=\(s.message) code=\(s.code)")
+        } else {
+            log("SENSE readMs=\(senseMs) late=\(senseLate): the box opened with the usual options, before the picture was read")
         }
+        log("MARK shown=\(mark.isShown)")
         log("OPTIONS \(c.primary.map(label).joined(separator: " | ")) … \(c.more.map(label).joined(separator: ", ")) stage=\(stage) anchor=\(anchor) box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
     }
 
@@ -1758,7 +1955,7 @@ extension ScreenAskController {
         await holdWorking(log)
         await waitForAnswer()
         try? await Task.sleep(for: .seconds(0.6))
-        log("INFO stage=\(stage) notice=\(notice ?? "-") box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
+        log("INFO stage=\(stage) mark=\(mark.isShown) notice=\(notice ?? "-") box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
         if let context = session.messages.first?.attachments?.first(where: { $0.kind == .text }) {
             log("CONTEXT \(context.text.replacingOccurrences(of: "\n", with: " ⏎ ").prefix(600))")
         }
@@ -1783,8 +1980,9 @@ extension ScreenAskController {
             NSPasteboard.general.setString(clipboard, forType: .string)
             board.noteOurs()
         }
-        openQuickBar()
+        if let selected = UserDefaults.standard.string(forKey: "TarnQuickBarSelection") { openOnSelection(selected) } else { openQuickBar() }
         try? await Task.sleep(for: .seconds(0.6))
+        log("INFO options \(choices.primary.map(label).joined(separator: " | ")) onSelection=\(onSelection)")
         log("INFO quick open clip=\(clipText.map { "\(ReadText.words($0)) words" } ?? "none") useClip=\(useClip) panel=\(panel.map { NSStringFromRect($0.frame) } ?? "-") screen=\(NSScreen.main.map { NSStringFromRect($0.visibleFrame) } ?? "-")")
         snapshot("quick-open", log: log)
         await hold("quick-open", log: log)
@@ -1907,20 +2105,43 @@ extension ScreenAskController {
             try? await Task.sleep(for: .seconds(0.4))
         }
 
-        // 1. Let go without moving: the overlay closes at once.
+        // 1. Let go without moving: the overlay stays (until 0.4.1 it closed).
         await open()
         let opened = overlay != nil
-        let t = Date()
         simulatedMods = []
-        let closed = await until(1) { self.overlay == nil }
-        check("let go before moving closes it", opened && closed && lastOverlayExit == "let go",
-              "opened=\(opened) closed=\(closed) after \(Int(Date().timeIntervalSince(t) * 1000)) ms, reason=\(lastOverlayExit ?? "-")")
+        try? await Task.sleep(for: .seconds(0.8))
+        check("let go before moving keeps it", opened && overlay != nil, "opened=\(opened) still=\(overlay != nil) reason=\(lastOverlayExit ?? "-")")
 
-        // 2. Let go while the screen is still being captured: it never opens.
+        // 2. Let go while the screen is still being captured: it opens all the same.
         close()
         simulatedMods = []
         showOverlay(frame, mode: .fresh, pointer: center, viaChord: true)
-        check("let go during the capture never shows it", overlay == nil, "reason=\(lastOverlayExit ?? "-")")
+        check("let go during the capture still shows it", overlay != nil, "overlay=\(overlay != nil)")
+
+        // 2b. Never touched: it goes away by itself (after 10 seconds; 1 second here).
+        close()
+        untouchedOverride = 1
+        simulatedMods = []
+        pointerOverride = center
+        showOverlay(frame, mode: .fresh, pointer: center, viaChord: true)
+        let t = Date()
+        let left = await until(3) { self.overlay == nil }
+        check("untouched, it closes by itself", left && lastOverlayExit == "untouched" && Date().timeIntervalSince(t) > 0.9,
+              "closed=\(left) after \(Int(Date().timeIntervalSince(t) * 1000)) ms, reason=\(lastOverlayExit ?? "-")")
+        // 2c. Touched (the pointer moved): it does not.
+        close()
+        showOverlay(frame, mode: .fresh, pointer: center, viaChord: true)
+        pointerOverride = CGPoint(x: center.x + 30, y: center.y)
+        try? await Task.sleep(for: .seconds(1.6))
+        check("once the pointer has moved, it stays", overlay != nil, "overlay=\(overlay != nil) reason=\(lastOverlayExit ?? "-")")
+        untouchedOverride = nil
+
+        // 2d. ⌥⌘ again while it is open closes it.
+        await open()
+        simulatedMods = []
+        chord.onChord?(.fresh)
+        let again = await until(1) { self.overlay == nil }
+        check("⌥⌘ again closes it", again && lastOverlayExit == "chord again", "closed=\(again) reason=\(lastOverlayExit ?? "-")")
 
         // 3. Moved past the slop, then let go: it stays.
         await open()
@@ -1990,23 +2211,19 @@ extension ScreenAskController {
         try? await Task.sleep(for: .seconds(0.5))
         check("a 6-point drag is neither a click nor a circle", overlay != nil && session.kind == .ask, "overlay=\(overlay != nil) kind=\(session.kind)")
 
-        // 9. Opened from the menu (no keys held): letting go doesn't apply.
+        // 9. Opened from the menu (no keys held): it stays too.
         await open(viaChord: false)
         simulatedMods = []
         try? await Task.sleep(for: .seconds(0.5))
         check("from the menu, no keys held, it stays", overlay != nil, "overlay=\(overlay != nil)")
-        // 1 again, once the app has settled: how long letting go takes to close it.
+        // The watch still runs often enough to notice a key press at once.
         for n in 1...3 {
             await open()
             exitTicks = 0
             let t0 = Date()
             try? await Task.sleep(for: .seconds(0.6))
             let rate = Double(exitTicks) / Date().timeIntervalSince(t0)
-            check("the let-go check runs at least 25 times a second (run \(n))", rate > 25, String(format: "%.0f per second", rate))
-            let t1 = Date()
-            simulatedMods = []
-            let c1 = await until(1) { self.overlay == nil }
-            check("let go closes it (settled, run \(n))", c1 && Date().timeIntervalSince(t1) < 0.15, "after \(Int(Date().timeIntervalSince(t1) * 1000)) ms")
+            check("the watch runs at least 25 times a second (run \(n))", rate > 25, String(format: "%.0f per second", rate))
         }
         await open(viaChord: false)
         check("the 30-second failsafe is unchanged", OverlayFailsafe.timeout == 30 && failsafe != nil, "timeout=\(OverlayFailsafe.timeout) armed=\(failsafe != nil)")
@@ -2140,7 +2357,7 @@ extension ScreenAskController {
             mark("overlay\(beat)")
             try? await Task.sleep(for: .seconds(0.9))
             mark("draw\(beat)")
-            // Keys up once the loop has started: letting go before that would cancel (OverlayExit).
+            // Keys up once the loop has started.
             await drawLoop(loop, seconds: 1.1) { self.chord.feed([]) }
             guard await until(3, { self.overlay == nil && self.panel?.isVisible == true }) else { return fail("PANEL", "no panel after the loop (beat \(beat))") }
             mark("panel\(beat)")

@@ -284,6 +284,34 @@ struct TextServicesTests {
         #expect(b.string(forType: .string) == "Keep this.")
     }
 
+    /// "Tarn: Ask…" opens the box on the selection and hands nothing back, so the other app's
+    /// text is untouched until the person says what to do with it.
+    @MainActor @Test func askOpensTheBoxOnTheSelectionAndLeavesTheTextAlone() {
+        let services = TextServices(model: nil, produce: Self.answering("never"))
+        var opened: [String] = []
+        var shown: [String] = []
+        services.onAsk = { opened.append($0) }
+        services.onFailure = { shown.append($0) }
+        let b = board("\n  see you at nine tomorow  \n")
+        defer { b.releaseGlobally() }
+        var error: NSString?
+        services.ask(b, userData: nil, error: &error)
+        #expect(error == nil && shown.isEmpty)
+        #expect(opened == ["see you at nine tomorow"])
+        #expect(b.string(forType: .string) == "\n  see you at nine tomorow  \n")
+        // Nothing selected: no box, and the reason goes back to the app.
+        let blank = board("  \n")
+        defer { blank.releaseGlobally() }
+        services.ask(blank, userData: nil, error: &error)
+        #expect((error as String?)?.contains("Select some text") == true)
+        #expect(opened.count == 1)
+        // More than fits: said in Tarn's window, and no box.
+        let long = board(String(repeating: "word ", count: 3000))
+        defer { long.releaseGlobally() }
+        services.ask(long, userData: nil, error: &error)
+        #expect(opened.count == 1 && shown.count == 1)
+    }
+
     @MainActor @Test func emptyOrUnknownRequestsFailAtOnce() async {
         let services = TextServices(model: nil, produce: Self.answering("never"))
         services.onFailure = { _ in }
@@ -335,15 +363,22 @@ struct TextServicesTests {
     @Test func declaredInInfoPlist() throws {
         let list = try #require(Bundle.main.object(forInfoDictionaryKey: "NSServices") as? [[String: Any]])
         let names = list.compactMap { ($0["NSMenuItem"] as? [String: String])?["default"] }
-        #expect(names == ["Tarn: Fix", "Tarn: Shorter", "Tarn: More formal", "Tarn: Friendlier", "Tarn: Translate"])
+        #expect(names == ["Tarn: Fix", "Tarn: Ask…", "Tarn: Shorter", "Tarn: More formal", "Tarn: Friendlier", "Tarn: Translate"])
         for s in list {
-            #expect(s["NSMessage"] as? String == "rewrite")
             #expect(s["NSPortName"] as? String == "Tarn")
-            #expect(TextServices.actions[s["NSUserData"] as? String ?? ""] != nil)
             #expect(s["NSSendTypes"] as? [String] == ["public.utf8-plain-text"])
+            if s["NSMessage"] as? String == "ask" {
+                // Opens the box and hands nothing back: the other app never waits for it.
+                #expect(s["NSReturnTypes"] == nil && s["NSTimeout"] == nil)
+                continue
+            }
+            #expect(s["NSMessage"] as? String == "rewrite")
+            #expect(TextServices.actions[s["NSUserData"] as? String ?? ""] != nil)
             #expect(s["NSReturnTypes"] as? [String] == ["public.utf8-plain-text"])
             #expect(Int(s["NSTimeout"] as? String ?? "") ?? 0 > 50_000)
         }
+        #expect(TextServices.instancesRespond(to: NSSelectorFromString("ask:userData:error:")))
+        #expect(TextServices.instancesRespond(to: NSSelectorFromString("rewrite:userData:error:")))
     }
 }
 

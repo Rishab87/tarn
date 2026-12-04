@@ -3,6 +3,7 @@ import AppKit
 /// "Tarn: Fix", "Tarn: Shorter" and the other rewrites in the Services menu (right-click on a
 /// selection, or the app menu → Services). The requesting app hands over the selected text on a
 /// pasteboard and replaces the selection with what comes back. macOS asks for no permission.
+/// "Tarn: Ask…" is the odd one out: it opens Tarn's box on the selection instead (see `ask`).
 ///
 /// The services are declared under NSServices in project.yml; each names `rewrite` as its message
 /// and its action as NSUserData. NSTimeout there is 60 s and `deadline` here stays under it, so
@@ -70,6 +71,36 @@ final class TextServices: NSObject {
             // Leaving the pasteboard alone leaves the selection as it was.
             error.pointee = failure.message as NSString
             onFailure(failure.message)
+        }
+    }
+
+    /// "Tarn: Ask…" (selector `ask:userData:error:`): opens Tarn's box at the pointer on the
+    /// selected text, to say what to do with it or to ask about it. Nothing goes back on the
+    /// pasteboard and the method returns at once, so the other app never waits; what Tarn then
+    /// writes is typed over the selection like anything else it types (ScreenAskController).
+    @objc(ask:userData:error:)
+    func ask(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let body = (pboard.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let problem: String? = body.isEmpty ? "Select some text first, then choose a Tarn service."
+            : body.count > Self.maxCharacters ? "That’s too much text at once. Select a few paragraphs at a time." : nil
+        #if DEBUG
+        FileHandle.standardOutput.write(Data("SERVICE ask main=\(Thread.isMainThread) -> \(problem ?? "box on \(body.count) characters")\n".utf8))
+        #endif
+        if let problem {
+            error.pointee = problem as NSString
+            if !body.isEmpty { onFailure(problem) }
+            return
+        }
+        onAsk(body)
+    }
+
+    /// Opens the box on the selection. Tarn may have been launched by this very request: the box
+    /// waits for it to finish starting. Tests replace it.
+    lazy var onAsk: (String) -> Void = { [weak self] text in
+        Task { @MainActor in
+            guard let model = self?.model else { return }
+            for _ in 0..<400 where !model.booted { try? await Task.sleep(for: .milliseconds(50)) }
+            model.screenAsk?.openOnSelection(text)
         }
     }
 

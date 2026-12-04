@@ -109,6 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var services: TextServices?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // No question to another app (Accessibility) may hold Tarn up for macOS's default 6 seconds.
+        AX.boundWaits()
         // Services first: when a Services request is what launched Tarn, AppKit delivers it as
         // soon as launching finishes, and the provider waits for the boot below.
         let services = TextServices(model: model)

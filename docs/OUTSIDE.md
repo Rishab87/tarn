@@ -52,7 +52,8 @@ Measured on an M5 MacBook Air (9B), seven fixture screens:
 
 | | |
 |---|---|
-| Reading what was circled before the box opens | 0.30 to 0.44 s (it waits 0.45 s at most) |
+| A quick look at what was circled, before the box opens | 0.11 to 0.22 s when it runs first and alone (beside the careful read it took over 0.3 s in real use, so the careful read now starts after it); the box waits 0.4 s at most, then opens with the usual options |
+| The careful read of the same picture (for Copy text and the model) | 0.30 to 0.44 s on an idle Mac, over 0.45 s on a busy one; it no longer holds the box up (0.4.1) |
 | Copy CSV from a 5 × 5 table, and from an 8-row receipt | 32 to 34 ms |
 | Right options | 7 of 7 after two rule fixes (a dialog was taken for a message; a chat thread was missed) |
 

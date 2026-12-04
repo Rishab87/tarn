@@ -3,6 +3,26 @@ import Foundation
 import Testing
 @testable import Tarn
 
+@Suite("What counts as a table")
+struct GridTests {
+    @Test func aColumnOfParagraphsIsNotATable() {
+        // What Apple's document recognition returned for an email: every second cell empty.
+        let email = [["Moving Thursday's design review", ""], ["From: Priya Nair", ""], ["Hi Rishab,", ""], ["Could we move it?", ""], ["Thanks,", ""], ["Priya", ""]]
+        #expect(!Sense.isGrid(email))
+        #expect(!Sense.isGrid([["one"], ["two"], ["three"]]))
+        #expect(!Sense.isGrid([["a", "b"]]))
+        // One stray word in the second column does not make it one either.
+        #expect(!Sense.isGrid([["Hi", ""], ["Could we move it?", "PM"], ["Thanks", ""]]))
+    }
+
+    @Test func rowsAndColumnsAreATable() {
+        #expect(Sense.isGrid([["Item", "Price"], ["Tea", "4.00"], ["Cake", "6.50"]]))
+        // A ragged one, and one with an empty column in the middle.
+        #expect(Sense.isGrid([["Item", "Price"], ["Tea"], ["Cake", "6.50"]]))
+        #expect(Sense.isGrid([["Item", "", "Price"], ["Tea", "", "4.00"]]))
+    }
+}
+
 @Suite("Smart options: what was circled decides what the box offers")
 struct SenseTests {
     private func sense(_ text: String, language: String? = "en", confidence: Double = 0.99, rows: Int = 0, columns: Int = 0,
@@ -665,5 +685,29 @@ struct TextOnlyRequestTests {
         let reply = s.submit("", instruction: "Reply", label: "Draft a reply")
         #expect(reply?.attachments?.map(\.id) == ["p"])
         #expect(s.pending.isEmpty)
+    }
+}
+
+@Suite("Shelf: dropping more files")
+struct ShelfTakingTests {
+    private func u(_ name: String) -> URL { URL(fileURLWithPath: "/tmp/shelf/\(name)") }
+
+    @Test func droppingOneByOneAddsUp() {
+        var held = Shelf.taking([u("a.pdf")], onto: [], adding: false)
+        held = Shelf.taking([u("b.png")], onto: held, adding: true)
+        held = Shelf.taking([u("c.txt"), u("d.txt")], onto: held, adding: true)
+        #expect(held.map(\.lastPathComponent) == ["a.pdf", "b.png", "c.txt", "d.txt"])
+    }
+
+    @Test func theSameFileIsHeldOnce() {
+        let held = Shelf.taking([u("a.pdf"), u("b.png"), u("b.png")], onto: [u("a.pdf")], adding: true)
+        #expect(held.map(\.lastPathComponent) == ["a.pdf", "b.png"])
+        // The same file by another spelling of its path.
+        let again = Shelf.taking([URL(fileURLWithPath: "/tmp/shelf/../shelf/a.pdf")], onto: [u("a.pdf")], adding: true)
+        #expect(again.count == 1)
+    }
+
+    @Test func afterAResultADropStartsAfresh() {
+        #expect(Shelf.taking([u("new.pdf")], onto: [u("old.pdf")], adding: false).map(\.lastPathComponent) == ["new.pdf"])
     }
 }

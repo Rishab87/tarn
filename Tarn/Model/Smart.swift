@@ -134,6 +134,19 @@ enum Sense {
         return (greeting && (signOff || asks)) || (signOff && asks)
     }
 
+    /// True for rows that are a table. Apple's document recognition also calls a column of
+    /// paragraphs one (an email came back as six rows by two with the second column empty, and
+    /// was offered Copy CSV in place of Reply): a table has at least two columns that each hold
+    /// text in two or more rows.
+    static func isGrid(_ rows: [[String]]) -> Bool {
+        guard rows.count >= 2 else { return false }
+        let width = rows.map(\.count).max() ?? 0
+        let filled = (0..<width).filter { c in
+            rows.filter { c < $0.count && !$0[c].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count >= 2
+        }
+        return filled.count >= 2
+    }
+
     /// A receipt or a list of prices: most lines end in an amount.
     static func looksLikeAmounts(_ text: String) -> Bool {
         let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -579,6 +592,15 @@ enum Shelf {
             let text = f.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return "File \(i + 1): \(f.name)\n\(text.isEmpty ? "(no readable text)" : String(text.prefix(share)))"
         }.joined(separator: "\n\n")
+    }
+
+    /// What the shelf holds after a drop. `adding`: files are already waiting there with nothing
+    /// done to them yet, so the new ones join them (each file once, in the order they came);
+    /// otherwise the drop replaces what was there.
+    static func taking(_ dropped: [URL], onto held: [URL], adding: Bool) -> [URL] {
+        guard adding else { return dropped }
+        var seen = Set(held.map { $0.standardizedFileURL.path })
+        return held + dropped.filter { seen.insert($0.standardizedFileURL.path).inserted }
     }
 
     /// "3 files", "Invoices", "report.pdf".

@@ -8,8 +8,9 @@ Tarn's own vision model on this Mac.
 - **⌥⌘ again**: new capture, fresh conversation.
 - **⇧⌥⌘**: add another capture to the open conversation (it goes with the next question).
 - **Esc**: cancels the overlay, or closes the floating box.
-- **Let go of ⌥⌘** before moving the pointer or clicking: the overlay closes at once. Any other key
-  closes it too while nothing is drawn. Once you start to circle or click, letting go is fine.
+- **Let go of ⌥⌘** whenever you like: the overlay stays until you circle or click. Esc, any other
+  key while nothing is drawn, or ⌥⌘ again closes it. Left untouched for 10 seconds, it closes by
+  itself.
 - **Continue in chat**: moves the exchange, images included, into a normal Tarn chat.
 - If nothing is circled within **30 seconds**, the overlay closes by itself. It waits up to 45
   seconds if a loop is still being drawn.
@@ -28,21 +29,60 @@ drop shelf. The lists below are what is offered when nothing more specific fits:
 | After a circle | Summarize, Copy text, Explain | Reply, Translate, Copy CSV |
 | Write here (a click) | Fix, Shorter, Continue | More formal, Friendlier, Translate, Draft a reply |
 | Quick bar, with copied text | Fix, Reply, Summarize | Shorter, Translate |
+| *Tarn: Ask…* on selected text (Services menu) | Fix, Shorter, More formal | Friendlier, Longer, Translate |
 | After Tarn wrote something | Shorter, More formal, Copy again (Undo when it was typed) | Longer, Friendlier |
 
 - **Copy text** reads the circled picture with Apple's text recognition and puts the words on the
   clipboard. No AI, so it is instant. The box shows how many words and the first lines.
 - **Explain / Summarize** answer in the box, like a question.
-- **Reply, Table, Translate**, everything in write here, and any typed request that asks for text
-  ("write a polite no", "turn this into a table") write text for another app. When the answer is
-  complete it goes to the clipboard and the keyboard goes back to the app you were in
-  (`TextDelivery`): the box says "Copied. Press ⌘V where you want it.", or, with Accessibility,
-  it is typed there ("Typed in Mail"). Questions ("what does this mean?") answer in the box. `ActIntent` decides, and says
-  "question" when unsure, because answering in the box never touches the clipboard.
+- **Reply, Table, Translate** and everything in write here write text for another app. When
+  the answer is complete it goes to the clipboard and the keyboard goes back to the app you were
+  in (`TextDelivery`): the box says "Copied. Press ⌘V where you want it.", or, with Accessibility,
+  it is typed there ("Typed in Mail").
+- **Typing instead of picking** ("ask something else"). `ActIntent.read` sorts what was typed by
+  plain rules, with no AI, so it costs no time and does the same thing every time:
+
+  | Typed | Route | What happens |
+  |---|---|---|
+  | "what does this mean?", "is this a scam", "explain the second paragraph" | `question` | Answered in the box |
+  | "write a polite no", "reply that I'm late", and on a message a tone or what to say: "friendly", "more excited", "yes, but ask for Friday" | `write` | Written, then typed into the app |
+  | "translate to Hindi", "in Hindi", "make it shorter", "turn this into a table"; a tone alone on something that is not a message | `produce` | Shown and copied, never typed over anything |
+  | "copy", "copy this" | `copyAll` | The Copy text button (no AI) |
+  | "copy as csv", "copy the table", "csv" | `copyTable` | The Copy CSV button |
+  | "copy the phone number" | `copyPart` | The model finds that part; it is copied |
+
+  The first word decides when it is a verb (`composeVerbs` write, `changeVerbs` produce), question
+  mark or not. With no verb, a question word anywhere, a "?" or a word like "summary" makes it a
+  question; then a tone (`tones`), a kind of writing (`writingNouns`), a language or a word that
+  begins a direction ("more", "keep", "something") makes it a bare direction, at most seven words.
+  "a", "in", "like" and a plain "yes"/"no"/"sorry" count only when a message was circled, because
+  they begin remarks as often ("a bug in the code"). Unsure means question: answering in the box
+  touches neither the clipboard nor anyone's app.
+
+  `ActIntent.instruction` then words the request for the model. A bare direction on a message
+  becomes "Write a reply to this message, as the person who received it. Make the reply: …" (or
+  "…, saying: …" for what to say). Given the same words as a quoted note to follow, the 9B typed
+  the note itself back ("Yes, but ask if 12 works instead."); with the plain wording it wrote
+  "Yes Priya, but could we try 12 instead?". Measured on the mail fixture (9B, M5 MacBook Air):
+  a tone reply typed in 3.1 to 3.9 s, "copy the email address" 2.0 s, "in Hindi" 7.9 s,
+  "copy" 0.16 s, "copy as csv" on the 5 × 5 sheet instant.
+- **The outline** (`SelectionMark`). What was circled stays outlined, in a see-through window
+  that lets every click through, while the box is open on it. It goes the moment a result is
+  ready, before Tarn types or copies it (`unmark`), and when the box closes. After a question it
+  stays for the next one, until Esc, a click anywhere but on the box or the circled part, or a
+  switch to another app. Captures leave its window out.
+- **A table is two filled columns** (`Sense.isGrid`). Apple's document recognition returned an
+  email as six rows by two with the second column empty, so the email was offered Copy CSV first
+  and Reply sat behind "more" (found 4 December 2026 on the mail fixture). A table now needs two
+  columns that each hold text in two or more rows.
 - **Write here**: click without dragging (the pointer moves less than 4 points) where you are
   writing. Tarn reads the window under the click (CGWindowList, cropped from the frozen frame; a
   900×640 region around the click if no window is found), draws a teal ring where you clicked, and
   gives the model the picture plus the text near the click and the rest of the window.
+- **Tarn: Ask…** (right-click on selected text → Services): the same box as the quick bar, at
+  the pointer, on the selected text instead of the clipboard (`openOnSelection`). What Tarn
+  writes goes over the selection (`Placement.overSelection`); a question is answered in the box.
+  The app is never asked to wait: the service hands nothing back.
 - **Quick bar**: a global shortcut (Settings → Screen, default ⌥Space; also ⌃Space, ⌥⌘Space,
   ⇧⌘Space) opens the same box with no picture, in the upper third of the screen the pointer is on.
   With text on the clipboard, the options work on that text ("Copied text · N words", a checkbox
@@ -93,9 +133,11 @@ granted, and says that macOS may ask to quit and reopen Tarn.
 | Display capture (ScreenCaptureKit) and cropping | `Tarn/Services/ScreenAsk/ScreenCapture.swift` |
 | Full-screen overlay (frozen frame, ripple, glow, loop) | `Tarn/Views/ScreenAsk/OverlayView.swift` |
 | Floating panel and the permission card | `Tarn/Views/ScreenAsk/AskPanelView.swift` |
-| Click versus drag, let go to cancel, write-here geometry, the options per box, typed-request intent, quick bar shortcuts (pure, unit-tested) | `Tarn/Model/ScreenAct.swift` |
+| Click versus drag, what closes the overlay, write-here geometry, the options per box, typed-request intent, quick bar shortcuts (pure, unit-tested) | `Tarn/Model/ScreenAct.swift` |
 | Write here: the window under a click, the ring, text near the click | `Tarn/Services/ScreenAsk/WriteReader.swift` |
 | The quick bar's global shortcut (Carbon) | `Tarn/Services/ScreenAsk/GlobalHotKey.swift` |
+| The outline that stays round what was circled | `Tarn/Views/ScreenAsk/SelectionMark.swift` |
+| *Tarn: Ask…* and the one-click rewrites in the Services menu | `Tarn/Services/TextServices.swift` |
 | Orchestration, streaming, actions and delivery, quick bar, let-go watch, Continue in chat, failsafe timer, Debug hooks | `Tarn/App/ScreenAskController.swift` |
 | Tests | `TarnTests/ScreenAskTests.swift` |
 
@@ -218,20 +260,27 @@ It lists the same entries (`MenuBarMenu.entries`), closes on a click anywhere el
 and hangs centred under the icon. Checked by hand on 2 December 2026 over a full-screen app:
 the panel opens, the old menu does not. macOS 26 keeps the ordinary menu.
 
-### Letting go to cancel
+### What closes the overlay
 
-`OverlayExit` (pure). The overlay opened by ⌥⌘ watches the keys and the pointer 60 times a second
-(the same polling as the chord, so no permission):
+`OverlayExit` (pure). Until 0.4.1, letting go of ⌥ or ⌘ before the pointer had moved 6 points
+closed the overlay at once. That passed every scripted check, because the script held the keys;
+with real hands it meant holding two keys while circling with the other hand, and Rishab's first
+real use of it (3 December 2026, 0.4.0) was "i have to hold while circling which is difficult".
+Now the keys only open it:
 
-- ⌥ or ⌘ comes up while the pointer has moved 6 points or less and nothing was pressed: close at
-  once. If that happens while the screen is still being captured, the overlay never shows.
-- Pointer moved further, or the mouse went down (a click or the start of a circle): letting go
-  doesn't cancel any more, so a deliberate circle or click survives a relaxed hand.
-- Any key except Esc while nothing is drawn (Esc always closes). A key during a stroke is ignored.
-- Opened from the menu (no keys held), letting go doesn't apply.
-- The 30-second failsafe still applies.
+- It opens even if ⌥⌘ came up while the screen was being captured, and stays when they come up.
+- Esc always closes it. Any other key closes it while nothing is drawn; a key during a stroke is
+  ignored.
+- ⌥⌘ held again closes it, unless a circle is being drawn. (The chord can only fire again after
+  both keys were up, so adding ⇧ late never counts as "again".)
+- Nobody moved the pointer more than 6 points or pressed for 10 seconds after it opened: it closes
+  by itself, because it was opened by accident. Once the pointer has moved, only the 30-second
+  failsafe applies.
 
-Measured with `-TarnScreenAskLetGo`: closes 31–48 ms after the keys come up. The watch ran 59–60
+The overlay watches the pointer and the keys 60 times a second (the same polling as the chord, so
+no permission).
+
+Measured with `-TarnScreenAskLetGo` (17 checks): the watch ran 59–60
 times a second with the overlay in front, and 29–32 with it ordered behind other windows (how
 Debug hooks run now, so they never cover the screen). While the overlay is
 up, Tarn holds an activity assertion so App Nap can't slow the watch (napped, it ran about twice a
@@ -279,7 +328,7 @@ scripts/dev/screen_ask.sh <profile> <models> -TarnScreenAskOverlayFixture desk.p
   -TarnScreenAskClick "600,478" -TarnScreenAskWindow "90,70,860,780" -TarnScreenAskWrite fix
 # Quick bar with text on the clipboard, then an option (or any words as a typed request).
 scripts/dev/screen_ask.sh <profile> <models> -TarnQuickBar fix -TarnQuickBarClipboard "teh text"
-# Let go to cancel, click versus drag: PASS/FAIL lines, no model needed.
+# What closes the overlay, click versus drag: PASS/FAIL lines, no model needed.
 scripts/dev/screen_ask.sh <profile> <models> -TarnScreenAskLetGo desk.png
 # The three boxes over busy, plain and Pixel sky backgrounds, light and dark.
 scripts/dev/screen_ask.sh <profile> <models> -TarnScreenAskLook YES -TarnScreenAskFixture desk.png
@@ -321,13 +370,26 @@ A batch item is `{"id", "image", "question", "select": [x, y, w, h], "scale", "f
   `NSPerformService("Tarn: Fix", pasteboard)` from a small script. Debug builds print
   `SERVICE <action> -> <result>` for each request. Afterwards unregister the build with
   `lsregister -u` and run `pbs -update` again.
+  macOS lists the services of one copy per bundle id, and it prefers `/Applications/Tarn.app`:
+  a service that only the Debug build declares (`Tarn: Ask…` before 0.4.1 is installed) is
+  unknown until that copy is unregistered (`lsregister -u /Applications/Tarn.app`, then
+  `lsregister -f <build>`, `pbs -flush`, `pbs -update`; `pbs -dump_cache` shows what it knows).
+  Register the installed copy again afterwards.
+- `Tarn: Ask…` (`TextServices.ask`) hands nothing back, so macOS does not wait for it: the
+  provider reads the pasteboard at once. A test script must keep its pasteboard for a moment
+  after `NSPerformService` returns (one that released it at once made Tarn read nothing).
+  `-TarnServiceWait 25` keeps a quiet Debug build up for such a request and logs
+  `SERVICE box opened: <n> words, options …`; `-TarnQuickBar "more formal" -TarnQuickBarSelection
+  "text" -TarnSmartType fake -TarnSmartField "text" -TarnSmartSelected "text"` runs the box
+  itself (measured: a rewrite over the selection in 1.2 s, a question answered in 1.1 s).
 
 ### Manual checklist (needs a person and real permissions)
 
 Acting on the screen (not verifiable from a script: real keys, the real mouse, a real paste):
 
-A. Hold ⌥⌘ and let go without moving: the overlay closes at once. Hold ⌥⌘, press a letter: it
-   closes. Hold ⌥⌘, start a circle, let go of the keys mid-circle, finish: the box opens.
+A. Hold ⌥⌘ for half a second and let go without moving: the overlay stays. Circle something: the
+   box opens. Hold ⌥⌘, let go, press a letter: it closes. Hold ⌥⌘, let go, hold ⌥⌘ again: it
+   closes. Hold ⌥⌘, let go and touch nothing: it closes after 10 seconds.
 B. Circle an email in Mail, click Reply: "Copied. Press ⌘V where you want it." Click into Mail's
    reply field, press ⌘V: the reply is there. Check that ⌘V did **not** land in Tarn's box.
 C. Click Shorter: the box doesn't take the keyboard; ⌘V in Mail pastes the shorter version.

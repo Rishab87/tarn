@@ -90,6 +90,9 @@ final class TalkController {
         words = ""
         levels = Array(repeating: 0, count: Self.bars)
         phase = .listening
+        #if DEBUG
+        Watch.note("TALK listening")
+        #endif
         show()
         // The model is needed the moment the keys come up: load it while the person talks.
         if model.settings.talkClean { model.prewarm() }
@@ -160,6 +163,9 @@ final class TalkController {
             guard let self, !Task.isCancelled else { return }
             let listenMs = Int(Date().timeIntervalSince(t0) * 1000)
             guard !heard.isEmpty else {
+                #if DEBUG
+                Watch.note("TALK heard nothing (held \(String(format: "%.1f", held)) s)")
+                #endif
                 // A stray tap of the keys says nothing; a real hold with no words deserves a word.
                 if held >= 1.2 { self.say("Tarn didn’t hear anything.") } else { self.phase = .idle; self.dismiss() }
                 return
@@ -201,12 +207,15 @@ final class TalkController {
             text = FieldScope.joined(text, after: before)
             box.insertText(text, replacementRange: box.selectedRange())
             lastRun = Run(heard: heard, typed: text, cleaned: cleaned, outcome: .typed, listenMs: listenMs, cleanMs: cleanMs)
+            #if DEBUG
+            Watch.note("TALK done: heard \(heard.split(separator: " ").count) words, wrote \(text.split(separator: " ").count), cleaned=\(cleaned), \(cleanMs) ms after letting go")
+            #endif
             phase = .typed(nil)
             hideSoon(after: 1.1)
             return
         }
         let delivery = TextDelivery.shared
-        let field = delivery.field
+        let field = await delivery.settledField(within: 0.3)
         // A space between what is already there and what was said.
         if let before = field.flatMap({ f -> String? in
             guard let value = f.value, let r = f.selection, r.location <= (value as NSString).length else { return nil }
@@ -219,12 +228,18 @@ final class TalkController {
             // the Allow button), and keep the words on the clipboard so they aren't lost.
             delivery.copy(text)
             lastRun = Run(heard: heard, typed: text, cleaned: cleaned, outcome: .copied, listenMs: listenMs, cleanMs: cleanMs)
+            #if DEBUG
+            Watch.note("TALK done: heard \(heard.split(separator: " ").count) words, wrote \(text.split(separator: " ").count), cleaned=\(cleaned), \(cleanMs) ms after letting go")
+            #endif
             say("Allow Accessibility so Tarn can type what you say.", seconds: 4)
             model.askToAllowTyping()
             return
         }
         let outcome = await delivery.deliver(text, type: true, placement: field?.hasSelection == true ? .overSelection : .atCaret)
         lastRun = Run(heard: heard, typed: text, cleaned: cleaned, outcome: outcome, listenMs: listenMs, cleanMs: cleanMs)
+        #if DEBUG
+        Watch.note("TALK \(outcome): heard \(heard.split(separator: " ").count) words, typed \(text.split(separator: " ").count), cleaned=\(cleaned), \(cleanMs) ms after letting go")
+        #endif
         phase = outcome == .typed ? .typed(delivery.targetName) : .copied
         hideSoon(after: outcome == .typed ? 1.3 : 3.2)
     }

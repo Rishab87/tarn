@@ -32,12 +32,12 @@ enum ActRequest: Equatable {
         }
     }
 
-    /// True when the answer is text for another app, delivered to the clipboard (TextDelivery)
-    /// rather than read in the box.
-    func producesText(in kind: PanelKind) -> Bool {
+    /// True when the answer is text for another app (typed there or copied, see TextDelivery)
+    /// rather than read in the box. `message`: what was circled is a message to the person.
+    func producesText(in kind: PanelKind, message: Bool = false) -> Bool {
         switch self {
         case .action(let a): a.producesText
-        case .typed(let t): kind == .write || ActIntent.asksForText(t)
+        case .typed(let t): kind == .write || ActIntent.asksForText(t, message: message)
         }
     }
 }
@@ -70,22 +70,110 @@ enum ActMenu {
     }
 }
 
-/// Decides whether a typed request asks for text to put somewhere ("write a polite no", "turn
-/// this into a table") or asks a question to answer in the box ("what does this error mean?").
-/// When unsure it says question: answering in the box never touches the clipboard.
+/// Reads what was typed in the box and decides what Tarn does with it, by plain rules (no AI, so
+/// it costs no time and behaves the same every time):
+///
+/// - a question ("what does this error mean?") is answered in the box;
+/// - new text ("reply that I'm late", "friendly", "a polite no") is written and typed into the
+///   person's app;
+/// - a change to what is there ("translate to Hindi", "make it shorter", "copy the phone number")
+///   is shown and copied, never typed over anything;
+/// - "copy" and "copy as CSV" are the two no-AI buttons.
+///
+/// When unsure it says question: answering in the box touches neither the clipboard nor anyone's app.
 enum ActIntent {
-    /// Verbs that start a request for text to use elsewhere.
-    static let writeVerbs: Set<String> = [
-        "write", "draft", "reply", "respond", "compose", "rewrite", "rephrase", "reword", "paraphrase",
-        "translate", "fix", "correct", "proofread", "polish", "shorten", "expand", "lengthen", "simplify",
-        "make", "turn", "convert", "extract", "transcribe", "copy", "format", "say", "tell", "decline", "accept",
-        "thank", "apologize", "apologise", "continue", "finish", "complete", "summarise", "summarize", "list",
+    enum Route: Equatable {
+        /// Answered in the box.
+        case question
+        /// New text to send: written, then typed into the person's app.
+        case write
+        /// What was circled, changed or pulled out: shown and copied.
+        case produce
+        /// "copy": every word that was circled, as it is.
+        case copyAll
+        /// "copy as csv", "copy the table".
+        case copyTable
+        /// "copy the phone number": the model finds that part; it is copied.
+        case copyPart
+    }
+
+    /// What `route` found, and how: the model's instruction depends on both.
+    struct Reading: Equatable {
+        var route: Route
+        /// Only a tone or a kind of writing ("friendly", "a formal reply"), with no verb.
+        var bare = false
+        /// Only a language ("in Hindi").
+        var language = false
+        /// What the reply should say, not how ("yes, but ask for Friday").
+        var says = false
+    }
+
+    /// Verbs that start a request for new text to send.
+    static let composeVerbs: Set<String> = [
+        "write", "draft", "reply", "respond", "compose", "say", "tell", "decline", "accept", "thank", "apologize", "apologise",
+        "continue", "finish", "complete", "ask", "let", "congratulate", "wish", "invite", "remind", "refuse", "reject",
     ]
+    /// Verbs that start a request to change or pull out what is already there.
+    static let changeVerbs: Set<String> = [
+        "rewrite", "rephrase", "reword", "paraphrase", "translate", "fix", "correct", "proofread", "polish", "shorten", "expand",
+        "lengthen", "simplify", "make", "turn", "convert", "extract", "transcribe", "format", "improve", "tighten", "clean",
+    ]
+    static var writeVerbs: Set<String> { composeVerbs.union(changeVerbs).union(["copy", "summarise", "summarize", "list"]) }
     /// Polite openings that don't change what is asked ("can you write…" still asks for text).
-    static let openings = ["please ", "can you ", "could you ", "would you ", "will you ", "pls ", "now "]
-    static func asksForText(_ typed: String) -> Bool {
+    static let openings = ["please ", "can you ", "could you ", "would you ", "will you ", "pls ", "now ", "just "]
+    /// A request that starts with one of these is a question, and so is one with a question word in it.
+    static let questionStarts: Set<String> = [
+        "what", "what's", "whats", "why", "how", "how's", "who", "who's", "whose", "whom", "when", "where", "which",
+        "is", "isn't", "are", "aren't", "was", "were", "does", "doesn't", "do", "did", "should", "would", "could", "can", "will", "has",
+        "have", "am", "explain", "describe", "define", "identify", "check", "review", "analyze", "analyse", "compare", "count",
+        "calculate", "solve", "find", "show", "help", "any", "anything", "verify", "tl", "tldr", "eli5",
+    ]
+    static let questionWords: Set<String> = ["what", "what's", "whats", "why", "how", "who", "whose", "when", "where", "which"]
+    /// Things to read rather than send ("a simple explanation", "summary").
+    static let readingNouns: Set<String> = [
+        "explanation", "summary", "meaning", "definition", "overview", "breakdown", "analysis", "thoughts", "opinion", "feedback",
+    ]
+    /// A tone or a manner, said without a verb ("friendly", "more formal", "keep it short").
+    static let tones: Set<String> = [
+        "friendly", "friendlier", "formal", "formally", "informal", "casual", "casually", "polite", "politely", "politer",
+        "professional", "professionally", "funny", "funnier", "witty", "sarcastic", "serious", "warm", "warmer", "firm", "firmer",
+        "kinder", "nicer", "rude", "blunt", "confident", "humble", "excited", "enthusiastic", "apologetic", "grateful", "shorter",
+        "brief", "briefer", "concise", "longer", "detailed", "simpler", "clearer", "chill", "flirty", "romantic", "angry", "calm",
+        "cheerful", "neutral", "diplomatic", "assertive", "persuasive", "empathetic", "sweet", "savage", "corporate", "crisp",
+        "punchy", "respectful", "tone", "style", "voice", "vibe", "wording", "emoji", "emojis",
+    ]
+    /// A kind of writing to send ("a polite no", "tweet about this").
+    static let writingNouns: Set<String> = [
+        "reply", "response", "comeback", "email", "mail", "message", "msg", "dm", "tweet", "post", "comment", "note", "letter",
+        "caption", "apology", "intro", "pitch", "bio", "headline", "subject", "poem", "haiku", "joke", "roast", "toast",
+    ]
+    /// Words that begin a direction rather than a question ("more excited", "as a pirate", "in two lines").
+    static let directionStarts: Set<String> = [
+        "more", "less", "but", "with", "without", "like", "as", "in", "keep", "sound", "something", "same", "another", "again",
+        "very", "slightly", "a", "an", "to", "into",
+    ]
+    /// The ones among them that begin remarks just as often.
+    static let weakStarts: Set<String> = ["a", "an", "to", "into", "in", "as", "like", "with", "but"]
+    /// To a message, these begin what the reply should say ("yes, but ask for Friday").
+    static let replyStarts: Set<String> = ["yes", "yeah", "yep", "no", "nope", "nah", "sure", "ok", "okay", "sorry", "maybe"]
+    static let languages: Set<String> = [
+        "english", "hindi", "hinglish", "spanish", "french", "german", "italian", "portuguese", "chinese", "mandarin", "japanese",
+        "korean", "arabic", "russian", "bengali", "tamil", "telugu", "marathi", "gujarati", "punjabi", "urdu", "kannada",
+        "malayalam", "dutch", "turkish", "polish", "swedish", "greek", "hebrew", "thai", "vietnamese", "indonesian",
+    ]
+    /// Words that don't narrow "copy" down to a part ("copy all of this text").
+    static let copyFillers: Set<String> = [
+        "this", "it", "that", "all", "everything", "the", "text", "words", "whole", "thing", "to", "clipboard", "my", "of", "here",
+        "selection", "selected", "circled", "part", "as", "is", "exactly", "please", "a",
+    ]
+    static let tableWords: Set<String> = ["csv", "tsv", "table", "spreadsheet", "sheet", "excel", "rows", "columns"]
+    /// The longest request that can be only a tone or a kind of writing (words).
+    static let bareLimit = 7
+
+    /// `message`: what was circled is a message to the person, so a bare tone means a reply in it.
+    static func read(_ typed: String, message: Bool = false) -> Reading {
         var s = typed.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return false }
+        guard !s.isEmpty else { return Reading(route: .question) }
         var stripped = true
         while stripped {
             stripped = false
@@ -94,17 +182,97 @@ enum ActIntent {
                 stripped = true
             }
         }
-        let words = s.split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
-        guard let first = words.first else { return false }
-        // "Summarize this" answers in the box like the Summarize button; "summarize this as an
-        // email" asks for text.
-        if first == "summarize" || first == "summarise" || first == "list" {
-            return s.contains(" as ") || s.contains(" into ") || s.contains("email") || s.contains("message")
+        let words = s.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }).map { $0.replacingOccurrences(of: "’", with: "'") }
+        guard let first = words.first else { return Reading(route: .question) }
+        let rest = words.dropFirst()
+
+        // Copying needs no thought about tone: all of it, the table, or the part that is named.
+        if first == "copy" {
+            if !tableWords.isDisjoint(with: rest) { return Reading(route: .copyTable) }
+            return Reading(route: rest.allSatisfy(copyFillers.contains) ? .copyAll : .copyPart)
         }
-        // "Tell me…" is a question; "tell him I'm late" is text to send.
-        if first == "tell", words.dropFirst().first == "me" { return false }
+        if words.count <= 2, tableWords.contains(first) || (first == "as" && rest.first.map(tableWords.contains) == true) {
+            return Reading(route: .copyTable)
+        }
+        // "Summarize this" answers in the box like the Summarize button; "summarize this as an
+        // email" asks for text to send.
+        if first == "summarize" || first == "summarise" || first == "list" {
+            let asText = s.contains(" as ") || s.contains(" into ") || s.contains("email") || s.contains("message")
+            return Reading(route: !asText ? .question : first == "list" ? .produce : .write)
+        }
+        // "Tell me…" and "let me…" are questions; "tell him I'm late" is text to send.
+        if first == "tell" || first == "let", rest.first == "me" { return Reading(route: .question) }
         // "Can you write a reply?" still asks for text: the verb decides, not the question mark.
-        return writeVerbs.contains(first)
+        if composeVerbs.contains(first) { return Reading(route: .write) }
+        if changeVerbs.contains(first) { return Reading(route: .produce) }
+
+        // No verb. Anything shaped like a question is one.
+        if s.contains("?") || questionStarts.contains(first) || !questionWords.isDisjoint(with: words) || !readingNouns.isDisjoint(with: words) {
+            return Reading(route: .question)
+        }
+        guard words.count <= bareLimit else { return Reading(route: .question) }
+        // Only a language: a translation.
+        let named = words.filter(languages.contains)
+        if !named.isEmpty, words.allSatisfy({ languages.contains($0) || ["in", "to", "into", "translation"].contains($0) }) {
+            return Reading(route: .produce, language: true)
+        }
+        // Only a tone or a kind of writing ("friendly", "a formal reply", "more excited"): new
+        // text when there is someone to answer or a kind of message is named; otherwise what is
+        // there, said that way.
+        let tone = !tones.isDisjoint(with: words) || !named.isEmpty
+        let writing = !writingNouns.isDisjoint(with: words)
+        let leads = directionStarts.contains(first) && words.count >= 2
+        // "a", "in", "like" begin remarks as often as directions ("a bug in the code"): alone they
+        // count only when a message was circled.
+        let weak = weakStarts.contains(first)
+        if tone || writing || (leads && (!weak || message)) {
+            return Reading(route: message || writing ? .write : .produce, bare: true)
+        }
+        if message, replyStarts.contains(first) { return Reading(route: .write, bare: true, says: true) }
+        return Reading(route: .question)
+    }
+
+    static func route(_ typed: String, message: Bool = false) -> Route { read(typed, message: message).route }
+
+    /// True when what was typed asks for text to use somewhere, not for an answer to read.
+    static func asksForText(_ typed: String, message: Bool = false) -> Bool {
+        switch route(typed, message: message) {
+        case .write, .produce, .copyPart: true
+        case .question, .copyAll, .copyTable: false
+        }
+    }
+
+    /// What the model is told for a typed request for text (nil for a question, which goes as it
+    /// was typed). `ownText`: the request is about the person's own selected or copied words, not
+    /// about something circled.
+    static func instruction(_ typed: String, message: Bool = false, ownText: Bool = false) -> String? {
+        let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let r = read(t, message: message)
+        let only = "Reply with only the text itself: no explanation, no quotation marks."
+        switch r.route {
+        case .question, .copyAll, .copyTable:
+            return nil
+        case .copyPart:
+            return "Find what they name here and give exactly it, character for character as it is written: “\(t)”. Reply with only that text."
+        case .produce where r.language:
+            return "Translate this as they ask: “\(t)”. Reply with only the translation."
+        case .produce where r.bare && ownText, .write where r.bare && ownText:
+            return "Rewrite their text the way they describe: “\(t)”. Keep the meaning, and the language unless they name another. \(only)"
+        case .produce where r.bare:
+            // Nothing says this is a message to them, and they gave only a manner: most often
+            // it is something to answer.
+            return "They said only how the text should be: “\(t)”. Write the reply they would send to what is shown, that way. Only if what is shown is plainly their own unfinished writing, rewrite it that way instead. \(only)"
+        case .write where r.bare && message:
+            // Plain "write a reply saying…" wording: given the words as a quoted note to follow,
+            // the 9B typed the note itself back.
+            let to = "Write a reply to this message, as the person who received it"
+            let how = "A natural sentence or two to the sender, in the first person, in the language of the message unless another is named, ready to send. Don’t repeat the message back."
+            return r.says ? "\(to), saying: \(t). \(how) \(only)" : "\(to). Make the reply: \(t). \(how) \(only)"
+        case .write where r.bare:
+            return "Write what they describe, about what is here: “\(t)”. Ready to send. \(only)"
+        case .write, .produce:
+            return TextAction.custom(t, producesText: true)
+        }
     }
 }
 
@@ -155,21 +323,25 @@ enum PointerGesture: Equatable {
     }
 }
 
-/// Letting go of ⌥⌘ cancels the overlay, unless the person has already started to circle or click.
+/// What closes the overlay when nobody circles anything.
 ///
-/// The overlay opens while ⌥⌘ is held. If the keys come up before the pointer has moved more than a
-/// few points and before any press, the person changed their mind (or held ⌥⌘ by accident): the
-/// overlay closes at once. Once they move or press, letting go is just their hand relaxing and the
-/// overlay stays for the circle or the click. Any ordinary key press closes it while nothing has
-/// been drawn. Esc always closes it. The 30-second failsafe (OverlayFailsafe) still applies.
+/// The overlay opens while ⌥⌘ is held and stays when the keys are let go: holding two keys while
+/// circling with the other hand was awkward (until 0.4.1, letting go before moving closed it).
+/// Without a selection it closes on Esc, on any ordinary key while nothing is drawn, on ⌥⌘ again,
+/// and by itself when nobody has touched the pointer for `untouched` seconds after it opened
+/// (it was opened by accident). The 30-second failsafe (OverlayFailsafe) still applies.
 struct OverlayExit: Equatable {
-    /// How far the pointer may drift before letting go no longer cancels (points).
+    /// How far the pointer may drift and still count as untouched (points).
     static let slop: CGFloat = 6
+    /// Opened and never touched for this long: it goes away by itself.
+    static let untouched: TimeInterval = 10
 
     let start: CGPoint
     /// When the overlay opened (same clock as key times).
     let shownAt: TimeInterval
-    /// Moved past `slop`, or pressed: letting go no longer cancels.
+    /// How long it may sit untouched (scripted runs shorten it).
+    var untouchedAfter: TimeInterval = OverlayExit.untouched
+    /// Moved past `slop`, or pressed: somebody is using it.
     private(set) var engaged = false
     /// A stroke is in progress or a selection was made: key presses no longer cancel.
     private(set) var drawn = false
@@ -192,11 +364,14 @@ struct OverlayExit: Equatable {
     /// A stroke ended without a selection: the screen is clean again, so keys cancel once more.
     mutating func strokeDiscarded() { drawn = false }
 
-    /// The modifier keys held now. True: close the overlay.
-    func cancels(mods: ChordDetector.Mods) -> Bool {
-        guard !engaged else { return false }
-        return !mods.isSuperset(of: [.option, .command])
+    /// Nobody has moved the pointer or pressed since it opened, `untouchedAfter` seconds ago.
+    /// True: close the overlay.
+    func abandoned(at now: TimeInterval) -> Bool {
+        !engaged && now - shownAt >= untouchedAfter
     }
+
+    /// ⌥⌘ held again while it is open closes it, unless a circle is being drawn.
+    var chordCloses: Bool { !drawn }
 
     /// A key went down at `t` (any key; Esc is handled before this). True: close the overlay.
     func cancels(keyAt t: TimeInterval) -> Bool {

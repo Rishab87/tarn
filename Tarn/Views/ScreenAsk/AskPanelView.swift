@@ -357,7 +357,8 @@ struct AskPanelView: View {
 
     /// The quick bar: the field first, then (with copied text) three options and "more" for it.
     @ViewBuilder private var quickContent: some View {
-        input(placeholder: ctl.useClip ? "Tell Tarn what to do with the copied text…" : "Ask Tarn anything…", large: true)
+        input(placeholder: ctl.onSelection && ctl.useClip ? "Say how to change it, or ask about it…"
+              : ctl.useClip ? "Tell Tarn what to do with the copied text…" : "Ask Tarn anything…", large: true)
         if !ctl.session.messages.isEmpty {
             transcript
         }
@@ -375,7 +376,7 @@ struct AskPanelView: View {
                 Spacer(minLength: 0)
                 // Quiet, not a fourth option: whether the options work on the copied text.
                 Toggle(isOn: $ctl.useClip) {
-                    Text("Copied text · \(ReadText.words(clip)) \(ReadText.words(clip) == 1 ? "word" : "words")")
+                    Text("\(ctl.onSelection ? "Selected text" : "Copied text") · \(ReadText.words(clip)) \(ReadText.words(clip) == 1 ? "word" : "words")")
                 }
                 .toggleStyle(.checkbox)
                 .font(.caption)

@@ -146,7 +146,7 @@ struct ShelfView: View {
                     }
                 }
             }
-            Text("Read on this Mac. One Undo puts every file back.")
+            Text("Drop more to add them. Read on this Mac; one Undo puts every file back.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
