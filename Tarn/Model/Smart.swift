@@ -97,10 +97,8 @@ enum Sense {
     }
 
     /// The options under a circled region: the same three in the same places every time, Reply
-    /// first, and the rest behind "more". Rishab, 4 December 2026: "reply should always be the
-    /// first one, positions shouldn't change… keep it same for now". (0.4.0 ranked them by what
-    /// was circled, see `options`: the box had to wait for the picture to be read, and an option
-    /// was never where it had been.)
+    /// first, and the rest behind "more". (0.4.0 ranked them by what was circled, see `options`:
+    /// the box had to wait for the picture to be read, and an option was never where it had been.)
     static let circleOptions: (primary: [ActChoice], more: [ActChoice]) =
         ([.action(.reply), .action(.summarize), .copyText], [.action(.explain), .action(.translate), .copyCSV])
 

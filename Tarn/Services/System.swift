@@ -123,7 +123,7 @@ final class MemoryWatcher {
 }
 
 /// App updates through Sparkle. The feed URL and public signing key go into Info.plist only in
-/// release builds (docs/DISTRIBUTION.md); builds without them, like local test builds, don't check.
+/// release builds (scripts/release.sh); builds without them, like local test builds, don't check.
 @MainActor
 final class Updater: NSObject, ObservableObject {
     private var controller: SPUStandardUpdaterController?

@@ -20,10 +20,9 @@ Copy text**, with Explain, Translate and Copy CSV behind "…" (`Sense.circleOpt
 at once and waits for nothing.
 
 0.4.0 ranked them by what was circled (`Sense.options`: a message put Reply first, a table Copy
-CSV, another language Translate). That was withdrawn in 0.4.1 after Rishab's first morning with
-it (4 December 2026): the box had to wait for the picture to be read before it could open, and
-when the read was late it opened with a fallback list that had no Reply in it ("reply should
-always be the first one, positions shouldn't change… keep it same for now"). The ranking and
+CSV, another language Translate). That was withdrawn in 0.4.1 after a morning of real use
+(4 December 2026): the box had to wait for the picture to be read before it could open, and
+when the read was late it opened with a fallback list that had no Reply in it. The ranking and
 its tests are still in `Tarn/Model/Smart.swift`, unused.
 
 What was circled is still read behind the box (`Sensing`, with Apple's text and document
@@ -55,9 +54,7 @@ stays on screen.
   the circle allows.
 - At the pointer, as before, only on a display too small for either.
 
-Until 0.4.1 it always opened at the pointer, which after a circle is on the line (Rishab, 4
-December 2026: "the chatbox should be outside the circled area not on the line exactly", and
-"if the whole screen is circled or big chunk of screen then obv inside").
+Until 0.4.1 it always opened at the pointer, which after a circle is on the line.
 
 The box shows three states in one piece of glass: the
 options; one line while Tarn writes ("Fixing…" and the words as they come); one line after

@@ -203,7 +203,7 @@ final class ScreenAskController {
     /// The same words with where each line sits across the picture, by attachment id: in a chat
     /// that tells the person's own messages (right) from the other side's (left).
     @ObservationIgnored private var rowsRead: [String: Task<[ReadText.Row], Never>] = [:]
-    /// The Mac user's first name: it tells their own messages apart in a thread ("Rishab 2:05 PM").
+    /// The Mac user's first name: it tells their own messages apart in a thread ("Sam 2:05 PM").
     /// It goes only to the model on this Mac.
     static let firstName: String? = {
         let first = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
@@ -312,8 +312,7 @@ final class ScreenAskController {
         clipText = clip?.isEmpty == false ? clip : nil
         // What was copied last is offered, not assumed: the box starts as a plain question box,
         // and the person ticks "Copied text" when that is what they mean. (Until 0.4.1 it started
-        // ticked, so whatever was on the clipboard went along. Rishab, 4 December 2026: "in quick
-        // bar by default do not select copied text".)
+        // ticked, so whatever was on the clipboard went along.)
         useClip = false
         let pointer = pointerOverride ?? NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main

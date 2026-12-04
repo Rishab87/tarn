@@ -101,8 +101,7 @@ drop shelf.
   A request that stands by itself ("what is the capital of France", "write an email to my
   landlord about the leak", "a polite email to my landlord") is asked without it. Until 0.4.1
   the copied text went along with every request and the field read "Tell Tarn what to do with
-  the copied text…" (Rishab, 4 December 2026: "not only with copied text but we can ask
-  something else too there"). Text selected on purpose (*Tarn: Ask…*) always goes along.
+  the copied text…". Text selected on purpose (*Tarn: Ask…*) always goes along.
 - **Quick bar**: a global shortcut (Settings → Screen, default ⌥Space; also ⌃Space, ⌥⌘Space,
   ⇧⌘Space) opens the same box with no picture, in the upper third of the screen the pointer is on.
   With text on the clipboard it offers it ("Copied text · N words", a checkbox, unticked when
@@ -282,16 +281,16 @@ the panel opens, the old menu does not. macOS 26 keeps the ordinary menu.
 
 ### What the model is told, and why (4 December 2026)
 
-Rishab's first morning with 0.4.1's test build turned up two failures of the core actions, both
-on the 9B:
+The first morning of real use with 0.4.1's test build turned up two failures of the core
+actions, both on the 9B:
 
-1. He circled a 476-word paragraph and chose Reply. Tarn typed "Got it — thanks for clarifying.
+1. A 476-word paragraph was circled and Reply chosen. Tarn typed "Got it — thanks for clarifying.
    I'll keep the reply concise, natural, and in your voice. Ready when you are."
-2. He selected his own message about that (which quoted the line above) and chose Friendlier.
-   Tarn returned only the quoted line; his own words were gone.
+2. A message about that (which quoted the line above) was selected and Friendlier chosen.
+   Tarn returned only the quoted line; the writer's own words were gone.
 
 **A big circle reaches the model unreadable.** The crop is downscaled to 1,024 pixels on its
-longer side (`Attachments.maxImageSide`). His 2,940 × 1,580 circle went as 1,024 × 551: letters
+longer side (`Attachments.maxImageSide`). The 2,940 × 1,580 circle went as 1,024 × 551: letters
 a few pixels tall. With nothing it could read, the model answered the instruction itself. Now
 `ReadText.shrunkPastReading` marks a crop that is sent at under 0.7 of its size, and the words
 Apple's recogniser read in it go along as an attachment named as the exact words
@@ -326,17 +325,17 @@ has been rescheduled"). Numbers stopped being invented with the placeholder line
 against 2 of 3 before it). It is a draft to read before sending.
 
 **A rewrite gets the text first** (`TextAction.rewrite`). The request used to be the instruction
-followed by the text as an attachment. Measured on his message, three tries each, old layout
+followed by the text as an attachment. Measured on that message, three tries each, old layout
 against "the text in `<message>` tags, then the task, then: say everything the user says, a
 quotation stays a quotation, don't reply to the message":
 
 | | Old (instruction, then text) | New (text, then task) |
 |---|---|---|
-| His message, Friendlier and Shorter: the writer's own words kept | 0 of 12 | 12 of 12 |
-| His message and an ordinary one, four actions each: everything kept | not run | 24 of 24 |
+| That message, Friendlier and Shorter: the writer's own words kept | 0 of 12 | 12 of 12 |
+| That message and an ordinary one, four actions each: everything kept | not run | 24 of 24 |
 | The same 24: kept and changed as asked | not run | 21 of 24 |
 
-The three misses are Shorter on his message (a run-on with a long quotation in it): nothing is
+The three misses are Shorter on that message (a run-on with a long quotation in it): nothing is
 lost, but it comes back the same length. A longer warning in front of the old layout made it
 worse (it then answered, or added a lead-in). Lower temperature and no presence penalty changed
 nothing (18 of 24 either way with an earlier wording), so sampling is left as the model's.
@@ -359,7 +358,6 @@ Not measured: other model sizes (2B, 4B, the larger ones) with the new wording.
 
 ### Replies on real screens (4 December 2026)
 
-Rishab: "test urself not on basic msgs but to real whatsapp replies n everything mails n all".
 The clean fixtures had hidden most of what goes wrong. `build/reply-eval/gen.py` (local, not in
 the repo; it needs `uv` and Playwright) draws 24 screens the way the apps look, with both sides
 of a conversation: WhatsApp one-to-one in Hinglish, a mother, a landlord, a group chat, a
@@ -403,8 +401,8 @@ say ("The details will follow"). Both are fixed by typing the fact, which now wo
 
 `OverlayExit` (pure). Until 0.4.1, letting go of ⌥ or ⌘ before the pointer had moved 6 points
 closed the overlay at once. That passed every scripted check, because the script held the keys;
-with real hands it meant holding two keys while circling with the other hand, and Rishab's first
-real use of it (3 December 2026, 0.4.0) was "i have to hold while circling which is difficult".
+with real hands it meant holding two keys while circling with the other hand, which the first
+real use of it (3 December 2026, 0.4.0) showed to be difficult.
 Now the keys only open it:
 
 - It opens even if ⌥⌘ came up while the screen was being captured, and stays when they come up.
