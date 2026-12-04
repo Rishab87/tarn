@@ -4,8 +4,10 @@ import {EASE, FPS, SERIF, UI, W, mix, prog, show, track} from './lib';
 import {Cursor, Icon, Keycap, Option, TEAL, Tick, glass} from './ui';
 
 /** Day, 7.3 to 22 s. Hold ⌥⌘ and circle a message: the loop you drew becomes Tarn's options,
-    Reply becomes the reply, typed. Then the same box over other things: it offers what fits.
-    Every option shown is what the app really offers for that kind of thing (Sense.options). */
+    Reply becomes the reply, typed. Then the other way in: say what you want in the box.
+    The options are the three the app always offers after a circle (Sense.circleOptions), and
+    each thing said is one the app sorts as shown (ActIntent): a tone is a reply in it, a
+    language a translation, "copy it" the Copy text button. */
 
 const CARD = {x: 510, y: 250, w: 900, h: 392};
 const SEL = {x: 536, y: 366, w: 848, h: 256, r: 28};          // what the loop snaps to
@@ -23,10 +25,12 @@ const LOOP_D = 'M' + LOOP.map(p => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join
 
 const REPLY = 'No problem! Friday at 11 works for me.'.split(' ');
 
-const VARIANTS = [
-  {from: 17.8, to: 19.1, options: [['translate', 'Translate'], ['reply', 'Reply'], ['explain', 'Explain']]},
-  {from: 19.1, to: 20.4, options: [['table', 'Copy CSV'], ['explain', 'Explain'], ['copy', 'Copy text']]},
-  {from: 20.4, to: 21.75, options: [['fix', 'Fix'], ['shorter', 'Shorter'], ['more', 'Continue']]},
+// What can be typed instead of picking, each over the kind of thing it suits and lit in turn:
+// a message in another language, a receipt, a draft of one's own.
+const SAID: {from: number; to: number; icon: string; label: string}[] = [
+  {from: 17.8, to: 19.1, icon: 'translate', label: '“in English”'},
+  {from: 19.1, to: 20.4, icon: 'copy', label: '“copy it”'},
+  {from: 20.4, to: 21.75, icon: 'wand', label: '“friendlier”'},
 ];
 
 const Head: React.FC<{initial: string; name: string; note: string; tint: string}> = ({initial, name, note, tint}) => (
@@ -88,7 +92,7 @@ export const Day: React.FC = () => {
       </div>
 
       <div style={{position: 'absolute', left: 0, top: 96 - 45, width: W, textAlign: 'center', font: `400 76px/1.2 ${SERIF}`, letterSpacing: '-0.02em', color: '#fff',
-                   textShadow: '0 2px 30px rgba(20,60,120,0.35)', ...show(frame, 17.35, 21.85, {enter: 0.6, exit: 0.4})}}>it offers what fits.</div>
+                   textShadow: '0 2px 30px rgba(20,60,120,0.35)', ...show(frame, 17.35, 21.85, {enter: 0.6, exit: 0.4})}}>or just say what you want.</div>
 
       <div style={stage}>
       {/* the thing on screen that gets circled */}
@@ -100,11 +104,11 @@ export const Day: React.FC = () => {
             <div style={{marginTop: 14}}>Thanks, Sam</div>
           </div>
         </div>
-        <div style={{position: 'absolute', inset: '44px 48px', ...show(frame, VARIANTS[0].from, VARIANTS[0].to, {enter: 0.35, exit: 0.22, lift: 0})}}>
+        <div style={{position: 'absolute', inset: '44px 48px', ...show(frame, SAID[0].from, SAID[0].to, {enter: 0.35, exit: 0.22, lift: 0})}}>
           <Head initial="C" name="Camille" note="09:14" tint="#e2788f" />
           <div style={{marginTop: 34, font: `400 40px/60px ${UI}`}}>Rendez-vous demain à 9 h devant la gare.<br />N’oublie pas les billets !</div>
         </div>
-        <div style={{position: 'absolute', inset: '44px 48px', ...show(frame, VARIANTS[1].from, VARIANTS[1].to, {enter: 0.35, exit: 0.22, lift: 0})}}>
+        <div style={{position: 'absolute', inset: '44px 48px', ...show(frame, SAID[1].from, SAID[1].to, {enter: 0.35, exit: 0.22, lift: 0})}}>
           <div style={{display: 'flex', alignItems: 'center', gap: 16, height: 64, font: `600 34px ${UI}`}}><Icon name="table" size={40} />Corner Cafe<span style={{font: `400 28px ${UI}`, opacity: 0.5}}>receipt.png</span></div>
           <div style={{marginTop: 30, font: `400 38px/58px ${UI}`, fontVariantNumeric: 'tabular-nums'}}>
             {[['Flat white', '2', '7.00'], ['Banana bread', '1', '4.50'], ['Total', '', '11.50']].map(r => (
@@ -114,7 +118,7 @@ export const Day: React.FC = () => {
             ))}
           </div>
         </div>
-        <div style={{position: 'absolute', inset: '44px 48px', ...show(frame, VARIANTS[2].from, VARIANTS[2].to + 0.2, {enter: 0.35, exit: 0.22, lift: 0})}}>
+        <div style={{position: 'absolute', inset: '44px 48px', ...show(frame, SAID[2].from, SAID[2].to + 0.2, {enter: 0.35, exit: 0.22, lift: 0})}}>
           <div style={{display: 'flex', alignItems: 'center', gap: 16, height: 64, font: `600 34px ${UI}`}}>Draft<span style={{font: `400 28px ${UI}`, opacity: 0.5}}>to Priya</span></div>
           <div style={{marginTop: 30, font: `400 38px/58px ${UI}`}}>
             hey priya, thanks for lending me the ladder.<br />i will bring it back on saturday if thats ok
@@ -127,7 +131,7 @@ export const Day: React.FC = () => {
       <svg width={W} height={1080} style={{position: 'absolute', overflow: 'visible', filter: `drop-shadow(0 0 14px ${TEAL})`}}>
         <path d={LOOP_D} fill="none" stroke={TEAL} strokeWidth={6} strokeLinecap="round" pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw}
           opacity={(draw > 0 ? 1 : 0) * (1 - snap)} />
-        {VARIANTS.slice(0, 2).map(v => (
+        {SAID.slice(0, 2).map(v => (
           <rect key={v.from} x={SEL.x} y={SEL.y + 6} width={SEL.w} height={SEL.h - 40} rx={SEL.r} fill="none" stroke={TEAL} strokeWidth={5}
             opacity={prog(frame, v.from + 0.1, v.from + 0.4) * (1 - prog(frame, v.to - 0.25, v.to))} />
         ))}
@@ -157,15 +161,15 @@ export const Day: React.FC = () => {
         </div>
       </div>
 
-      {/* the same box over other things */}
+      {/* the same box, told in words */}
       <div style={{position: 'absolute', left: BAR.x, top: BAR.y, width: BAR.w, height: BAR.h, borderRadius: BAR.r, ...glass(0.7),
                    ...show(frame, 17.9, 21.9, {enter: 0.4, exit: 0.3, lift: 14})}} />
-      {VARIANTS.map(v => (
-        <div key={v.from} style={{position: 'absolute', left: BAR.x, top: BAR.y, width: BAR.w, height: BAR.h, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#f4f1ea',
-                                  ...show(frame, v.from + 0.18, v.to + 0.1, {enter: 0.35, exit: 0.2, lift: 14, blur: 8})}}>
-          {v.options.map(([icon, label], i) => <Option key={label} icon={icon} label={label} lit={i === 0 ? 1 : 0} />)}
-        </div>
-      ))}
+      <div style={{position: 'absolute', left: BAR.x, top: BAR.y, width: BAR.w, height: BAR.h, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#f4f1ea',
+                   ...show(frame, 18.0, 21.85, {enter: 0.35, exit: 0.25, lift: 14, blur: 8})}}>
+        {SAID.map(v => (
+          <Option key={v.label} icon={v.icon} label={v.label} size={29} lit={prog(frame, v.from + 0.15, v.from + 0.43, EASE.soft) * (1 - prog(frame, v.to - 0.05, v.to + 0.22, EASE.soft))} />
+        ))}
+      </div>
 
       <Cursor x={drawing ? tip[0] : cx} y={drawing ? tip[1] : cy} press={click} opacity={cursorOn} />
       </div>
