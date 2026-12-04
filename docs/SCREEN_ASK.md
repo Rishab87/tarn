@@ -66,11 +66,18 @@ drop shelf. The lists below are what is offered when nothing more specific fits:
   "Yes Priya, but could we try 12 instead?". Measured on the mail fixture (9B, M5 MacBook Air):
   a tone reply typed in 3.1 to 3.9 s, "copy the email address" 2.0 s, "in Hindi" 7.9 s,
   "copy" 0.16 s, "copy as csv" on the 5 × 5 sheet instant.
-- **The outline** (`SelectionMark`). What was circled stays outlined, in a see-through window
-  that lets every click through, while the box is open on it. It goes the moment a result is
-  ready, before Tarn types or copies it (`unmark`), and when the box closes. After a question it
-  stays for the next one, until Esc, a click anywhere but on the box or the circled part, or a
-  switch to another app. Captures leave its window out.
+- **The shade and the outline** (`SelectionMark`). While the box is open on something circled,
+  the rest of that display is 34% darker and the circled part keeps its outline, in a
+  see-through window over the live screen that lets every click through (the paused screen
+  itself has gone; it used 46% for the moment after a circle). The window is one level above
+  the status bar, so the Dock and the menu bar dim too, and Tarn's box is one level above that
+  (`AskPanel.front`), so it never dims. It goes the moment a result is ready, before Tarn types
+  or copies it (`unmark`), and when the box closes. After a question it stays for the next one,
+  until Esc, a click anywhere but on the box or the circled part, a switch to another app or
+  another Space. A darkened screen must never be left behind: once a second the mark asks
+  whether the box is still up (`stillWanted`) and takes itself down if not. Captures leave its
+  window out. Scripted runs keep it behind the person's windows and draw no shade;
+  `-TarnScreenAskShadeShot YES` draws it off screen over the fixture instead (`shots/shade.png`).
 - **A table is two filled columns** (`Sense.isGrid`). Apple's document recognition returned an
   email as six rows by two with the second column empty, so the email was offered Copy CSV first
   and Reply sat behind "more" (found 4 December 2026 on the mail fixture). A table now needs two
@@ -342,6 +349,15 @@ forward, for a recording.
 **Unit tests and the real profile:** `xcodebuild test` launches Tarn.app as the test host, which
 boots against `~/Library/Application Support/Tarn` unless told otherwise. Pass a scratch profile:
 `TEST_RUNNER_TARN_DATA_DIR=<dir> TEST_RUNNER_TARN_MODELS_DIR=<dir> xcodebuild test …`.
+
+**Unit tests and the Documents folder:** when the repo is under `~/Documents`, build the tests
+somewhere else (`-derivedDataPath /tmp/…`). The test host is Tarn.app; from a build folder inside
+Documents, macOS asks "Tarn would like to access files in your Documents folder" on every run
+(each rebuild is a new ad-hoc signature) and the host waits inside dyld until someone answers:
+unanswered, xcodebuild reports "The test runner hung before establishing connection" after five
+minutes. `PortableRuleTests.swiftAndReferenceAgree` and `LocalOnlyTests.onlyKnownServers` read
+files from the repo and raise the same dialog wherever the build is; skip them with
+`-skip-testing:` unless their inputs changed.
 
 A batch item is `{"id", "image", "question", "select": [x, y, w, h], "scale", "followUp", "action"}`.
 `select` is in points (pixels ÷ `scale`, default 2). The script holds the heavy-model lock if

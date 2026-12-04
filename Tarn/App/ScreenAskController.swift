@@ -178,8 +178,9 @@ final class ScreenAskController {
     @ObservationIgnored private var exit: OverlayExit?
     /// Scripted runs: how long the overlay may sit untouched, in place of 10 seconds.
     @ObservationIgnored var untouchedOverride: TimeInterval?
-    /// The outline that stays round what was circled while the box is open on it. It goes once
-    /// the result is typed or copied; after a question it stays, for the next one.
+    /// What was circled stays outlined, and the rest of the display a little darker, while the
+    /// box is open on it. It goes the moment a result is ready; after a question it stays, for
+    /// the next one.
     @ObservationIgnored let mark = SelectionMark()
     @ObservationIgnored private var exitTimer: Timer?
     /// The overlay was opened by holding ⌥⌘ (not the menu), so letting go of the keys counts.
@@ -258,6 +259,11 @@ final class ScreenAskController {
             Task { await self?.begin(mode, viaChord: true) }
         }
         hotKey.onPress = { [weak self] in self?.openQuickBar() }
+        // The darkened screen belongs to the box: if the box has gone by any path, so does it.
+        mark.stillWanted = { [weak self] in self?.panel?.isVisible == true }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.quietWindows == false { self?.mark.hide() } }
+        }
         // The outline belongs to the app it was drawn over: switching to another app takes it away.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
@@ -815,6 +821,7 @@ final class ScreenAskController {
             p.level = .normal
             p.orderBack(nil)
         } else {
+            p.level = AskPanel.front
             p.orderFrontRegardless()
             if takeFocus { p.makeKey() }
         }
@@ -1671,6 +1678,14 @@ extension ScreenAskController {
         _ = await until(3) { self.panel?.isVisible == true }
         try? await Task.sleep(for: .seconds(0.7))
         logOptions(log)
+        // -TarnScreenAskShadeShot YES: the darkened display round the circle, drawn off screen
+        // over the fixture, with where the box sits (shots/shade.png).
+        if d.bool(forKey: "TarnScreenAskShadeShot"), let data = SelectionMark.picture(of: mark.rect, over: frame.image, frame: frame.screenFrame) {
+            let dir = Paths.data.appendingPathComponent("shots", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: dir.appendingPathComponent("shade.png"))
+            log("SHOT shade mark=\(NSStringFromRect(mark.rect)) box=\(boxFrame.map { NSStringFromRect($0) } ?? "-")")
+        }
         // -TarnScreenAskRefine YES: also what the careful read made of it, once it has landed.
         if d.bool(forKey: "TarnScreenAskRefine") {
             try? await Task.sleep(for: .seconds(3))

@@ -3,6 +3,28 @@ import Foundation
 import Testing
 @testable import Tarn
 
+@Suite("The shade round what was circled")
+struct SelectionMarkTests {
+    /// The circled part, given in screen coordinates (y upwards, the main display's corner as the
+    /// origin), lands in the right place in the shade's own window on any display.
+    @Test func theBrightPartIsWhereTheCircleWas() {
+        let main = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        #expect(SelectionMark.hole(CGRect(x: 300, y: 456, width: 500, height: 200), in: main) == CGRect(x: 300, y: 300, width: 500, height: 200))
+        // A second display to the left and higher up.
+        let left = CGRect(x: -1920, y: 200, width: 1920, height: 1080)
+        #expect(SelectionMark.hole(CGRect(x: -1820, y: 1080, width: 400, height: 100), in: left) == CGRect(x: 100, y: 100, width: 400, height: 100))
+    }
+
+    /// The box is above the shade, and the shade above the Dock and the menu bar, so the whole
+    /// display dims evenly and the box never does.
+    @MainActor @Test func theBoxSitsAboveTheShade() {
+        #expect(AskPanel.front.rawValue > SelectionMark.level.rawValue)
+        #expect(SelectionMark.level.rawValue > NSWindow.Level.mainMenu.rawValue)
+        #expect(SelectionMark.level.rawValue < NSWindow.Level.popUpMenu.rawValue)
+        #expect(SelectionMark.dim > 0.2 && SelectionMark.dim < 0.5)
+    }
+}
+
 @Suite("What counts as a table")
 struct GridTests {
     @Test func aColumnOfParagraphsIsNotATable() {

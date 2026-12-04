@@ -8,11 +8,14 @@ import SwiftUI
 /// between its sizes without the window resizing, and its shadow is never cut off.
 final class AskPanel: NSPanel {
     var onEscape: (() -> Void)?
+    /// Above the shade that darkens the display round what was circled (SelectionMark), which is
+    /// itself above the Dock and the menu bar.
+    static let front = NSWindow.Level(rawValue: SelectionMark.level.rawValue + 1)
 
     init() {
         super.init(contentRect: CGRect(origin: .zero, size: PanelPlacement.canvas), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
-        level = .floating
+        level = Self.front
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear

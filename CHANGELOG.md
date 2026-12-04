@@ -17,7 +17,7 @@ Hold **⌥⌘** for a moment and circle something. You can let go of the keys as
 | A text box you clicked in | Fix, Shorter, Continue |
 
 - Tarn works this out on your Mac with Apple's text recognition, with no AI, from a quick first look that takes 0.1 to 0.2 seconds. A careful read follows for the text itself and no longer holds the box up.
-- What you circled stays outlined while the box is open on it. The outline goes the moment a result is ready, before Tarn types or copies it. After a question it stays, for the next one, until Esc or a click somewhere else.
+- What you circled stays lit and outlined while the box is open on it, and the rest of that display goes a little darker, as it did on the paused screen. You can still click and scroll through it. It lifts the moment a result is ready, before Tarn types or copies it. After a question it stays, for the next one, until Esc or a click somewhere else.
 - **Copy CSV** is new: a circled table lands on your clipboard as rows and columns, ready for Numbers or Excel. A 5 × 5 table took 34 milliseconds.
 - The box is smaller: just the options at first, one line while Tarn writes, one line when it is done. Start typing to ask something else. It grows only when there is an answer to read.
 
@@ -114,7 +114,7 @@ Everything above is on from the start. Settings → General has one folded **Sho
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 480 automated tests cover this release.
+- 482 automated tests cover this release.
 
 ## Fixed since 0.4.0
 
