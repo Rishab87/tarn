@@ -277,6 +277,60 @@ It lists the same entries (`MenuBarMenu.entries`), closes on a click anywhere el
 and hangs centred under the icon. Checked by hand on 2 December 2026 over a full-screen app:
 the panel opens, the old menu does not. macOS 26 keeps the ordinary menu.
 
+### What the model is told, and why (4 December 2026)
+
+Rishab's first morning with 0.4.1's test build turned up two failures of the core actions, both
+on the 9B:
+
+1. He circled a 476-word paragraph and chose Reply. Tarn typed "Got it — thanks for clarifying.
+   I'll keep the reply concise, natural, and in your voice. Ready when you are."
+2. He selected his own message about that (which quoted the line above) and chose Friendlier.
+   Tarn returned only the quoted line; his own words were gone.
+
+**A big circle reaches the model unreadable.** The crop is downscaled to 1,024 pixels on its
+longer side (`Attachments.maxImageSide`). His 2,940 × 1,580 circle went as 1,024 × 551: letters
+a few pixels tall. With nothing it could read, the model answered the instruction itself. Now
+`ReadText.shrunkPastReading` marks a crop that is sent at under 0.7 of its size, and the words
+Apple's recogniser read in it go along as an attachment named as the exact words
+(`attachReadText`; the answer waits for that read). A readable picture still goes alone, as
+measured on 1 December ("read the text first?"), unless it holds 120 words or more.
+
+**Reply** no longer says "keep it short" (`TextAction.replyWording`): it says who writes to whom
+(as the user, to the sender, never to the user or about the instructions), that every question
+or request gets an answer, and that the length follows the message.
+
+**A rewrite gets the text first** (`TextAction.rewrite`). The request used to be the instruction
+followed by the text as an attachment. Measured on his message, three tries each, old layout
+against "the text in `<message>` tags, then the task, then: say everything the user says, a
+quotation stays a quotation, don't reply to the message":
+
+| | Old (instruction, then text) | New (text, then task) |
+|---|---|---|
+| His message, Friendlier and Shorter: the writer's own words kept | 0 of 12 | 12 of 12 |
+| His message and an ordinary one, four actions each: everything kept | not run | 24 of 24 |
+| The same 24: kept and changed as asked | not run | 21 of 24 |
+
+The three misses are Shorter on his message (a run-on with a long quotation in it): nothing is
+lost, but it comes back the same length. A longer warning in front of the old layout made it
+worse (it then answered, or added a lead-in). Lower temperature and no presence penalty changed
+nothing (18 of 24 either way with an earlier wording), so sampling is left as the model's.
+Used by the selection box and the quick bar on copied text, Fix/Shorter/… at a click, and the
+Services menu.
+
+Through the app afterwards (9B, M5 MacBook Air, typing faked):
+
+| | Result | Time |
+|---|---|---|
+| Reply to a 280-word email with four asks (a full-width circle) | An answer to each ask, placeholders where only he knows | 10.7 s |
+| Reply to a long status update | A sensible answer to it, as him | 7.8 s |
+| Reply to a short email, and to a chat message | One to three sentences | 4.1 s, 3.9 s |
+| Summarize the long status update | Five bullet points | 9.5 s |
+| Summarize the long email | One sentence with all four asks | 7.3 s |
+| Explain a certificate warning | Three sentences | 6.4 s |
+| Fix in a text box ("thx… teh ladder") | Corrected, typed over it | 1.4 s |
+
+Not measured: other model sizes (2B, 4B, the larger ones) with the new wording.
+
 ### What closes the overlay
 
 `OverlayExit` (pure). Until 0.4.1, letting go of ⌥ or ⌘ before the pointer had moved 6 points

@@ -584,6 +584,53 @@ struct ActRequestTests {
         for t in alone { #expect(!ActIntent.refersToText(t), "\(t)") }
     }
 
+    /// A big circle is shrunk until the model can't read it, so the words the Mac read go along.
+    @Test func theWordsGoAlongWhenThePictureCannotBeRead() {
+        // What happened on 4 December 2026: 2,940 × 1,580 pixels sent as 1,024 × 551.
+        #expect(ReadText.shrunkPastReading(pixels: CGSize(width: 2940, height: 1580)))
+        // A message-sized circle is sent whole, or nearly: the picture is enough.
+        #expect(!ReadText.shrunkPastReading(pixels: CGSize(width: 1000, height: 600)))
+        #expect(!ReadText.shrunkPastReading(pixels: CGSize(width: 1400, height: 800)))
+        #expect(ReadText.shrunkPastReading(pixels: CGSize(width: 600, height: 1800)))
+        let few = "Could we move our meeting to Friday at 11 instead?"
+        let many = Array(repeating: "word", count: 130).joined(separator: " ")
+        #expect(!ReadText.goesAlong(few, shrunk: false))
+        #expect(ReadText.goesAlong(few, shrunk: true))
+        #expect(ReadText.goesAlong(many, shrunk: false))
+        // A label is never worth sending.
+        #expect(!ReadText.goesAlong("Save", shrunk: true))
+    }
+
+    /// The wording that keeps a reply a reply and a rewrite a rewrite (each line answers a
+    /// failure seen with the 9B on 4 December 2026).
+    @Test func repliesAndRewritesAreAskedForPlainly() {
+        let reply = TextAction.reply.instruction()
+        #expect(reply.contains("as the user") && reply.contains("never to the user"))
+        #expect(reply.contains("one line to a short message") && reply.contains("a few sentences to a long one"))
+        #expect(!reply.lowercased().contains("keep it short"))
+        // A change to text that is handed over: the text first, in tags, then the task, then
+        // the rule that everything said stays and the text is not answered (measured order).
+        let said = "hey can u send the report by tmrw"
+        for a in [TextAction.fix, .shorter, .longer, .formal, .friendly, .translate] {
+            let r = TextAction.rewrite(a, of: said)
+            #expect(r.hasPrefix("The user wrote this message") && r.contains("<message>\n\(said)\n</message>"), "\(a)")
+            let task = r.components(separatedBy: "</message>").last ?? ""
+            #expect(task.contains("Don’t reply to the message") && task.contains("Give only"), "\(a)")
+            #expect(!task.contains(said), "\(a)")
+        }
+        for a in [TextAction.shorter, .longer, .formal, .friendly] { #expect(TextAction.rewrite(a, of: said).hasSuffix(TextAction.keepAll), "\(a)") }
+        #expect(TextAction.keepAll.contains("Say everything the user says") && TextAction.keepAll.contains("stay a quotation"))
+        #expect(TextAction.rewrite(.fix, of: said).contains("writing shortened words out in full"))
+        let own = TextAction.rewrite(as: "like a pirate", of: said)
+        #expect(own.contains("<message>") && own.contains("the way they describe: “like a pirate”") && own.hasSuffix(TextAction.keepAll))
+        // The tags never reach the person's app.
+        #expect(DeliveredText.clean("<message>\nHello there.\n</message>") == "Hello there.")
+        #expect(TextServices.clean("<message>Hello there.</message>") == "Hello there.")
+        // A summary and an explanation are sized to what is there.
+        #expect(TextAction.summarize.instruction().contains("Match the length"))
+        #expect(TextAction.friendly.instruction().contains("about the same length"))
+    }
+
     @Test func theModelIsToldWhatKindOfTextIsWanted() {
         // A question goes as it was typed.
         #expect(ActIntent.instruction("what is this") == nil)
@@ -598,7 +645,7 @@ struct ActRequestTests {
         #expect(open.contains("the reply they would send") && open.contains("their own unfinished writing") && open.contains("“more formal”"))
         // On the person's own selected words it is a rewrite of them.
         let own = ActIntent.instruction("friendlier", ownText: true) ?? ""
-        #expect(own.hasPrefix("Rewrite their text") && own.contains("“friendlier”"))
+        #expect(own.hasPrefix("Rewrite the attached text") && own.contains("“friendlier”"))
         #expect((ActIntent.instruction("in hindi") ?? "").hasPrefix("Translate this"))
         #expect((ActIntent.instruction("copy the phone number") ?? "").contains("character for character"))
         // A request with its own verb goes as it was typed, with the "only the text" ending.

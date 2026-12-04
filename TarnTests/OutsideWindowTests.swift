@@ -235,8 +235,9 @@ struct TextServicesTests {
         #expect(shown.isEmpty)
         // The answer, without the model's stray whitespace, inside the selection's own.
         #expect(b.string(forType: .string) == "\n  I have attached the report.  \n")
-        #expect(seen.instruction == TextAction.fix.instruction())
-        #expect(seen.text == "i has attach the reprot")
+        // The text is inside the request, first, and the task after it (TextAction.rewrite).
+        #expect(seen.instruction == TextAction.rewrite(.fix, of: "i has attach the reprot"))
+        #expect(seen.text.isEmpty)
         #expect(seen.maxTokens == 256)
     }
 
@@ -247,7 +248,7 @@ struct TextServicesTests {
             let b = board("Some text.")
             defer { b.releaseGlobally() }
             #expect(await callAsAppKitDoes(services, b, key) == nil)
-            #expect(seen.instruction == action.instruction(), "\(key)")
+            #expect(seen.instruction == TextAction.rewrite(action, of: "Some text."), "\(key)")
         }
     }
 

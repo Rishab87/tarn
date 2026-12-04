@@ -296,7 +296,8 @@ enum ActIntent {
         case .produce where r.language:
             return "Translate this as they ask: “\(t)”. Reply with only the translation."
         case .produce where r.bare && ownText, .write where r.bare && ownText:
-            return "Rewrite their text the way they describe: “\(t)”. Keep the meaning, and the language unless they name another. \(only)"
+            // With the text itself at hand the box sends TextAction.rewrite(as:of:) instead.
+            return "Rewrite the attached text the way they describe: “\(t)”. Keep everything it says, and the language unless they name another. \(only)"
         case .produce where r.bare:
             // Nothing says this is a message to them, and they gave only a manner: most often
             // it is something to answer.
@@ -305,7 +306,7 @@ enum ActIntent {
             // Plain "write a reply saying…" wording: given the words as a quoted note to follow,
             // the 9B typed the note itself back.
             let to = "Write a reply to this message, as the person who received it"
-            let how = "A natural sentence or two to the sender, in the first person, in the language of the message unless another is named, ready to send. Don’t repeat the message back."
+            let how = "Write to the sender, in the first person, as long as a person would write back (a line to a short message, a few sentences to a long one), in the language of the message unless another is named, ready to send. Don’t repeat the message back, and never write to the user or about these instructions."
             return r.says ? "\(to), saying: \(t). \(how) \(only)" : "\(to). Make the reply: \(t). \(how) \(only)"
         case .write where r.bare:
             return "Write what they describe, about what is here: “\(t)”. Ready to send. \(only)"
@@ -334,6 +335,27 @@ enum ReadText {
     static func forModel(_ text: String) -> String {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.count > maxChars ? String(t.prefix(maxChars)) + "\n[…]" : t
+    }
+
+    /// A circled picture reaches the model at most `sentSide` pixels on its longer side. Words
+    /// survive that when the circle is small. A large one is shrunk until its letters are a few
+    /// pixels tall, and the model, unable to read them, makes something up: a 476-word paragraph
+    /// circled at 2,940 pixels wide went as 1,024 × 551 and came back as a reply to nothing
+    /// (4 December 2026). True when the picture is shrunk to under `legibleScale` of its size.
+    static func shrunkPastReading(pixels: CGSize, sentSide: CGFloat = 1024) -> Bool {
+        let longer = max(pixels.width, pixels.height)
+        return longer > 0 && sentSide / longer < legibleScale
+    }
+    static let legibleScale: CGFloat = 0.7
+    /// From this many words on, the words go along even with a picture that is readable: long
+    /// text read from pixels loses lines.
+    static let manyWords = 120
+
+    /// True when the words the Mac read in a circled picture should go to the model with it:
+    /// the picture can no longer be read, or there is a lot of text. For a small circle the
+    /// picture alone was measured to be better (docs/SCREEN_ASK.md, "read the text first?").
+    static func goesAlong(_ text: String, shrunk: Bool) -> Bool {
+        meaningful(text) && (shrunk || words(text) >= manyWords)
     }
 
     /// A short preview for the "Copied" confirmation: the first few lines, each cut short.

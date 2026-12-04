@@ -34,6 +34,13 @@ Start typing under the options. Tarn sorts what you typed by plain rules, with n
 - The quick bar (⌥Space) takes any question, whatever is on your clipboard. The text you last copied is used only when what you type is about it ("fix this", "shorter", "in Hindi", "what does this mean"); anything else is asked on its own. Before, the copied text went along with every request.
 - On a circled email (9B, M5 MacBook Air): a reply in a tone was typed 3.1 to 3.9 seconds after Return, "copy the email address" took 2.0 seconds, and "copy" 0.16 seconds.
 
+## Replies, summaries and rewrites that hold up
+
+- **A reply answers the message, at the length it calls for.** One line to a short note; a few sentences, with an answer to each thing asked, to a long email. Where the answer depends on something only you know, it leaves a short [placeholder]. Before, every reply was told to be short.
+- **A big circle is read properly.** A circled picture reaches the AI at no more than 1,024 pixels across, so a long paragraph arrived unreadable and the reply was made up. The words your Mac reads in it now go along. A 280-word email with four asks got an answer to each of them in 10.7 seconds; a short email, in 4.1.
+- **Rewrites keep everything you wrote.** Fix, Shorter, More formal, Friendlier and Translate could come back as only a sentence your text was quoting. On such a message the old wording lost the writer's own words in 12 tries out of 12; the new one kept them in 24 out of 24.
+- **Summaries and explanations are sized to what is there**: a sentence or two for something short, up to six bullet points for something long.
+
 ## Right-click: Tarn: Ask…
 
 Select text in any app, right-click, Services → **Tarn: Ask…**. The box opens at your pointer on that text. Say how to change it ("more formal", "in Hindi", "fix the grammar") and Tarn types the new version over your selection; ask about it and the answer is in the box.
@@ -111,7 +118,7 @@ Everything above is on from the start. Settings → General has one folded **Sho
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 485 automated tests cover this release.
+- 487 automated tests cover this release.
 
 ## Fixed since 0.4.0
 

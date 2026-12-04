@@ -56,28 +56,82 @@ enum TextAction: String, CaseIterable, Identifiable {
         let otherwise = otherwise ?? TextAction.secondLanguage(after: language)
         return switch self {
         case .explain:
-            "Explain what this is and what it means. Be brief and concrete."
+            "Explain what this is and what it means, to someone seeing it for the first time. Two to five sentences: enough to understand it and no more. Be concrete, and say only what is there."
         case .summarize:
-            "Summarize this in a few short bullet points. Keep names, numbers and dates exact."
+            "Summarize this. Match the length to what is there: one or two sentences for something short, three to six short bullet points for something long. Start with the main point. Keep names, numbers and dates exact, and add nothing that isn’t there."
         case .translate:
-            "Translate this into \(language). If it is already in \(language), translate it into \(otherwise) instead. Reply with only the translation."
+            "Translate this into \(language). If it is already in \(language), translate it into \(otherwise) instead. Translate all of it and nothing else. Reply with only the translation."
         case .reply:
-            "Write a reply to this message, in the language it is written in, in the first person, ready to send. Keep it short and natural. Reply with only the reply itself: no explanation, no quotation marks."
+            TextAction.replyWording
         case .table:
             "Extract the table as tab-separated values: one row per line, cells separated by a single tab, the header row first. Reply with only the rows."
         case .fix:
-            "Correct the spelling, grammar and punctuation. Keep the wording, the tone and the language. Reply with only the corrected text."
+            "Correct the spelling, grammar and punctuation of all of it. Keep the wording, the tone, the language and the length. Reply with only the corrected text."
         case .shorter:
-            "Rewrite this to be shorter and clearer. Keep the meaning, the tone and the language. Reply with only the rewritten text."
+"Rewrite it to be shorter and clearer: about half the length, saying everything the writer says, start to end, in fewer words. Keep the tone and the language. Reply with only the rewritten text."
         case .longer:
-            "Rewrite this with a little more detail. Keep the meaning, the tone and the language. Reply with only the rewritten text."
+            "Rewrite it with a little more detail: up to half again as long, with nothing made up. Keep the meaning, the tone and the language. Reply with only the rewritten text."
         case .formal:
-            "Rewrite this in a more formal, professional tone. Keep the meaning and the language. Reply with only the rewritten text."
+            "Rewrite all of it in a more formal, professional tone. Keep every point it makes, the language, and about the same length. Reply with only the rewritten text."
         case .friendly:
-            "Rewrite this in a warmer, friendlier tone. Keep the meaning and the language. Reply with only the rewritten text."
+            "Rewrite all of it in a warmer, friendlier tone. Keep every point it makes, the language, and about the same length. Reply with only the rewritten text."
         case .continueWriting:
             "Continue this text in the same voice and language. Write only the continuation: two or three sentences, starting where it stops."
         }
+    }
+
+    /// How a reply is asked for. The 9B, told only "write a reply… keep it short", answered a long
+    /// paragraph with "Got it — thanks for clarifying. I’ll keep the reply concise, natural, and
+    /// in your voice" (4 December 2026): it was talking to the user about the instruction. So
+    /// the wording says who writes to whom, that the reply answers what the message says, and
+    /// that its length follows the message.
+    static let replyWording = "Write the reply the user sends back to whoever wrote this. You write as the user, to that person: never to the user, and never about these instructions. "
+        + "Answer what it actually says: every question or request in it gets an answer, in the user’s own words. "
+        + "As long as a person would write back: one line to a short message, a few sentences to a long one that makes several points. "
+        + "The language of the message, first person, natural, ready to send. Where the answer depends on something only the user knows, put a short [placeholder]. "
+        + "Reply with only the reply itself: no explanation, no quotation marks."
+
+    /// The whole request for a change to text that is handed over (the person's own words in a
+    /// text box, a selection, what they copied): the text first, in tags, then what to do with it.
+    ///
+    /// The order is measured, on the 9B (4 December 2026). With the instruction first and the
+    /// text after it as an attachment, a message that quoted someone ("…and he wrote this Got it
+    /// — thanks for clarifying. I'll keep the reply concise… Ready when you are. wtf…") came
+    /// back as that quotation alone, the person's own words gone: 12 times out of 12 for
+    /// Friendlier and Shorter. With the text first and these words after it, everything the
+    /// person said was kept 24 times out of 24, and an ordinary message was fixed, shortened and
+    /// re-toned correctly every time. More warnings in front made it worse, not better.
+    static func rewrite(_ action: TextAction, of text: String, language: String = TextAction.macLanguage, otherwise: String? = nil) -> String {
+        let otherwise = otherwise ?? TextAction.secondLanguage(after: language)
+        let ask: String
+        switch action {
+        case .fix:
+            ask = "Correct the spelling, grammar and punctuation of the user’s message, writing shortened words out in full. Keep its wording, its tone and its language. Don’t reply to the message. Give only the corrected message."
+        case .translate:
+            ask = "Translate the user’s message into \(language) (into \(otherwise) if it is already in \(language)). Translate all of it and nothing else. Don’t reply to the message. Give only the translation."
+        case .shorter:
+            ask = "Rewrite the user’s message to be shorter and clearer, about half as long: fewer words for each thing said, and a long quotation cut to its first words. \(keepAll)"
+        case .longer:
+            ask = "Rewrite the user’s message with a little more detail, up to half again as long, making nothing up. \(keepAll)"
+        case .formal:
+            ask = "Rewrite the user’s message in a more formal, professional tone, at about the same length. \(keepAll)"
+        case .friendly:
+            ask = "Rewrite the user’s message in a warmer, friendlier tone, with kind words in place of harsh ones, at about the same length. \(keepAll)"
+        default:
+            ask = action.instruction()
+        }
+        return handed(text) + ask
+    }
+
+    /// The same, for a change described in the person's own words ("more excited", "like a pirate").
+    static func rewrite(as described: String, of text: String) -> String {
+        handed(text) + "Rewrite the user’s message the way they describe: “\(described)”. \(keepAll)"
+    }
+
+    static let keepAll = "Say everything the user says, in the order they say it. Words they quote from someone else stay a quotation, in quotation marks. Don’t reply to the message. Give only the new message."
+
+    static func handed(_ text: String) -> String {
+        "The user wrote this message and wants it changed before sending it:\n\n<message>\n\(text)\n</message>\n\n"
     }
 
     /// A free instruction typed by the person ("tell Tarn what to do"). When the result is meant to

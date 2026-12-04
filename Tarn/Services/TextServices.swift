@@ -136,7 +136,7 @@ final class TextServices: NSObject {
         let maxTokens = min(4096, max(256, text.count / 2))
         let stream: AsyncThrowingStream<String, Error>
         if let produce {
-            stream = produce(action.instruction(), text, maxTokens)
+            stream = produce(TextAction.rewrite(action, of: text), "", maxTokens)
         } else {
             guard let model else { return .failure(Failure(message: "Tarn isn’t ready yet.")) }
             // Tarn may have been opened just now to answer this request.
@@ -147,7 +147,8 @@ final class TextServices: NSObject {
             guard model.activeModelId != nil else {
                 return .failure(Failure(message: "Tarn has no AI model yet. Open Tarn to finish setting it up, then try again."))
             }
-            stream = model.oneShot(instruction: action.instruction(), text: text, maxTokens: maxTokens)
+            // The text is inside the request, first (TextAction.rewrite), not after it.
+            stream = model.oneShot(instruction: TextAction.rewrite(action, of: text), maxTokens: maxTokens)
         }
         var all = ""
         do {
@@ -182,8 +183,10 @@ final class TextServices: NSObject {
     /// Drops whitespace and a `<text>` wrapper the model may echo from the prompt.
     nonisolated static func clean(_ answer: String) -> String {
         var s = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.hasPrefix("<text>") { s.removeFirst("<text>".count) }
-        if s.hasSuffix("</text>") { s.removeLast("</text>".count) }
+        for tag in ["text", "message"] {
+            if s.hasPrefix("<\(tag)>") { s.removeFirst(tag.count + 2) }
+            if s.hasSuffix("</\(tag)>") { s.removeLast(tag.count + 3) }
+        }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

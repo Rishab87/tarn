@@ -197,6 +197,9 @@ final class ScreenAskController {
     /// attachment name, and whether it goes along whatever its length (write here) or only when
     /// it is a meaningful amount (a circled region).
     @ObservationIgnored private var reads: [String: (name: String, always: Bool, task: Task<String, Never>)] = [:]
+    /// Circled pictures too big to reach the model readable (ReadText.shrunkPastReading), by
+    /// attachment id: the words read from them go along.
+    @ObservationIgnored private var shrunk: Set<String> = []
     /// Answers whose text goes to another app when they finish.
     @ObservationIgnored private var toDeliver: Set<String> = []
     /// Answers that replace what Tarn typed last (a rewrite of it): undo first, then type.
@@ -584,6 +587,7 @@ final class ScreenAskController {
         senseTask?.cancel()
         dismissTask?.cancel()
         reads = [:]
+        shrunk = []
         clipText = nil
         useClip = false
         clipSent = false
@@ -606,6 +610,7 @@ final class ScreenAskController {
                 let r = Task { await TextRecognition.read(full) }
                 let t = Task { await Sensing.table(in: full) }
                 reads[capture.id] = ("Text read from the picture", false, r)
+                if ReadText.shrunkPastReading(pixels: CGSize(width: full.width, height: full.height)) { shrunk.insert(capture.id) }
                 tables[capture.id] = t
                 read = r
                 rows = t
@@ -953,6 +958,8 @@ final class ScreenAskController {
         var typed = ""
         var instruction: String?
         var context: [Attachment] = []
+        // The text to change is inside the request itself (TextAction.rewrite), not attached to it.
+        var inline = false
         switch (kind, request) {
         case (.write, _):
             if case .typed(let t) = request, t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
@@ -963,21 +970,34 @@ final class ScreenAskController {
                 context.append(Attachment(id: newId(), name: "What they have written at the ring so far (exact)", kind: .text, size: Int64(body.utf8.count), text: body))
             }
         case (_, .action(let a)):
-            instruction = a.instruction()
+            // A change to text that is handed over (copied, selected): the text first, then the task.
+            if kind == .quick, onClip, a.rewritesOwnText, let clip = clipText {
+                instruction = TextAction.rewrite(a, of: ReadText.forModel(clip))
+                inline = true
+            } else {
+                instruction = a.instruction()
+            }
         case (_, .typed(let t)):
             typed = t
             let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
             // The quick bar has no picture: an empty field asks nothing.
             if kind == .quick, trimmed.isEmpty { return }
             if deliver {
-                // In the quick bar with nothing to work on, the request goes as it was typed.
-                instruction = (kind == .quick && !onClip ? nil : ActIntent.instruction(trimmed, message: toMessage, ownText: onClip))
-                    ?? TextAction.custom(trimmed, producesText: true)
+                if kind == .quick, onClip, let clip = clipText, ActIntent.read(trimmed).bare {
+                    // Only a manner ("friendlier", "like a pirate") for the text that is handed over.
+                    instruction = TextAction.rewrite(as: trimmed, of: ReadText.forModel(clip))
+                    inline = true
+                } else {
+                    // In the quick bar with nothing to work on, the request goes as it was typed.
+                    instruction = (kind == .quick && !onClip ? nil : ActIntent.instruction(trimmed, message: toMessage, ownText: onClip))
+                        ?? TextAction.custom(trimmed, producesText: true)
+                }
             }
         }
         // The copied text goes with the first request, and with every action on it (a second "Fix"
         // must work on the copied text, not on whatever was said last).
-        if onClip, let clip = clipText, !clipSent || request.action != nil {
+        if inline { clipSent = true }
+        if onClip, !inline, let clip = clipText, !clipSent || request.action != nil {
             context.append(Attachment(id: newId(), name: onSelection ? "Their selected text" : "Copied text", kind: .text, size: Int64(clip.utf8.count), text: ReadText.forModel(clip)))
         }
         let label = kind == .write ? (request.action.map(ActMenu.writeLabel) ?? request.label) : request.label
@@ -1022,8 +1042,10 @@ final class ScreenAskController {
         }
         guard let scope else { return }
         let body = scope.text
-        let context = [Attachment(id: newId(), name: "Their text", kind: .text, size: Int64(body.utf8.count), text: body)]
-        ask(typed: "", instruction: a.instruction(), label: a.label, context: context, deliver: true, placement: scope.placement,
+        // A rewrite carries the text inside the request (TextAction.rewrite); a continuation reads it attached.
+        let continues = a == .continueWriting
+        let context = continues ? [Attachment(id: newId(), name: "Their text", kind: .text, size: Int64(body.utf8.count), text: body)] : []
+        ask(typed: "", instruction: continues ? a.instruction() : TextAction.rewrite(a, of: body), label: a.label, context: context, deliver: true, placement: scope.placement,
             withCaptures: false, join: a == .continueWriting ? body : nil)
     }
 
@@ -1224,14 +1246,37 @@ final class ScreenAskController {
         guard let m = session.messages.last(where: { $0.id == question }) else { return 0 }
         var chars = 0
         for image in (m.attachments ?? []) where image.kind == .image {
-            guard let read = reads[image.id], read.always || readTextFirst else { continue }
-            let text = await read.task.value
-            guard read.always ? !text.isEmpty : ReadText.meaningful(text) else { continue }
+            guard let read = reads[image.id] else { continue }
+            let small = shrunk.contains(image.id)
+            let text: String
+            if read.always || readTextFirst || small {
+                // The answer depends on these words: wait for them.
+                text = await read.task.value
+            } else {
+                // A picture the model can read: the words go along only when there are a lot of
+                // them, and only if they are already read (they have been being read since the circle).
+                guard let ready = await Self.value(of: read.task, within: 0.25) else { continue }
+                text = ready
+            }
+            let goes = read.always ? !text.isEmpty : (readTextFirst ? ReadText.meaningful(text) : ReadText.goesAlong(text, shrunk: small))
+            guard goes else { continue }
             let body = read.always ? text : ReadText.forModel(text)
-            session.attach(Attachment(id: newId(), name: read.name, kind: .text, size: Int64(body.utf8.count), text: body), to: question)
+            let name = read.always || !small ? read.name : "The exact words in the picture, read by the Mac (the picture is too small to read them from)"
+            session.attach(Attachment(id: newId(), name: name, kind: .text, size: Int64(body.utf8.count), text: body), to: question)
             chars += body.count
         }
         return chars
+    }
+
+    /// The task's value if it comes within `seconds`.
+    private static func value(of task: Task<String, Never>, within seconds: Double) async -> String? {
+        await withTaskGroup(of: String?.self) { group in
+            group.addTask { await task.value }
+            group.addTask { try? await Task.sleep(for: .seconds(seconds)); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     private func answer(_ id: String, question: String) async {
