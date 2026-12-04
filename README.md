@@ -2,7 +2,7 @@
   <a href="https://www.tarndesk.com"><img src="website/assets/og.png" width="720" alt="tarn: an ai that lives on your mac"></a>
 </p>
 
-<p align="center">Private, free, and it works offline. Open models that run on your own Mac, with no account.</p>
+<p align="center">Circle anything on screen, write in any app, or talk instead of typing.<br>Private, free, and it runs on your own Mac.</p>
 
 <p align="center">
   <a href="#getting-started">Getting Started</a> ·
@@ -23,9 +23,9 @@ Tarn is early software. It is usable for everyday tasks, though you may run into
 
 ## Why Tarn
 
-Your AI shouldn't need you to hand your conversations, your files and what's on your screen to a company. Tarn runs open models on your own Mac, so your chats, files and screen stay on it. It picks the model that fits your machine, works offline, and needs no account or subscription.
+Tarn works in whatever app you're in. Circle anything on screen to ask about it or reply to it, write in any text box, hold a key and talk instead of typing, or drop files on it to rename, summarize or tidy them. There is a chat too, with memory, web search, images, files, connectors and skills.
 
-It is a chat app with memory, web search, images, files, connectors and skills. It also works outside the chat: circle anything on screen to ask about it or reply to it, write in any text box, hold a key and talk instead of typing, or drop files on it to rename, summarize or tidy them.
+All of it runs on open models on your own Mac, so your chats, files and screen stay on it. Tarn picks the model that fits your machine, works offline, and needs no account or subscription.
 
 ## Getting Started
 
