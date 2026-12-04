@@ -31,6 +31,7 @@ Start typing under the options. Tarn sorts what you typed by plain rules, with n
 | "copy the email address" | copies just that part |
 
 - When it can't tell, it answers in the box, which touches neither your clipboard nor your app.
+- The quick bar (⌥Space) takes any question, whatever is on your clipboard. The text you last copied is used only when what you type is about it ("fix this", "shorter", "in Hindi", "what does this mean"); anything else is asked on its own. Before, the copied text went along with every request.
 - On a circled email (9B, M5 MacBook Air): a reply in a tone was typed 3.1 to 3.9 seconds after Return, "copy the email address" took 2.0 seconds, and "copy" 0.16 seconds.
 
 ## Right-click: Tarn: Ask…
@@ -110,7 +111,7 @@ Everything above is on from the start. Settings → General has one folded **Sho
 - Tables the model writes come back as tab-separated rows and Tarn writes the CSV itself: the model did not reliably quote a comma inside a cell.
 - Typing is done by pasting, so a line break never sends a half-written message and one ⌘Z undoes it. Tarn's text is marked so clipboard managers skip it.
 - The box's window is a fixed see-through canvas; the box springs between sizes inside it and clicks pass through the empty part.
-- 484 automated tests cover this release.
+- 485 automated tests cover this release.
 
 ## Fixed since 0.4.0
 

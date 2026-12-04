@@ -361,7 +361,7 @@ struct AskPanelView: View {
     /// The quick bar: the field first, then (with copied text) three options and "more" for it.
     @ViewBuilder private var quickContent: some View {
         input(placeholder: ctl.onSelection && ctl.useClip ? "Say how to change it, or ask about it…"
-              : ctl.useClip ? "Tell Tarn what to do with the copied text…" : "Ask Tarn anything…", large: true)
+              : ctl.useClip ? "Ask anything, or say what to do with the copied text…" : "Ask Tarn anything…", large: true)
         if !ctl.session.messages.isEmpty {
             transcript
         }

@@ -232,6 +232,45 @@ enum ActIntent {
         return Reading(route: .question)
     }
 
+    /// Words that point at text already there ("fix this", "what does it mean").
+    static let pointers: Set<String> = [
+        "this", "that", "it", "it's", "these", "those", "them", "above", "copied", "clipboard", "selection", "selected", "pasted",
+    ]
+    /// Things a request can name with "the" that mean the text already there ("reply to the email").
+    static let pointedAt: Set<String> = ["text", "message", "email", "mail", "paragraph", "sentence", "code", "link", "error", "note", "draft"]
+    /// One-word requests that only make sense on text already there.
+    static let needText: Set<String> = [
+        "summarize", "summarise", "summary", "explain", "reply", "respond", "tldr", "tl", "eli5", "meaning", "shorten", "continue",
+    ]
+
+    /// The quick bar opens with whatever was copied last, which may have nothing to do with what
+    /// is asked next. True when what was typed is about that text: it points at it ("fix this",
+    /// "what does it mean", "reply to the email"), or it is a manner or a bare verb with nothing
+    /// of its own to work on ("shorter", "in Hindi", "translate", "rewrite more casually").
+    /// False for a request that stands by itself ("what is the capital of France", "write an
+    /// email to my landlord about the leak"): the copied text is then left out of it.
+    static func refersToText(_ typed: String) -> Bool {
+        let r = read(typed)
+        let lower = typed.lowercased()
+        let words = lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }).map { $0.replacingOccurrences(of: "’", with: "'") }
+        guard let first = words.first else { return false }
+        if !pointers.isDisjoint(with: words) { return true }
+        for (a, b) in zip(words, words.dropFirst()) where a == "the" && pointedAt.contains(b) { return true }
+        // A reply is always to something.
+        if words.contains("reply") || words.contains("respond") || words.contains("response") { return true }
+        if r.language || r.route == .copyAll || r.route == .copyTable || r.route == .copyPart { return true }
+        // Only a manner ("shorter", "more formal") needs words to apply it to; a kind of writing
+        // that is named ("a polite email to my landlord") is something new.
+        if r.bare { return writingNouns.isDisjoint(with: words) }
+        if words.count <= 2, needText.contains(first) { return true }
+        // "Rewrite more casually", "fix the typos": a change with nothing named to change.
+        // "Translate good morning to French" brings its own words.
+        var rest = lower.trimmingCharacters(in: .whitespacesAndNewlines)
+        for o in openings where rest.hasPrefix(o) { rest = String(rest.dropFirst(o.count)) }
+        let verb = rest.split(whereSeparator: { !$0.isLetter }).first.map(String.init) ?? first
+        return changeVerbs.contains(verb) && words.count <= 4
+    }
+
     static func route(_ typed: String, message: Bool = false) -> Route { read(typed, message: message).route }
 
     /// True when what was typed asks for text to use somewhere, not for an answer to read.

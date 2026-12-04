@@ -90,6 +90,16 @@ drop shelf.
   the pointer, on the selected text instead of the clipboard (`openOnSelection`). What Tarn
   writes goes over the selection (`Placement.overSelection`); a question is answered in the box.
   The app is never asked to wait: the service hands nothing back.
+- **The quick bar and the clipboard.** The quick bar opens with whatever was copied last,
+  which often has nothing to do with the next question. A one-click option works on it. What
+  is typed uses it only when it is about it (`ActIntent.refersToText`): it points at it ("fix
+  this", "what does it mean", "reply to the email"), or it is a manner or a bare verb with
+  nothing of its own to work on ("shorter", "in Hindi", "translate", "rewrite more casually").
+  A request that stands by itself ("what is the capital of France", "write an email to my
+  landlord about the leak", "a polite email to my landlord") is asked without it. Until 0.4.1
+  the copied text went along with every request and the field read "Tell Tarn what to do with
+  the copied text…" (Rishab, 4 December 2026: "not only with copied text but we can ask
+  something else too there"). Text selected on purpose (*Tarn: Ask…*) always goes along.
 - **Quick bar**: a global shortcut (Settings → Screen, default ⌥Space; also ⌃Space, ⌥⌘Space,
   ⇧⌘Space) opens the same box with no picture, in the upper third of the screen the pointer is on.
   With text on the clipboard, the options work on that text ("Copied text · N words", a checkbox

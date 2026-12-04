@@ -569,6 +569,21 @@ struct ActRequestTests {
         #expect(ActIntent.route("in two lines") == .question)
     }
 
+    /// The quick bar opens with whatever was copied last. What is typed uses it only when it is
+    /// about it; anything that stands by itself is asked without it.
+    @Test func theQuickBarLeavesTheCopiedTextOutOfUnrelatedRequests() {
+        let about = ["fix this", "what does this mean", "is it polite enough?", "shorter", "more formal", "in hindi", "translate",
+                     "summarize", "explain", "reply", "write a reply", "reply to the email", "rewrite more casually", "fix the typos",
+                     "make it friendlier", "copy the phone number", "tl;dr", "can you fix this?", "turn into bullet points",
+                     "what's wrong with the code", "friendly reply", "formal"]
+        for t in about { #expect(ActIntent.refersToText(t), "\(t)") }
+        let alone = ["what is the capital of France", "write an email to my landlord about the leak", "how do I undo a git commit",
+                     "translate good morning to French", "convert 5 km to miles", "explain quantum tunnelling simply",
+                     "give me three names for a coffee shop", "draft a tweet about shipping Tarn 0.4.1", "who wrote Dune", "", "   ",
+                     "make a table of the planets and their moons", "a polite email to my landlord", "funny tweet about mondays"]
+        for t in alone { #expect(!ActIntent.refersToText(t), "\(t)") }
+    }
+
     @Test func theModelIsToldWhatKindOfTextIsWanted() {
         // A question goes as it was typed.
         #expect(ActIntent.instruction("what is this") == nil)

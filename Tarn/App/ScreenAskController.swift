@@ -631,6 +631,10 @@ final class ScreenAskController {
         #endif
         // What was circled is still worked out behind the box: a message to the person makes a
         // tone typed there ("friendly") mean a reply in it.
+        // The app says at once whether this is a place for messages (Mail, Slack, a Gmail tab);
+        // the words follow when they have been read, which took 13.6 s for a 476-word circle on
+        // a busy Mac (hands-on, 4 December 2026).
+        if session.kind == .ask { sense = Sensing.circle(text: "", rows: nil, app: app) }
         senseTask?.cancel()
         senseTask = Task { [weak self] in
             let t0 = Date()
@@ -935,6 +939,16 @@ final class ScreenAskController {
                 return
             }
         }
+        // The quick bar opens with whatever was copied last. A one-click option works on it; so
+        // does something typed that is about it ("fix this", "shorter"). Anything else typed
+        // stands by itself, and the copied text is left out of it. Text selected on purpose
+        // (Tarn: Ask…) always goes along.
+        let onClip: Bool = {
+            guard kind == .quick, useClip, clipText != nil else { return false }
+            if onSelection { return true }
+            if case .typed(let t) = request { return ActIntent.refersToText(t) }
+            return true
+        }()
         let deliver = request.producesText(in: kind, message: toMessage)
         var typed = ""
         var instruction: String?
@@ -956,13 +970,14 @@ final class ScreenAskController {
             // The quick bar has no picture: an empty field asks nothing.
             if kind == .quick, trimmed.isEmpty { return }
             if deliver {
-                instruction = ActIntent.instruction(trimmed, message: toMessage, ownText: kind == .quick && useClip && clipText != nil)
+                // In the quick bar with nothing to work on, the request goes as it was typed.
+                instruction = (kind == .quick && !onClip ? nil : ActIntent.instruction(trimmed, message: toMessage, ownText: onClip))
                     ?? TextAction.custom(trimmed, producesText: true)
             }
         }
         // The copied text goes with the first request, and with every action on it (a second "Fix"
         // must work on the copied text, not on whatever was said last).
-        if kind == .quick, useClip, let clip = clipText, !clipSent || request.action != nil {
+        if onClip, let clip = clipText, !clipSent || request.action != nil {
             context.append(Attachment(id: newId(), name: onSelection ? "Their selected text" : "Copied text", kind: .text, size: Int64(clip.utf8.count), text: ReadText.forModel(clip)))
         }
         let label = kind == .write ? (request.action.map(ActMenu.writeLabel) ?? request.label) : request.label
@@ -1990,6 +2005,7 @@ extension ScreenAskController {
         if let a = TextAction(rawValue: what) { send(.action(a)) } else { draft = what; submit() }
         await waitForAnswer()
         try? await Task.sleep(for: .seconds(0.3))
+        log("INFO the copied text went along: \(clipSent)")
         logResult("quick-\(what)", board: board, log: log)
         snapshot("quick-result", log: log)
         await runFollowUp(board: board, log: log)
