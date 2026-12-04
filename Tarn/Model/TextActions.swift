@@ -146,7 +146,7 @@ enum TextAction: String, CaseIterable, Identifiable {
     ///
     /// The order is measured, on the 9B (4 December 2026). With the instruction first and the
     /// text after it as an attachment, a message that quoted someone ("…and he wrote this Got it
-    /// — thanks for clarifying. I'll keep the reply concise… Ready when you are. wtf…") came
+    /// — thanks for clarifying. I'll keep the reply concise… Ready when you are. …") came
     /// back as that quotation alone, the person's own words gone: 12 times out of 12 for
     /// Friendlier and Shorter. With the text first and these words after it, everything the
     /// person said was kept 24 times out of 24, and an ordinary message was fixed, shortened and

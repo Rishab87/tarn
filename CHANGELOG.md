@@ -1,8 +1,8 @@
 # Tarn 0.4.1 (13)
 
-Not released yet. Tarn now lives outside the chat box: it types into the app you are in, listens, and takes files you drag.
+Released 4 December 2026. Tarn now lives outside the chat box: it types into the app you are in, listens, and takes files you drag.
 
-0.4.0 (12) went out on 3 December 2026 and was withdrawn within the hour, before anyone else had installed it: on first real use, ⌥⌘ needed the keys held while circling and the options box opened late. This version is 0.4.0 with those fixed (see "Fixed since 0.4.0" at the end).
+0.4.0 (12) went out on 3 December 2026 and was withdrawn within the hour: on first real use, ⌥⌘ needed the keys held while circling, the options box opened late and the notch replaced files instead of adding them. This version is 0.4.0 with those fixed (see "Fixed since 0.4.0" at the end), and with replies, rewrites and summaries reworked after a day of real use.
 
 ## Circle and act
 
@@ -36,7 +36,7 @@ Start typing under the options. Tarn sorts what you typed by plain rules, with n
 
 ## Replies, summaries and rewrites that hold up
 
-- **A reply answers the message, at the length it calls for.** One line to a short note; a few sentences, with an answer to each thing asked, to a long email. A number, a date or an amount it cannot know is left as a short [placeholder] instead of being made up. Before, every reply was told to be short.
+- **A reply answers the message, at the length it calls for.** One line to a short note; a few sentences, with an answer to each thing asked, to a long email. In an email, a number, a date or an amount it cannot know is left as a short blank in [square brackets] for you to fill in, instead of being made up. Before, every reply was told to be short.
 - **A reply sounds like where it is going.** Tarn tells a chat (WhatsApp, Messages, Telegram, Discord) from a work chat (Slack, Teams, a LinkedIn message), an email and a public post, and writes each the way people write there. A WhatsApp message in Hinglish is answered in Hinglish, in a line or two, with no "Hi" and no sign-off; an email gets a greeting, an answer to each thing asked, and your name at the end.
 - **It knows which side of a chat is yours.** The conversation goes to the AI as words with your own messages (right side) marked, so it answers the other person instead of repeating the chat back.
 - **It does not reply to machines.** A one-time code, a bank alert or a newsletter gets "there is no one to reply to" instead of a made-up answer.
