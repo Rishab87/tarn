@@ -131,23 +131,4 @@
       deepOnScreen = true
     }
   }
-
-  // Clips play only while they're on screen, and not at all when the reader prefers less motion.
-  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  var videos = document.querySelectorAll('.clip-video')
-  if (still) {
-    videos.forEach(function (v) { v.removeAttribute('autoplay'); v.pause() })
-    return
-  }
-  if (!('IntersectionObserver' in window)) {
-    videos.forEach(function (v) { v.play().catch(function () {}) })
-    return
-  }
-  var seen = new IntersectionObserver(function (entries) {
-    entries.forEach(function (e) {
-      if (e.isIntersecting) e.target.play().catch(function () {})
-      else e.target.pause()
-    })
-  }, { threshold: 0.35 })
-  videos.forEach(function (v) { seen.observe(v) })
 })()

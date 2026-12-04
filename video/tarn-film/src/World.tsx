@@ -59,7 +59,7 @@ export const skyAt = (t: number): {a: Phase; b: Phase; k: number} => {
   return {a, b: a, k: 0};
 };
 
-export const World: React.FC<{tiltFrom?: number; tiltTo?: number; tilt?: number}> = ({tiltFrom = 1e9, tiltTo = 1e9, tilt = 0}) => {
+export const World: React.FC<{tiltFrom?: number; tiltTo?: number; tilt?: number}> = ({tiltFrom = 1e9, tiltTo = 1e9 + 1, tilt = 0}) => {
   const frame = useCurrentFrame();
   const ref = useRef<HTMLCanvasElement>(null);
   const t = frame / FPS;

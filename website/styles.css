@@ -229,42 +229,81 @@ h1 {
   box-shadow: var(--shadow);
 }
 
-.win.main { max-width: 1040px; margin: 0 auto; aspect-ratio: 16 / 10; }
+.win.main { max-width: 1040px; margin: 0 auto; aspect-ratio: 16 / 9; }
 
-.clip-video { display: block; width: 100%; height: 100%; object-fit: cover; background: var(--win); }
+/* The live stage: the launch film's scenes, drawn in the page (assets/stage.js). Until that has
+   loaded, and if it never does, the still picture stands in. It keeps its own night colours in
+   both appearances, like a screen that is on. */
+.stage { position: relative; background: #070a1c; border-color: rgba(255, 255, 255, 0.14); }
+.stage img, #stage-live { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stage img { object-fit: cover; }
 
-.clips {
-  position: relative;
-  z-index: 2;
+/* What Tarn does, as four entries under the stage. Each lights up while its part plays, with a
+   line that fills as it goes; a click jumps the stage to it. */
+.moves {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 34px 40px;
-  max-width: 980px;
-  margin: -44px auto 0;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 30px;
+  max-width: 1040px;
+  margin: 34px auto 0;
+  padding: 0;
+  list-style: none;
 }
-
-.clip { transform: rotate(var(--r, 0deg)) translateY(var(--y, 0)); transition: transform 0.25s ease; }
-.clip:nth-child(1) { --r: -1.4deg; --y: 0px; }
-.clip:nth-child(2) { --r: 1.1deg; --y: 26px; }
-.clip:nth-child(3) { --r: 0.8deg; --y: -6px; }
-.clip:nth-child(4) { --r: -1deg; --y: 20px; }
-.clip:hover { transform: rotate(0deg) translateY(-4px); }
-.clip .clip-video { aspect-ratio: 16 / 10; height: auto; }
-
-.titlebar {
-  display: flex;
+.moves button {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 18px 0 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+:root[data-stage="live"] .moves button { cursor: pointer; }
+.moves button::before, .moves button::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.16;
+}
+.moves button::after { opacity: 0.9; transform: scaleX(var(--played, 0)); transform-origin: 0 50%; }
+.moves strong {
+  display: block;
+  margin: 12px 0 6px;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  font-weight: 400;
+  font-size: 25px;
+  line-height: 1.15;
+  letter-spacing: -0.012em;
+}
+.moves .how { display: block; font-size: 14.5px; line-height: 1.5; color: var(--muted); }
+.moves .keys { display: flex; gap: 5px; height: 28px; align-items: center; }
+.moves kbd {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  font-size: 11.5px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1.5px solid currentColor;
+  border-bottom-width: 3px;
+  border-radius: 8px;
+  font: 500 14px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
 }
-.titlebar i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #ff5f57; }
-.titlebar i:nth-child(2) { background: #febc2e; }
-.titlebar i:nth-child(3) { background: #28c840; }
-.titlebar span { flex: 1; margin-right: 33px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The notch, drawn as a key: a bar with the notch hanging from it. */
+.notch-key { position: relative; display: block; width: 44px; height: 28px; border-top: 3px solid currentColor; border-radius: 2px; }
+.notch-key::after { content: ""; position: absolute; top: 0; left: 11px; width: 22px; height: 10px; border-radius: 0 0 6px 6px; background: currentColor; }
+:root[data-stage="live"] .moves button { opacity: 0.66; transition: opacity 0.25s ease; }
+:root[data-stage="live"] .moves button:hover, :root[data-stage="live"] .moves button[data-active] { opacity: 1; }
+[data-lake] .moves button { color: #f4f2ec; }
+[data-lake] .moves .how { color: rgba(241, 239, 232, 0.74); }
 
 /* Below the desk */
 
@@ -316,8 +355,7 @@ h1 {
 
 @media (max-width: 900px) {
   .hero { padding-top: 84px; }
-  .clips { margin-top: 26px; gap: 16px; }
-  .clip, .clip:hover { transform: none; }
+  .moves { grid-template-columns: repeat(2, 1fr); gap: 26px 24px; }
   .fits { margin-top: 72px; }
 }
 
@@ -327,7 +365,7 @@ h1 {
   .menu-left a:not(.brand), .clock { display: none; }
   .sub { font-size: 17px; }
   .win.main { border-radius: 10px; }
-  .clips { grid-template-columns: 1fr; }
+  .moves { grid-template-columns: 1fr; gap: 22px; margin-top: 26px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

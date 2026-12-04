@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tarn · an ai that lives on your mac</title>
-  <meta name="description" content="A private AI for your Mac. It picks the right open model for your Mac, runs it on your computer and works offline. Free, no account.">
+  <meta name="description" content="A private AI for your Mac. Circle anything on screen, talk instead of typing, drop files on the notch, or just chat. Open models that run on your computer, offline. Free, no account.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f2f2ef" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1011" media="(prefers-color-scheme: dark)">
@@ -20,7 +20,7 @@
   <link rel="canonical" href="https://www.tarndesk.com/">
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/assets/icon-180.png">
-  <link rel="preload" as="image" href="/media/hero.jpg">
+  <link rel="preload" as="image" href="/media/stage.jpg">
   <link rel="stylesheet" href="/styles.css">
   <script>try { var t = localStorage.getItem('tarn-theme'); if (t) document.documentElement.dataset.theme = t } catch (e) {}</script>
 </head>
@@ -61,39 +61,42 @@
       </a>
     </section>
 
-    <section class="desk" aria-label="Tarn in use">
-      <figure class="win main">
-        <video class="clip-video" autoplay muted loop playsinline preload="auto" poster="/media/hero.jpg" aria-label="Tarn turning messy meeting notes into a Word document, asking before it saves the file">
-          <source src="/media/hero.mp4" type="video/mp4">
-        </video>
+    <section class="desk" aria-label="What Tarn does">
+      <figure class="win main stage" id="stage">
+        <img src="/media/stage.jpg" width="1600" height="900" alt="A message circled on the screen, Tarn's options beside it, and the reply it typed underneath.">
+        <div id="stage-live" aria-hidden="true"></div>
       </figure>
 
-      <div class="clips">
-        <figure class="win clip">
-          <figcaption class="titlebar"><i></i><i></i><i></i><span>replies-to-email.mov</span></figcaption>
-          <video class="clip-video" muted loop playsinline preload="none" poster="/media/replies-to-email.jpg" aria-label="Tarn reading a screenshot of an email from a manager and drafting the reply">
-            <source src="/media/replies-to-email.mp4" type="video/mp4">
-          </video>
-        </figure>
-        <figure class="win clip">
-          <figcaption class="titlebar"><i></i><i></i><i></i><span>reads-the-fine-print.mov</span></figcaption>
-          <video class="clip-video" muted loop playsinline preload="none" poster="/media/reads-the-fine-print.jpg" aria-label="Tarn reading a rental agreement PDF and listing the clauses to watch out for">
-            <source src="/media/reads-the-fine-print.mp4" type="video/mp4">
-          </video>
-        </figure>
-        <figure class="win clip">
-          <figcaption class="titlebar"><i></i><i></i><i></i><span>remembers-you.mov</span></figcaption>
-          <video class="clip-video" muted loop playsinline preload="none" poster="/media/remembers-you.jpg" aria-label="Tarn remembering that you are a product manager who likes short answers, then writing a LinkedIn post in that style">
-            <source src="/media/remembers-you.mp4" type="video/mp4">
-          </video>
-        </figure>
-        <figure class="win clip">
-          <figcaption class="titlebar"><i></i><i></i><i></i><span>looks-things-up.mov</span></figcaption>
-          <video class="clip-video" muted loop playsinline preload="none" poster="/media/looks-things-up.jpg" aria-label="Tarn searching the web for a beginner 5K plan and turning it into a weekly schedule">
-            <source src="/media/looks-things-up.mp4" type="video/mp4">
-          </video>
-        </figure>
-      </div>
+      <ul class="moves">
+        <li>
+          <button type="button" data-chapter="circle" aria-pressed="false">
+            <span class="keys" aria-hidden="true"><kbd>⌥</kbd><kbd>⌘</kbd></span>
+            <strong>circle anything</strong>
+            <span class="how">Hold ⌥⌘ and circle it. Tarn offers what fits: reply, translate, copy as a table. Or type what you want, like “friendly”. Then it types the result where your cursor was.</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" data-chapter="talk" aria-pressed="false">
+            <span class="keys" aria-hidden="true"><kbd>⌃</kbd><kbd>⌥</kbd></span>
+            <strong>just talk</strong>
+            <span class="how">Hold ⌃⌥ and say it however it comes out. The ums go, and the clean sentence is typed for you.</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" data-chapter="notch" aria-pressed="false">
+            <span class="keys" aria-hidden="true"><i class="notch-key"></i></span>
+            <strong>drop it on the notch</strong>
+            <span class="how">Start dragging files and the notch opens. One click names and sorts them. One undo puts them back.</span>
+          </button>
+        </li>
+        <li>
+          <button type="button" data-chapter="chat" aria-pressed="false">
+            <span class="keys" aria-hidden="true"><kbd>↵</kbd></span>
+            <strong>and it chats</strong>
+            <span class="how">The chat you’d expect, on open models that run on your Mac. It works offline, with no account.</span>
+          </button>
+        </li>
+      </ul>
     </section>
 
     <section class="fits">
@@ -118,5 +121,6 @@
   </footer>
   <script src="/scene.js"></script>
   <script src="/script.js"></script>
+  <script src="/assets/stage.js" defer></script>
 </body>
 </html>
