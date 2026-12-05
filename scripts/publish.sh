@@ -83,3 +83,8 @@ for url in "https://github.com/$REPO/releases/latest/download/Tarn.dmg" https://
   [[ $(curl -fsSL "$url" | shasum -a 256 | cut -d' ' -f1) == "$WANT" ]] || die "$url serves a different DMG"
 done
 echo "published $TAG: feed $FEED, GitHub and website downloads match"
+
+# Homebrew (brew install --cask rishab87/tap/tarn). The release is already out by now, so a
+# failure here is only a warning: run the script again by hand.
+"$ROOT/scripts/update_homebrew.sh" "$VERSION" "$BUILD" "$DMG" \
+  || echo "warning: the Homebrew cask was not updated; run scripts/update_homebrew.sh $VERSION $BUILD $DMG" >&2
