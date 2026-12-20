@@ -362,10 +362,15 @@ h1 {
 @media (max-width: 600px) {
   .hero { --land: 250px; }
   .desk { --float: 70px; }
-  .menu-left a:not(.brand), .clock { display: none; }
+  .menu-left a[href^="https:"], .menu-right .status:not(.theme), .clock { display: none; }
+  .menu-left { gap: 13px; }
   .sub { font-size: 17px; }
   .win.main { border-radius: 10px; }
   .moves { grid-template-columns: 1fr; gap: 22px; margin-top: 26px; }
+}
+
+@media (max-width: 365px) {
+  .menu-right .theme { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
