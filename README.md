@@ -2,7 +2,7 @@
   <a href="https://www.tarndesk.com"><img src="website/assets/og.png" width="720" alt="tarn: an ai that lives on your mac"></a>
 </p>
 
-<p align="center">Circle anything on screen, write in any app, or talk instead of typing.<br>Private, free, and it runs on your own Mac.</p>
+<p align="center">Circle anything on screen, write in any app, or talk instead of typing.<br>Private, offline, and it runs on your own Mac. $19.99 once.</p>
 
 <p align="center">
   <a href="#getting-started">Getting Started</a> ·
@@ -36,6 +36,8 @@ Or with Homebrew:
 ```sh
 brew install --cask rishab87/tap/tarn
 ```
+
+Tarn is $19.99, once, with 14-day refunds, no questions asked. There is no subscription. If you already have Tarn, it stays free for you.
 
 It needs a Mac with Apple silicon (M1 or later), macOS 26 or later, and 8 GB of memory. Releases are signed and notarized, and Tarn updates itself.
 
