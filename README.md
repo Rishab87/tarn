@@ -31,12 +31,6 @@ All of it runs on open models on your own Mac, so your chats, files and screen s
 
 Download Tarn for macOS: https://www.tarndesk.com
 
-Or with Homebrew:
-
-```sh
-brew install --cask rishab87/tap/tarn
-```
-
 Tarn is $19.99, once, with 14-day refunds, no questions asked. There is no subscription. If you already have Tarn, it stays free for you.
 
 It needs a Mac with Apple silicon (M1 or later), macOS 26 or later, and 8 GB of memory. Releases are signed and notarized, and Tarn updates itself.
