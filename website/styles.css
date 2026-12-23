@@ -340,13 +340,13 @@ h1 {
 
 /* The three ways to buy, one row each under the same thin lines. The first is the default. */
 .price ul { margin: 0; padding: 0; list-style: none; }
-.price li { position: relative; display: grid; grid-template-columns: 132px 1fr auto; gap: 18px; align-items: center; padding: 15px 0; }
+.price li { position: relative; display: grid; grid-template-columns: 150px 1fr auto; gap: 18px; align-items: center; padding: 20px 0; }
 .price li::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: currentColor; opacity: 0.16; }
 .price li:last-child { border-bottom: 1px solid var(--line); }
-.price .cost { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; font-size: 20px; }
-.price .what small { display: block; font-size: 15px; line-height: 1.55; color: var(--muted); }
-.price .btn { padding: 9px 20px; font-size: 15px; }
-.price a:not(.btn) { padding: 0 20px; color: inherit; text-underline-offset: 3px; }
+.price .cost { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; font-size: 30px; }
+.price .what { font-size: 19px; }
+.price .what small { display: block; font-size: 16px; line-height: 1.55; color: var(--muted); }
+.price .btn { padding: 13px 34px; font-size: 17px; }
 [data-lake] .price { color: #f4f2ec; }
 [data-lake] .price .lede, [data-lake] .price .what small { color: rgba(241, 239, 232, 0.9); }
 [data-lake] .price li:last-child { border-bottom-color: rgba(255, 255, 255, 0.16); }
@@ -458,9 +458,11 @@ h1 {
   .win.main { border-radius: 10px; }
   .moves { grid-template-columns: 1fr; gap: 22px; margin-top: 26px; }
   .faq, .shortcuts, .price { margin-top: 88px; }
-  .price li { grid-template-columns: 76px 1fr auto; gap: 12px; }
+  .price li { grid-template-columns: 96px 1fr auto; gap: 12px; }
+  .price .cost { font-size: 25px; }
+  .price .what { font-size: 17px; }
   .price .what small { font-size: 14.5px; }
-  .price a:not(.btn) { padding: 0 14px; }
+  .price .btn { padding: 11px 24px; font-size: 16px; }
   .shortcuts dl > div { grid-template-columns: 112px 1fr; gap: 14px; }
   .shortcuts dd { font-size: 14.5px; }
   .faq summary { padding: 15px 32px 15px 0; font-size: 18px; }
