@@ -13,15 +13,6 @@ Released 23 December 2026. Tarn is now sold, once, with no subscription. **If yo
 - **Moving to a new Mac and Tarn is free for you?** Back up on the old Mac (Settings → Chats & Backup) and restore it on the new one, and it stays free there too.
 - When you add a key, and once a week after that, Tarn checks it with the license server, Dodo Payments. It sends only the key and your Mac's model, never your chats or files. If you're offline, Tarn keeps working.
 
-## Replies say what you tell them
-
-- Circle a message and type what to answer ("no", "a polite no", "say yes", "ask what the deadline is"), and the reply says exactly that, whatever the message asks for. A no turns down what was asked, kindly.
-- An email shown with its From and Subject lines is read as an email, in any app.
-
-## Quick bar
-
-- "Copied text" ticks itself only when what you type is about that text. "Fix this" and "what does this mean" still use it; "how do I say this deadline is too tight" is a question of its own, and what you copied earlier stays out of it.
-
 ## Setting up
 
 - The last setup screen lists the shortcuts that work in every app. They are also in Settings → General → Shortcuts.
