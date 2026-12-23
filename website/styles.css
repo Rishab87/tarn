@@ -154,6 +154,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 }
 .hero[data-phase] h1 { color: var(--scene-ink); }
 .hero[data-phase] .sub { color: var(--scene-muted); }
+.hero[data-phase] .more { color: var(--scene-muted); }
 .hero[data-phase] .req { color: var(--scene-faint); }
 .hero[data-phase] .btn { background: var(--scene-btn); color: var(--scene-btn-ink); }
 
@@ -186,6 +187,8 @@ h1 {
 .btn:hover { transform: translateY(-1px); }
 .btn[aria-disabled="true"] { opacity: 0.55; cursor: default; transform: none; }
 
+/* The second price, as a quiet line under the button. */
+.more { display: block; width: fit-content; margin: 10px auto 0; padding: 4px 0; font-size: 14.5px; color: var(--muted); text-underline-offset: 3px; }
 .req { margin: 14px 0 0; font-size: 13px; color: var(--faint); }
 
 /* The desktop with the app on it */
