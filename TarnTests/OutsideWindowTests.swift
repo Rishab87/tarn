@@ -257,6 +257,7 @@ struct TextServicesTests {
         try #require(ProcessInfo.processInfo.environment["TARN_DATA_DIR"] != nil)
         let model = AppModel()
         model.booted = true
+        model.licensing.noteOwnedBefore()
         try #require(model.activeModelId == nil)
         let services = TextServices(model: model)
         var shown: [String] = []

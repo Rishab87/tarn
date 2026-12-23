@@ -103,7 +103,7 @@ extension AppModel {
     }
 
     func maybeTimeSpeedUp(_ d: GuardDecision, _ s: GuardSignals) {
-        guard speedCheckTask == nil, settings.onboarded, let id = activeModelId,
+        guard speedCheckTask == nil, settings.onboarded, licensing.status != .needsKey, let id = activeModelId,
               let model = Catalog.model(id), model.mtp != nil,
               let m = installed.first(where: { $0.id == id }), FasterBuild.hasHeads(m, model: model),
               speedUpFits(id), !needsFit(id), let build = engine.build else { return }

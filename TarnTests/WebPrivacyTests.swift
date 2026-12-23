@@ -284,6 +284,8 @@ struct LocalOnlyTests {
         "html.duckduckgo.com": "web search, when it is on",
         "huggingface.co": "model downloads and the model update check",
         "github.com": "the app update feed (Sparkle) and links opened in the browser",
+        "live.dodopayments.com": "checks a license key (Licensing.swift); Debug builds use Dodo's test server",
+        "www.tarndesk.com": "the Buy button, opened in the browser",
         "arxiv.org": "two reference links in Water.swift's comments, never requested",
         "schemas.openxmlformats.org": "Word document XML namespaces, never requested",
         "www.apple.com": "the plist DTD in Info.plist, never requested",

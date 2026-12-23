@@ -23,6 +23,8 @@ enum Backup {
         var appVersion: String?
         var createdAt: Date?
         var chats: Int?
+        /// Made by someone who had Tarn before it was sold, so their next Mac stays free too.
+        var ownedBefore: Bool?
     }
 
     struct Contents {
@@ -35,9 +37,10 @@ enum Backup {
         var memories: [MemoryItem] = []
         /// Images attached to chats (attachments/<id>.jpg).
         var attachmentFiles: [(name: String, data: Data)] = []
+        var ownedBefore = false
     }
 
-    static func export(to dest: URL, chats: [Chat], groups: [ChatGroup] = [], settings: AppSettings, connectors: [ConnectorConfig], memories: [MemoryItem] = []) throws {
+    static func export(to dest: URL, chats: [Chat], groups: [ChatGroup] = [], settings: AppSettings, connectors: [ConnectorConfig], memories: [MemoryItem] = [], ownedBefore: Bool = false) throws {
         try? FileManager.default.removeItem(at: dest)
         let archive = try Archive(url: dest, accessMode: .create)
         func add(_ path: String, _ data: Data) throws {
@@ -45,7 +48,7 @@ enum Backup {
                 data.subdata(in: Int(pos)..<Int(pos) + size)
             }
         }
-        let manifest = Manifest(format: format, version: version, appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, createdAt: Date(), chats: chats.count)
+        let manifest = Manifest(format: format, version: version, appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, createdAt: Date(), chats: chats.count, ownedBefore: ownedBefore ? true : nil)
         try add("manifest.json", JSONFile.encoder.encode(manifest))
         var portable = settings
         portable.onboarded = false
@@ -116,6 +119,9 @@ enum Backup {
             let rel = String(path.dropFirst(prefix.count + "skills/".count))
             if let d = data("skills/" + rel) { out.skillFiles.append((rel, d)) }
         }
+        let oldest = (out.chats.map(\.createdAt) + [manifest.createdAt].compactMap { $0 }).min()
+        out.ownedBefore = manifest.ownedBefore == true
+            || License.backupShowsOwner(appVersion: manifest.appVersion, oldest: oldest, paidSince: Licensing.paidSince)
         out.groups = data("groups.json").flatMap { try? JSONFile.decoder.decode([ChatGroup].self, from: $0) } ?? []
         out.connectors = data("connectors.json").flatMap { try? JSONFile.decoder.decode([ConnectorConfig].self, from: $0) } ?? []
         out.memories = (data("memory.json").flatMap { try? JSONFile.decoder.decode([MemoryItem].self, from: $0) } ?? [])

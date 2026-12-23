@@ -75,7 +75,7 @@ final class TalkController {
     /// The keys went down: remember where the cursor is, open the microphone, show the pill.
     func begin() {
         guard phase == .idle || !busy else { return }
-        guard let model, model.settings.onboarded else { return }
+        guard let model, model.settings.onboarded, model.mayWork(.shortcut) else { return }
         hide?.cancel()
         work?.cancel()
         // Before anything of Tarn's shows: the text goes back to this app, at this cursor.
@@ -247,6 +247,12 @@ final class TalkController {
     var busy: Bool { phase == .listening || phase == .cleaning }
 
     // MARK: The pill
+
+    /// One line for someone in another app, from the rest of Tarn.
+    func tell(_ text: String) {
+        guard phase == .idle || !busy else { return }
+        say(text, seconds: 4)
+    }
 
     private func say(_ text: String, seconds: Double = 2.6) {
         phase = .note(text)

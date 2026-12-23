@@ -11,6 +11,11 @@ enum Paths {
         return url
     }()
 
+    /// The person's own data folder, not a test run's.
+    static var isDefault: Bool {
+        ProcessInfo.processInfo.environment["TARN_DATA_DIR"] == nil && UserDefaults.standard.string(forKey: "TarnDataDir") == nil
+    }
+
     static var chats: URL { dir("chats") }
     static var models: URL {
         if let m = ProcessInfo.processInfo.environment["TARN_MODELS_DIR"] {

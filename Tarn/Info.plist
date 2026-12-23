@@ -34,6 +34,19 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>app.tarn.mac.license</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tarn</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key>
@@ -205,5 +218,13 @@
 	<string>$(TARN_FEED_URL)</string>
 	<key>SUPublicEDKey</key>
 	<string>$(TARN_ED_PUBLIC_KEY)</string>
+	<key>TarnLicenseProduct</key>
+	<string>$(TARN_LICENSE_PRODUCT)</string>
+	<key>TarnLicenseProduct3Macs</key>
+	<string>$(TARN_LICENSE_PRODUCT_3_MACS)</string>
+	<key>TarnLicenseServer</key>
+	<string>$(TARN_LICENSE_SERVER)</string>
+	<key>TarnPaidSince</key>
+	<string>$(TARN_PAID_SINCE)</string>
 </dict>
 </plist>

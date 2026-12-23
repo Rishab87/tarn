@@ -121,6 +121,8 @@ final class ShelfController {
 
     func dragBegan() {
         guard !busy else { return }
+        // Every file drag on the Mac comes through here: without a license key the shelf stays away.
+        guard model?.licensing.status != .needsKey else { return }
         hide?.cancel()
         keepInFront()
         // With a result still showing, the shelf simply takes the next drop.
@@ -190,6 +192,7 @@ final class ShelfController {
         Watch.note("SHELF chose \(action) for \(urls.count) files")
         #endif
         guard !busy, !urls.isEmpty else { return }
+        guard model?.mayWork() ?? true else { close(); return }
         hide?.cancel()
         switch action {
         case .tidy: tidy()

@@ -298,6 +298,7 @@ final class ScreenAskController {
     /// Opens Tarn's small box with no picture, from the global shortcut or the menu bar: ask
     /// anything, or act on the text that was just copied. The shortcut again closes it.
     func openQuickBar() {
+        guard model?.mayWork() ?? true else { return }
         mark.hide()
         TextDelivery.shared.rememberFrontApp()
         if overlay != nil { dismissOverlay(reason: "quick bar") }
@@ -323,6 +324,7 @@ final class ScreenAskController {
     /// at the pointer on that text. Say what to do with it ("friendlier", "fix the grammar") and
     /// Tarn writes it over the selection; ask about it and the answer is in the box.
     func openOnSelection(_ text: String) {
+        guard model?.mayWork() ?? true else { return }
         mark.hide()
         TextDelivery.shared.rememberFrontApp()
         if overlay != nil { dismissOverlay(reason: "selection") }
@@ -418,7 +420,7 @@ final class ScreenAskController {
     /// The chord (or the menu command) fired. `viaChord`: ⌥⌘ is being held, so letting go of it
     /// before drawing cancels.
     func begin(_ mode: CaptureMode, viaChord: Bool = false) async {
-        guard !capturing, overlay == nil else { return }
+        guard !capturing, overlay == nil, model?.mayWork(viaChord ? .shortcut : .tarn) ?? true else { return }
         // The chord's handler has already noted the app in front. Noting it costs nothing now: its
         // text field is read in the background, never before the overlay is up.
         if !viaChord { TextDelivery.shared.rememberFrontApp() }

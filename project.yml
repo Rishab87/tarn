@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.4.1"
-    CURRENT_PROJECT_VERSION: "13"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "14"
     SWIFT_UPCOMING_FEATURE_BARE_SLASH_REGEX_LITERALS: YES
     SWIFT_STRICT_CONCURRENCY: minimal
     ENABLE_USER_SCRIPT_SANDBOXING: NO
@@ -83,6 +83,16 @@ targets:
         # Sparkle updates (Release builds only; empty in Debug, so test builds never check).
         SUFeedURL: $(TARN_FEED_URL)
         SUPublicEDKey: $(TARN_ED_PUBLIC_KEY)
+        # License keys (Tarn/Services/Licensing.swift): the public server, and Tarn's two products on it.
+        TarnLicenseServer: $(TARN_LICENSE_SERVER)
+        TarnLicenseProduct: $(TARN_LICENSE_PRODUCT)
+        TarnLicenseProduct3Macs: $(TARN_LICENSE_PRODUCT_3_MACS)
+        TarnPaidSince: $(TARN_PAID_SINCE)
+        # tarn://activate?key=...: the page after the checkout unlocks Tarn, so nobody has to paste a key.
+        CFBundleURLTypes:
+          - CFBundleURLName: app.tarn.mac.license
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [tarn]
         # Services menu: rewrite selected text in any app, in place, with no permission
         # (Tarn/Services/TextServices.swift). NSTimeout (ms) leaves room for loading the model cold;
         # Tarn answers or gives up by itself before it. An empty NSRequiredContext lets macOS show
@@ -161,6 +171,12 @@ targets:
           ENABLE_HARDENED_RUNTIME: NO
           TARN_FEED_URL: ""
           TARN_ED_PUBLIC_KEY: ""
+          TARN_LICENSE_SERVER: https:/$()/test.dodopayments.com
+          # The test-mode products: tarn ($19.99, 1 Mac) and tarn (3 Macs) ($34.99, up to 3 Macs).
+          # An empty one isn't sold, so its keys are refused.
+          TARN_LICENSE_PRODUCT: pdt_0NuTpRwjBhzn5e1YtKBw3
+          TARN_LICENSE_PRODUCT_3_MACS: pdt_0NuhBYA6SLm5aITEW3ykF
+          TARN_PAID_SINCE: ""
         Release:
           ENABLE_HARDENED_RUNTIME: YES
           # The newest GitHub release always carries appcast.xml (scripts/publish.sh).
@@ -168,6 +184,15 @@ targets:
           # Public half of the update-signing key (Sparkle's generate_keys; the private half stays
           # in the release Mac's login keychain).
           TARN_ED_PUBLIC_KEY: "Ask4Q+CwJbQpepF0z44bHur7am+HPTEn/OsEh3JDHGE="
+          # $() keeps Xcode from reading // as a comment.
+          TARN_LICENSE_SERVER: https:/$()/live.dodopayments.com
+          # The live products' ids, in the same order. scripts/release.sh stops if either is missing
+          # here, or if website/vercel.json doesn't sell these same two (/buy and /buy/3-macs).
+          TARN_LICENSE_PRODUCT: pdt_0NuUgBaQEMMplrnc1QDb5
+          TARN_LICENSE_PRODUCT_3_MACS: pdt_0NuhB2B5aBhe1MGttz9Ur
+          # The day 0.5.0 came out, as YYYY-MM-DD. Set once and never moved: Tarn stays free for people
+          # who set it up before this day. scripts/release.sh stops while it is empty.
+          TARN_PAID_SINCE: "2026-12-23"
   TarnTests:
     type: bundle.unit-test
     platform: macOS

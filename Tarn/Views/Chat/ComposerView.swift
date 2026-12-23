@@ -10,7 +10,9 @@ struct ComposerView: View {
 
     var body: some View {
         Group {
-            if model.activeModelId == nil {
+            if model.licensing.status == .needsKey {
+                NoLicenseComposer()
+            } else if model.activeModelId == nil {
                 LockedComposer()
             } else {
                 editor

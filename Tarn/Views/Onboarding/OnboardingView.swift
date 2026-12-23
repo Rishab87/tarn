@@ -8,6 +8,8 @@ struct OnboardingView: View {
             switch model.onboardingStep {
             case 0: Welcome { withAnimation(.smooth) { model.onboardingStep = 1 } }
             case 1: Origin { withAnimation(.smooth) { model.onboardingStep = 2 } }
+            // Before the model: nobody should wait for a 5 GB download and then meet the price.
+            case 2 where model.licensing.status == .needsKey: KeyStep()
             case 2: Setup { withAnimation(.smooth) { model.onboardingStep = 3 } }
             case 3: LocalAppsStep { withAnimation(.smooth) { model.onboardingStep = 4 } }
             case 4: AccessStep { withAnimation(.smooth) { model.onboardingStep = 5 } }
@@ -121,6 +123,65 @@ private struct ChoiceCard: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+    }
+}
+
+private struct KeyStep: View {
+    @Environment(AppModel.self) private var model
+    @State private var bought = false
+
+    var body: some View {
+        let entering = bought || model.licensing.offered != nil
+        VStack(spacing: 0) {
+            Text("Tarn is \(License.price), once")
+                .font(.display(40))
+                .padding(.bottom, 12)
+            Text("For 1 Mac, with no subscription, and your money back within \(License.refundDays) days, no questions asked. Pay in your browser and Tarn unlocks by itself.")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 500)
+                .padding(.bottom, 28)
+            HStack(spacing: 12) {
+                if !entering {
+                    Button("I already bought it") {
+                        // That page has the key and hands it straight to Tarn. The field is for when it can't.
+                        NSWorkspace.shared.open(License.thanksURL)
+                        withAnimation(.smooth) { bought = true }
+                    }
+                        .buttonStyle(.glass)
+                        .controlSize(.extraLarge)
+                }
+                Button { model.buyTarn() } label: { Text("Buy Tarn").frame(minWidth: 120) }
+                    .primaryButton()
+                    .controlSize(.extraLarge)
+                    .keyboardShortcut(entering ? nil : .defaultAction)
+            }
+            if entering {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        Text("Your browser may ask to open Tarn. Say yes, and it unlocks by itself.").fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Open it again") { NSWorkspace.shared.open(License.thanksURL) }
+                    }
+                    Divider()
+                    Text("Paid on your phone or another Mac? Paste your key. It’s in your email, and in Settings → License on that Mac. A key for 1 Mac has to be removed there first.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    LicenseKeyField()
+                }
+                .padding(18)
+                .frame(maxWidth: 520)
+                .glassEffect(.regular, in: .rect(cornerRadius: 20))
+                .padding(.top, 24)
+                .transition(.opacity)
+            }
+            Button("Had Tarn before version \(License.firstPaidVersion)? Restore a backup from that Mac and it stays free.") {
+                model.importBackup(replace: true)
+            }
+            .buttonStyle(.link)
+            .font(.callout)
+            .padding(.top, 28)
+        }
     }
 }
 

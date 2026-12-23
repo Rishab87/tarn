@@ -98,6 +98,7 @@ final class FilesController {
     /// Reads each file and proposes a name and folder. Nothing on disk changes here. `window`
     /// false: the drop shelf shows the plan itself, so the Tidy window stays closed.
     func planTidy(_ urls: [URL], window: Bool = true) {
+        guard model?.mayWork() ?? true else { return }
         cancelTidy()
         let items = TidyPlanner.files(in: urls)
         tidyMessage = nil

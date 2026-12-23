@@ -13,6 +13,7 @@ struct SettingsView: View {
             Tab("Skills", systemImage: "sparkles", value: "skills") { SkillsPane() }
             Tab("Chats & Backup", systemImage: "archivebox", value: "data") { DataPane() }
             Tab("Updates", systemImage: "arrow.triangle.2.circlepath", value: "updates") { UpdatesPane() }
+            Tab("License", systemImage: "key", value: "license") { LicensePane() }
             Tab("About", systemImage: "info.circle", value: "about") { AboutPane() }
         }
         .frame(width: 640, height: 560)
@@ -620,14 +621,14 @@ private struct AboutPane: View {
                     Mark(size: 34)
                     VStack(alignment: .leading) {
                         Text("Tarn \(version)").font(.title2.weight(.semibold))
-                        Text("A private AI that runs on your Mac. Free and open source.").foregroundStyle(.secondary)
+                        Text("A private AI that runs on your Mac. Open source.").foregroundStyle(.secondary)
                     }
                 }
             }
             Section("Privacy") {
                 Text("Tarn has no account and sends no analytics. What you type and Tarn’s answers are processed by the AI on this Mac and are never sent to any server. Your chats, files, memory and settings stay here.")
                     .foregroundStyle(.secondary)
-                Text("Tarn connects to the internet only to download AI models and check for model updates (Hugging Face), to check for app updates (GitHub), to search the web when that’s on, and to use connectors you add yourself.")
+                Text("Tarn connects to the internet only to download AI models and check for model updates (Hugging Face), to check for app updates (GitHub), to search the web when that’s on, to check your license key if you have one (Dodo Payments), and to use connectors you add yourself.")
                     .foregroundStyle(.secondary)
                 Text("A web search sends only the search words to DuckDuckGo, and opening a page sends only its address to that website, from your internet address like any browser, with no cookies kept. Names, email addresses and phone numbers are taken out of searches, and Tarn opens a link it wasn’t given only after you agree.")
                     .foregroundStyle(.secondary)

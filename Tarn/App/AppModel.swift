@@ -84,6 +84,10 @@ final class AppModel {
     var screenAskIntroOpen = false
     /// The one-time card for people who had Tarn before it could type and listen (TypeIntro).
     var typeIntroOpen = false
+    /// The license key (Tarn/Services/Licensing.swift).
+    let licensing = Licensing()
+    /// The card that asks for a license key.
+    var keyCardOpen = false
     /// Hold ⌃⌥ to talk (Tarn/App/TalkController.swift). Created at boot.
     @ObservationIgnored private(set) var talk: TalkController?
     /// The shelf for dragged files (Tarn/App/ShelfController.swift). Created at boot.
@@ -101,6 +105,8 @@ final class AppModel {
     func boot() async {
         guard !booted else { return }
         settings = JSONFile.read(AppSettings.self, from: Paths.settings) ?? AppSettings()
+        licensing.load(onboarded: settings.onboarded, setUp: Licensing.setUpDate(models: JSONFile.read([InstalledModel].self, from: Paths.modelsState) ?? []))
+        if licensing.status == .needsKey { keyCardOpen = true }
         startApprovalAlerts()
         // Reads the switches and, for those on, what macOS already said. Never asks macOS.
         localApps.load(onboarded: settings.onboarded)
@@ -182,6 +188,7 @@ final class AppModel {
         }
 
         startGuardrails()
+        startLicenseChecks()
 
         for c in connectors where c.enabled { connect(c) }
         if settings.onboarded {
@@ -296,6 +303,8 @@ final class AppModel {
     func showFilesWindow() { files?.show() }
 
     func finishOnboarding() {
+        // Once: a second press on the last screen's button must not start everything twice.
+        guard !settings.onboarded else { return }
         update { $0.onboarded = true }
         // ⌥⌘ and the quick bar start working now, not only after the next launch.
         screenAsk?.apply(enabled: screenAskListening)
@@ -360,6 +369,8 @@ final class AppModel {
 
     @discardableResult
     func ensureEngine(needVision: Bool = false) async throws -> String {
+        // The entry points ask `mayWork` first and explain; this covers everything else.
+        guard licensing.status != .needsKey else { throw ToolFailure(License.needsKeyLine) }
         guard let id = activeModelId, let m = installed.first(where: { $0.id == id }) else {
             throw ToolFailure("Tarn is still setting up its AI. Chat unlocks when the download finishes.")
         }
@@ -933,6 +944,7 @@ final class AppModel {
         }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty || !attachments.isEmpty else { return false }
+        guard mayWork() else { return false }
         let id = currentId ?? createChat().id
         guard runs[id] == nil else { return false }
         mutate(id) {
@@ -946,13 +958,13 @@ final class AppModel {
     }
 
     func retry(_ chatId: String) {
-        guard runs[chatId] == nil else { return }
+        guard runs[chatId] == nil, mayWork() else { return }
         mutate(chatId) { $0.dropTrailingAnswers() }
         respond(chatId)
     }
 
     func editAndResend(_ chatId: String, messageId: String, text: String) {
-        guard runs[chatId] == nil, let i = store.chats[chatId]?.messages.firstIndex(where: { $0.id == messageId && $0.role == .user }) else { return }
+        guard runs[chatId] == nil, let i = store.chats[chatId]?.messages.firstIndex(where: { $0.id == messageId && $0.role == .user }), mayWork() else { return }
         mutate(chatId) { $0.edit(at: i, text: text) }
         respond(chatId)
     }
@@ -1703,7 +1715,8 @@ final class AppModel {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let chats = Array(store.chats.values)
         do {
-            try Backup.export(to: url, chats: chats, groups: store.groups, settings: settings, connectors: connectors, memories: memories)
+            try Backup.export(to: url, chats: chats, groups: store.groups, settings: settings, connectors: connectors, memories: memories,
+                              ownedBefore: licensing.record.ownedBefore)
             showToast("Saved a backup of \(chats.filter { !$0.messages.isEmpty }.count) chats.")
         } catch {
             showToast("Couldn’t save the backup: \(error.localizedDescription)", error: true)
@@ -1720,6 +1733,7 @@ final class AppModel {
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         do {
             let contents = try Backup.read(url)
+            if contents.ownedBefore { licensing.noteOwnedBefore() }
             for id in runs.keys { stop(id) }
             if replace { store.deleteAll() }
             var result = ImportResult(skipped: contents.skipped)
@@ -1783,6 +1797,8 @@ final class AppModel {
     ///     approval card, the engine's prompt timings (READ) and summaries (COMPACT) to tour.log.
     ///   -TarnOffScreen YES  parks every window off-screen (any Debug run).
     ///   -TarnContextTokens 4096  runs the model with a smaller memory (see contextFor).
+    ///   -TarnLicenseFlow <key>  no key, a wrong key, the key, Settings, Remove: a few seconds each,
+    ///     logging the license status and the window ids. Use with -TarnLicenseServer and -TarnLicenseProduct.
     ///   -TarnDumpRequests YES  saves each chat request body to <data>/requests.
     ///   -TarnRenderTranscript <dir>  draws a stored chat's summary divider and the summarizing
     ///     status line to PNGs (TranscriptRender), then quits. No model needed.
@@ -1819,6 +1835,10 @@ final class AppModel {
         }
         if let mode = d.string(forKey: "TarnMeasure") {
             Task { await runMeasure(mode) }
+            return
+        }
+        if let key = d.string(forKey: "TarnLicenseFlow") {
+            Task { await runLicenseFlow(key) }
             return
         }
         // -TarnRealLocalTest YES: the real Calendar and Reminders, writing only into a "Tarn test"
@@ -2077,6 +2097,28 @@ final class AppModel {
         if let card { tourLog("CARDTEXT \(card.title) | \(card.detail.replacingOccurrences(of: "\n", with: " | ")) | onlyOnce=\(card.onlyOnce == true)") }
         // Real calendar data never goes into the log: the first line only ("Events for … (3):").
         if let result { tourLog("RESULT \((RealLocalTest.active ? String(result.prefix { $0 != "\n" }) : result.replacingOccurrences(of: "\n", with: " | ")).prefix(700))") }
+    }
+
+    private func runLicenseFlow(_ key: String) async {
+        func note(_ step: String) async {
+            try? await Task.sleep(for: .seconds(2))
+            let windows = NSApp.windows.filter { $0.isVisible && !($0 is NSPanel) && $0.frame.height > 200 }
+            tourLog("\(step) status=\(licensing.status) problem=\(licensing.problem ?? "none") may=\(licensing.status != .needsKey) windows=\(windows.map(\.windowNumber))")
+            try? await Task.sleep(for: .seconds(3))
+        }
+        await note("START")
+        let sent = send("Hello", attachments: [])
+        tourLog("SEND accepted=\(sent)")
+        await activateLicense("WRONG-KEY")
+        await note("WRONG")
+        showLicense()
+        await note("SETTINGS-NONE")
+        await activateLicense(key)
+        await note("ACTIVATED")
+        await licensing.remove()
+        await note("REMOVED")
+        tourLog("DONE")
+        NSApp.terminate(nil)
     }
 
     private func tourLog(_ s: String) {

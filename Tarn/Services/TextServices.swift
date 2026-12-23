@@ -116,6 +116,7 @@ final class TextServices: NSObject {
         guard body.count <= Self.maxCharacters else {
             return .failure(Failure(message: "That’s too much text for one rewrite. Select a few paragraphs at a time."))
         }
+        guard model?.mayWork() ?? true else { return .failure(Failure(message: License.needsKeyLine)) }
         guard !busy else { return .failure(Failure(message: "Tarn is still working on the last request. Try again in a moment.")) }
         busy = true
         defer { busy = false }

@@ -75,13 +75,17 @@ struct RootView: View {
             } else {
                 MainView()
                     .overlay {
+                        if model.licensing.status == .needsKey {
+                            if model.keyCardOpen { LicenseCard() }
+                        }
                         // Once, for people updating from a version where ⌥⌘ was off by default.
-                        if model.showsScreenAskIntro { ScreenAskIntroCard() }
+                        else if model.showsScreenAskIntro { ScreenAskIntroCard() }
                         // Once, for people who had Tarn before Calendar, Reminders and Notes.
                         else if model.localApps.introOpen { LocalAppsIntroCard() }
                         // Once, for people who had Tarn before it could type and listen.
                         else if model.typeIntroOpen { TypeIntroCard() }
                     }
+                    .animation(.smooth, value: model.keyCardOpen)
                     .animation(.smooth, value: model.showsScreenAskIntro)
                     .animation(.smooth, value: model.localApps.introOpen)
                     .animation(.smooth, value: model.typeIntroOpen)
@@ -160,13 +164,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Files and folders dropped on the Dock icon (or opened with Tarn): offer to tidy them.
     func application(_ application: NSApplication, open urls: [URL]) {
         pendingOpen += urls.filter(\.isFileURL)
+        // The page after the checkout, unlocking Tarn. When the link launched Tarn, it waits too.
+        if let key = urls.compactMap(License.key(in:)).first { pendingKey = key }
         if model.booted { openPending() }
     }
 
     /// A drop can launch Tarn; then the files wait until it has started.
     private var pendingOpen: [URL] = []
+    private var pendingKey: String?
 
     func openPending() {
+        if let key = pendingKey {
+            pendingKey = nil
+            Task { await model.unlock(with: key) }
+        }
         guard !pendingOpen.isEmpty, let files = model.files else { return }
         files.planTidy(pendingOpen)
         pendingOpen = []
