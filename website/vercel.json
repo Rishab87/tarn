@@ -1,5 +1,38 @@
 {
   "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/buy",
+      "destination": "https://checkout.dodopayments.com/buy/pdt_0NuUgBaQEMMplrnc1QDb5?quantity=1&showDiscounts=false&redirect_url=https%3A%2F%2Fwww.tarndesk.com%2Fthanks",
+      "permanent": false
+    },
+    {
+      "source": "/buy/3-macs",
+      "destination": "https://checkout.dodopayments.com/buy/pdt_0NuhB2B5aBhe1MGttz9Ur?quantity=1&showDiscounts=false&redirect_url=https%3A%2F%2Fwww.tarndesk.com%2Fthanks",
+      "permanent": false
+    },
+    {
+      "source": "/buy/app",
+      "destination": "https://checkout.dodopayments.com/buy/pdt_0NuUgBaQEMMplrnc1QDb5?quantity=1&showDiscounts=false&redirect_url=https%3A%2F%2Fwww.tarndesk.com%2Funlock",
+      "permanent": false
+    },
+    {
+      "source": "/download",
+      "destination": "https://github.com/Rishab87/tarn/releases/latest/download/Tarn.dmg",
+      "permanent": false
+    },
+    {
+      "source": "/key",
+      "destination": "https://customer.dodopayments.com/login/bus_0NuTdzH5MiF4Tufk5mYkq",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/unlock",
+      "destination": "/thanks"
+    }
+  ],
   "headers": [
     {
       "source": "/download/(.*)",

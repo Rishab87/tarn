@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fix, shorten or soften text in any app on your Mac · tarn</title>
+  <meta name="description" content="Fix, shorten, continue or change the tone of text in any app on a Mac, in place: macOS Writing Tools first, then how tarn rewrites your words where they are.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f2f2ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1011" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://www.tarndesk.com/rewrite-text-any-app-mac">
+  <meta property="og:site_name" content="tarn">
+  <meta property="og:title" content="Fix, shorten or soften text in any app on your Mac · tarn">
+  <meta property="og:description" content="Fix, shorten, continue or change the tone of text in any app on a Mac, in place: macOS Writing Tools first, then how tarn rewrites your words where they are.">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://www.tarndesk.com/rewrite-text-any-app-mac">
+  <meta property="og:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="tarn: an ai that lives on your mac. Two pixel peaks over a lake at night.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Fix, shorten or soften text in any app on your Mac · tarn">
+  <meta name="twitter:description" content="Fix, shorten, continue or change the tone of text in any app on a Mac, in place: macOS Writing Tools first, then how tarn rewrites your words where they are.">
+  <meta name="twitter:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/icon-180.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script>try { var t = localStorage.getItem('tarn-theme'); if (t) document.documentElement.dataset.theme = t } catch (e) {}</script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "tarn",
+  "url": "https://www.tarndesk.com/",
+  "description": "A private AI for your Mac that works offline. Circle anything on screen, talk instead of typing, drop files on the notch, or chat.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "macOS 26 or later",
+  "softwareRequirements": "A Mac with Apple silicon and at least 8 GB of memory",
+  "image": "https://www.tarndesk.com/assets/og.png?v=2",
+  "offers": {
+    "@type": "Offer",
+    "price": "19.99",
+    "priceCurrency": "USD",
+    "url": "https://www.tarndesk.com/buy"
+  }
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "does it work in every app?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It works in apps whose text boxes macOS lets tarn read and type into, once you allow Accessibility. When an app doesn’t share its text, tarn reads it by copying, or asks you to click where the result should go."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "can i undo a rewrite?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Press ⌘Z in that app, or click Undo in tarn’s box."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "is my text sent anywhere?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The AI model runs on your Mac, and it works with Wi-Fi off once tarn is set up."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "will it change what i meant?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It’s asked to keep everything you wrote and change only how it reads. It’s a small model and can still slip, so read the new version before you send it."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "what does tarn cost?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see refunds."
+      }
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <header class="menubar">
+    <nav class="menu-left" aria-label="Site">
+      <a class="brand" href="/" aria-label="tarn home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 19 L11 8.5 L15.5 14 L19.5 9.5 L29 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 23.5 C10 21.2 22 21.2 26 23.5 C22 27 10 27 6 23.5 Z" fill="currentColor"/></svg>
+        tarn
+      </a>
+      <a href="https://github.com/Rishab87/tarn">github</a>
+      <a href="/privacy">privacy</a>
+      <a href="/terms">terms</a>
+      <a href="/refunds">refunds</a>
+    </nav>
+    <div class="menu-right">
+      <span class="status" role="img" title="works offline" aria-label="works offline">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.2a14 14 0 0 1 19 0M5.6 12.5a9.5 9.5 0 0 1 12.8 0M8.8 15.8a5 5 0 0 1 6.4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/><path d="M4 3.5l16 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </span>
+      <button class="status theme" type="button" aria-label="appearance: system" title="appearance">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+      </button>
+      <time class="clock" aria-hidden="true"></time>
+      <a class="menu-buy" href="/buy" data-buy>buy</a>
+    </div>
+  </header>
+  <main>
+    <article class="page guide">
+      <h1>Fix your writing right where you typed it</h1>
+      <p>You wrote it fast, and now it needs fixing: typos, a missing capital, a sentence that runs on, a tone that’s too blunt. Copying it into a chat app and back is slow. tarn works on the text where it is, in any app, and puts the new version in its place.</p>
+      <figure class="win shot">
+        <img src="/assets/shots/guide-fix-in-place.jpg" width="1200" height="870" alt="Top: a draft note in lower case with missing apostrophes, and tarn’s choices beside it: Fix, Shorter and Continue. Bottom: the same note fixed in place with capitals and punctuation, and tarn’s Undo, Shorter and More formal buttons.">
+        <figcaption>From a real recording: a rough note with tarn’s Fix, Shorter and Continue beside it (top). After Fix, the same words with capitals and punctuation, replaced in place (bottom).</figcaption>
+      </figure>
+      <h2>What macOS offers</h2>
+      <p>If your Mac has Apple Intelligence, macOS has Writing Tools. Apple’s steps: select the text, Control-click it, choose Writing Tools, then Show Writing Tools, and pick an option to refine it. Apple notes that Apple Intelligence isn’t available in all languages or regions. See <a href="https://support.apple.com/guide/mac-help/find-the-right-words-with-writing-tools-mchldcd6c260/mac">Use Writing Tools on Mac</a>.</p>
+      <h2>With tarn: hold, click, choose</h2>
+      <ol>
+        <li>Hold Option-Command (⌥⌘) and click in the text box you’re writing in.</li>
+        <li>Choose from the box that opens at the pointer. With text in it: Fix, Shorter or Continue, with More formal, Friendlier, Translate and Draft a reply under “…”. With part of it selected: Fix, Shorter or More formal. In an empty box: Draft a reply.</li>
+        <li>Or type what you want, such as “warmer” or “say no politely”.</li>
+      </ol>
+      <p>Fix, Shorter and More formal replace your own words with the new version. Continue and Draft a reply are typed at your cursor. You don’t paste anything: tarn types it, leaves your clipboard as it was, and ⌘Z takes it back. After a rewrite the box offers Shorter and More formal again, so you can keep going.</p>
+      <p>It works on what you selected, or on the whole box when nothing is selected. In a long document, over 6,000 characters, it works on the paragraph at your cursor.</p>
+      <h2>From the right-click menu</h2>
+      <p>Select text in any app, Control-click it and open Services. tarn adds Fix, Shorter, More formal, Friendlier and Translate there, which replace the selection, and Ask, where you say what you want. These need no permission.</p>
+      <h2>Good to know</h2>
+      <ul>
+        <li>Typing into other apps needs macOS’s Accessibility permission. tarn asks the first time it has something to type.</li>
+        <li>Password fields are never read or typed into.</li>
+        <li>Some apps don’t tell macOS what’s in their text boxes. tarn then reads the text by copying it, and asks you to select a part if there are more than 6,000 characters.</li>
+        <li>If tarn can’t tell where the text should go, it asks you to click there, then types it.</li>
+        <li>The rewrites come from a small model on your Mac. It’s asked to keep everything you wrote, but read the result before you send it.</li>
+        <li>tarn needs a Mac with Apple silicon (M1 or later), macOS 26 or later and at least 8 GB of memory.</li>
+      </ul>
+      <p class="buy"><a class="btn" href="/buy" data-buy>buy tarn for $19.99</a></p>
+      <p class="req">one payment, 14-day refunds, no questions asked. for apple silicon macs on macos 26 or later</p>
+      <p class="more">Related: <a href="/voice-typing-mac">talk instead of typing</a>, and <a href="/circle-on-mac-screen">circle a message and reply to it</a>.</p>
+    </article>
+
+    <section class="faq" aria-labelledby="questions-title">
+      <h2 id="questions-title">questions</h2>
+      <details>
+        <summary>does it work in every app?</summary>
+        <p>It works in apps whose text boxes macOS lets tarn read and type into, once you allow Accessibility. When an app doesn’t share its text, tarn reads it by copying, or asks you to click where the result should go.</p>
+      </details>
+      <details>
+        <summary>can i undo a rewrite?</summary>
+        <p>Yes. Press ⌘Z in that app, or click Undo in tarn’s box.</p>
+      </details>
+      <details>
+        <summary>is my text sent anywhere?</summary>
+        <p>No. The AI model runs on your Mac, and it works with Wi-Fi off once tarn is set up.</p>
+      </details>
+      <details>
+        <summary>will it change what i meant?</summary>
+        <p>It’s asked to keep everything you wrote and change only how it reads. It’s a small model and can still slip, so read the new version before you send it.</p>
+      </details>
+      <details>
+        <summary>what does tarn cost?</summary>
+        <p>It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see <a href="/refunds">refunds</a>.</p>
+      </details>
+    </section>
+  </main>
+  <footer class="foot">
+    <p><a href="/">back to tarn</a> <a href="/privacy">privacy</a> <a href="/terms">terms</a> <a href="/refunds">refunds</a></p>
+    <p class="guides"><a href="/copy-table-from-screenshot-mac">copy a table from a screenshot</a> <a href="/circle-on-mac-screen">circle anything on screen</a> <a href="/rename-files-with-ai-mac">rename files with ai</a> <a href="/organize-downloads-folder-mac">tidy your downloads</a> <a href="/voice-typing-mac">voice typing</a> <a href="/rewrite-text-any-app-mac" aria-current="page">rewrite text in any app</a> <a href="/offline-ai-mac">offline ai for mac</a> <a href="/ai-without-internet">ai without internet</a></p>
+  </footer>
+  <script src="/script.js"></script>
+</body>
+</html>

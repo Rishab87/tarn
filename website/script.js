@@ -31,11 +31,10 @@
   tick()
   setInterval(tick, 15000)
 
-  // Tarn only runs on Macs. On phones and PCs, say so instead of downloading a file that can't open.
-  var ua = navigator.userAgent
-  var isMac = /Macintosh|Mac OS X/.test(ua) && !/iPhone|iPad|iPod/.test(ua) && !('ontouchend' in document && navigator.maxTouchPoints > 1)
-  if (!isMac) {
-    document.querySelectorAll('[data-download]').forEach(function (a) {
+  // Tarn only runs on Macs. On a PC, say so instead of selling something that can't run there.
+  // A phone's owner may have a Mac at home, so they can still buy.
+  if (!/Macintosh|Mac OS X|iPhone|iPad|iPod|Android/.test(navigator.userAgent)) {
+    document.querySelectorAll('[data-buy]').forEach(function (a) {
       if (!a.classList.contains('btn')) { a.style.display = 'none'; return }
       a.textContent = 'tarn is for mac'
       a.setAttribute('aria-disabled', 'true')
@@ -123,6 +122,10 @@
     var relayout = function () { clearTimeout(resizing); resizing = setTimeout(function () { measure(); redraw() }, 120) }
     window.addEventListener('resize', relayout)
     window.addEventListener('load', relayout)                 // late images can change the page's height
+    // An answer opening or closing changes the page's height too: refill the deep water at once.
+    document.querySelectorAll('details').forEach(function (d) {
+      d.addEventListener('toggle', function () { measure(); redraw() })
+    })
     darkScheme.addEventListener('change', function () { redraw() })
     if ('IntersectionObserver' in window) {
       new IntersectionObserver(function (e) { onScreen = e[0].isIntersecting }).observe(canvas)

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rename files automatically on Mac, from what’s inside them · tarn</title>
+  <meta name="description" content="Rename files on a Mac from what they contain: Finder’s own batch rename first, then how tarn reads each file on your Mac and suggests a clear name and a folder.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f2f2ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1011" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://www.tarndesk.com/rename-files-with-ai-mac">
+  <meta property="og:site_name" content="tarn">
+  <meta property="og:title" content="Rename files automatically on Mac, from what’s inside them · tarn">
+  <meta property="og:description" content="Rename files on a Mac from what they contain: Finder’s own batch rename first, then how tarn reads each file on your Mac and suggests a clear name and a folder.">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://www.tarndesk.com/rename-files-with-ai-mac">
+  <meta property="og:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="tarn: an ai that lives on your mac. Two pixel peaks over a lake at night.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Rename files automatically on Mac, from what’s inside them · tarn">
+  <meta name="twitter:description" content="Rename files on a Mac from what they contain: Finder’s own batch rename first, then how tarn reads each file on your Mac and suggests a clear name and a folder.">
+  <meta name="twitter:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/icon-180.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script>try { var t = localStorage.getItem('tarn-theme'); if (t) document.documentElement.dataset.theme = t } catch (e) {}</script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "tarn",
+  "url": "https://www.tarndesk.com/",
+  "description": "A private AI for your Mac that works offline. Circle anything on screen, talk instead of typing, drop files on the notch, or chat.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "macOS 26 or later",
+  "softwareRequirements": "A Mac with Apple silicon and at least 8 GB of memory",
+  "image": "https://www.tarndesk.com/assets/og.png?v=2",
+  "offers": {
+    "@type": "Offer",
+    "price": "19.99",
+    "priceCurrency": "USD",
+    "url": "https://www.tarndesk.com/buy"
+  }
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "does it rename anything without asking?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Not from the Tidy window: nothing changes until you press Apply, and you can untick any row. Dropping files on the notch and choosing Rename & organize applies the names right away, with one Undo for all of them."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "can i undo it?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Undo puts every file back under its old name and in its old place, even after a restart. A file you have moved again since then is left alone."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "are my files uploaded?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. tarn reads them on your Mac with its own AI model, and it works with Wi-Fi off once it’s set up."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "which files can it read?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "PDFs, including scans, Word, RTF and OpenDocument files, plain text, screenshots and photos. Files with no text, such as videos and installers, keep their names."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "what does tarn cost?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see refunds."
+      }
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <header class="menubar">
+    <nav class="menu-left" aria-label="Site">
+      <a class="brand" href="/" aria-label="tarn home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 19 L11 8.5 L15.5 14 L19.5 9.5 L29 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 23.5 C10 21.2 22 21.2 26 23.5 C22 27 10 27 6 23.5 Z" fill="currentColor"/></svg>
+        tarn
+      </a>
+      <a href="https://github.com/Rishab87/tarn">github</a>
+      <a href="/privacy">privacy</a>
+      <a href="/terms">terms</a>
+      <a href="/refunds">refunds</a>
+    </nav>
+    <div class="menu-right">
+      <span class="status" role="img" title="works offline" aria-label="works offline">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.2a14 14 0 0 1 19 0M5.6 12.5a9.5 9.5 0 0 1 12.8 0M8.8 15.8a5 5 0 0 1 6.4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/><path d="M4 3.5l16 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </span>
+      <button class="status theme" type="button" aria-label="appearance: system" title="appearance">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+      </button>
+      <time class="clock" aria-hidden="true"></time>
+      <a class="menu-buy" href="/buy" data-buy>buy</a>
+    </div>
+  </header>
+  <main>
+    <article class="page guide">
+      <h1>Let your Mac name your files from what’s inside them</h1>
+      <p>Files arrive with names that say nothing: scan0004.pdf, IMG_2291.png, download.pdf. To find one later you open them one by one. tarn reads each file and suggests a name that says what it is, plus a folder to put it in. You check the list, then apply it.</p>
+      <figure class="win shot">
+        <img src="/assets/shots/tarn-3-tidy-files.jpg" width="2560" height="1600" alt="tarn’s Tidy window for a Downloads folder: eight files such as download.pdf, IMG_2291.png and scan0005.pdf, each with a suggested name like Yoga studio timetable Dec 2026, Corner Cafe receipt or Electricity Bill Nov 2026, a folder, and an Apply 8 Changes button.">
+        <figcaption>tarn’s Tidy window: each file’s name now, the name tarn suggests, its folder, and how tarn knew. Nothing changes until you press Apply.</figcaption>
+      </figure>
+      <h2>Renaming in Finder</h2>
+      <p>Finder can rename many files at once. Apple’s steps: select the files, Control-click one of them and choose Rename. Under Rename Finder Items, pick one of three ways:</p>
+      <ul>
+        <li>Replace text: find a word in the names and swap it for another.</li>
+        <li>Add text: put words before or after each name.</li>
+        <li>Format: a name plus an index, a counter or a date.</li>
+      </ul>
+      <p>Then click Rename. That’s quick for a set of photos from one day, but the new names follow the pattern you set, not what’s in each file. Apple also says that with Apple Intelligence, Finder can suggest file names when you create or rename documents, once you turn on Suggest File Names in Finder settings, and that it isn’t available in all languages or regions. See <a href="https://support.apple.com/guide/mac-help/rename-files-folders-and-disks-on-mac-mchlp1144/mac">Rename files, folders, and disks on Mac</a>.</p>
+      <h2>Renaming with tarn</h2>
+      <p>Drop files or a folder on tarn’s window or its Dock icon, or choose Tidy files… from tarn’s menu bar icon. tarn reads each file on your Mac and fills a table: the name now, the new name, the folder, and how it knew. Untick any row to leave that file alone, change a name if you like, then press Apply.</p>
+      <p>To skip the table, start dragging the files in Finder. The notch opens into a drop zone, or a shelf slides out under the menu bar on a Mac without one. Drop them and choose Rename &amp; organize: the files are renamed and sorted right away, and the list of changes comes with one Undo.</p>
+      <h2>How it picks a name</h2>
+      <p>tarn reads the text of documents and PDFs, the words in screenshots and photos, and the first page of a scanned PDF. A screenshot gets the date it was taken in front, like “2026-11-28 Weekend to-do list.png”. A document gets the date its text mentions, like “Electricity Bill Nov 2026.pdf”. Each file goes into a folder inside the same folder: Screenshots, Photos, Receipts, Travel, Documents, Videos, Audio, Archives or Installers.</p>
+      <p>It never deletes a file and never writes over one. If a name is taken, it adds a number. The extension stays exactly as it was. Undo puts every file back, even after a restart.</p>
+      <h2>What it gets wrong</h2>
+      <ul>
+        <li>It reads only the start of each file. A document whose first page says little gets a vaguer name.</li>
+        <li>The model sometimes adds a date the text doesn’t support. That’s what the list is for: check it before you apply.</li>
+        <li>A picture with almost no text is named from what the image shows, once the part of tarn’s model that reads pictures has downloaded. Videos, sound files, archives and installers keep their names and only move into a folder.</li>
+        <li>A dropped folder means the files directly inside it. Its subfolders are left as they are. Up to 500 files at a time.</li>
+        <li>The first time you drop files from Downloads, Desktop or Documents, macOS may ask you to let tarn open that folder.</li>
+        <li>tarn needs a Mac with Apple silicon (M1 or later), macOS 26 or later and at least 8 GB of memory.</li>
+      </ul>
+      <p class="buy"><a class="btn" href="/buy" data-buy>buy tarn for $19.99</a></p>
+      <p class="req">one payment, 14-day refunds, no questions asked. for apple silicon macs on macos 26 or later</p>
+      <p class="more">Related: <a href="/organize-downloads-folder-mac">clear out your Downloads folder in one drag</a>, and <a href="/copy-table-from-screenshot-mac">pull a table out of a pile of files</a>.</p>
+    </article>
+
+    <section class="faq" aria-labelledby="questions-title">
+      <h2 id="questions-title">questions</h2>
+      <details>
+        <summary>does it rename anything without asking?</summary>
+        <p>Not from the Tidy window: nothing changes until you press Apply, and you can untick any row. Dropping files on the notch and choosing Rename &amp; organize applies the names right away, with one Undo for all of them.</p>
+      </details>
+      <details>
+        <summary>can i undo it?</summary>
+        <p>Yes. Undo puts every file back under its old name and in its old place, even after a restart. A file you have moved again since then is left alone.</p>
+      </details>
+      <details>
+        <summary>are my files uploaded?</summary>
+        <p>No. tarn reads them on your Mac with its own AI model, and it works with Wi-Fi off once it’s set up.</p>
+      </details>
+      <details>
+        <summary>which files can it read?</summary>
+        <p>PDFs, including scans, Word, RTF and OpenDocument files, plain text, screenshots and photos. Files with no text, such as videos and installers, keep their names.</p>
+      </details>
+      <details>
+        <summary>what does tarn cost?</summary>
+        <p>It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see <a href="/refunds">refunds</a>.</p>
+      </details>
+    </section>
+  </main>
+  <footer class="foot">
+    <p><a href="/">back to tarn</a> <a href="/privacy">privacy</a> <a href="/terms">terms</a> <a href="/refunds">refunds</a></p>
+    <p class="guides"><a href="/copy-table-from-screenshot-mac">copy a table from a screenshot</a> <a href="/circle-on-mac-screen">circle anything on screen</a> <a href="/rename-files-with-ai-mac" aria-current="page">rename files with ai</a> <a href="/organize-downloads-folder-mac">tidy your downloads</a> <a href="/voice-typing-mac">voice typing</a> <a href="/rewrite-text-any-app-mac">rewrite text in any app</a> <a href="/offline-ai-mac">offline ai for mac</a> <a href="/ai-without-internet">ai without internet</a></p>
+  </footer>
+  <script src="/script.js"></script>
+</body>
+</html>

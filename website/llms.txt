@@ -1,0 +1,60 @@
+# tarn
+
+> tarn is a private AI app for the Mac. Its AI runs on open models on the Mac itself, so it works offline and needs no account. It costs from $19.99 once, with no subscription.
+
+## What it does
+
+- Circle anything on screen (hold Option-Command) to reply to it, summarize it, copy its text, or ask about it. A reply is typed where the cursor was.
+- Hold Control-Option and talk: filler words are removed, the grammar is fixed, and the clean text is typed at the cursor, in any app.
+- Drag files onto the notch to rename and sort them, summarize them, or pull one table out of them. One undo puts renamed files back.
+- A chat window, with memory, web search, images, files and connectors.
+- tarn picks a model for the Mac's memory: open Qwen models, run by llama.cpp.
+
+## Shortcuts
+
+All work in every app and are on by default; each can be turned off in settings.
+
+- Option-Command, hold and circle: ask about anything on screen.
+- Option-Command, hold and click in a text box: fix, shorten or continue what was written.
+- Option-Space: the quick bar, to ask anything or work on copied text. Another shortcut can be picked in settings.
+- Control-Option, hold and talk: what is said is typed at the cursor.
+- Drag files: a shelf opens out of the notch, or under the menu bar on a Mac without one, to rename and sort them, summarize them, or pull one table out of them.
+
+## What it needs
+
+- A Mac with Apple silicon, macOS 26 or later, and at least 8 GB of memory. It does not run on Intel Macs, Windows or phones.
+- An internet connection the first time, to download the model (about 3.5 GB on an 8 GB Mac, about 7 GB on a 16 GB Mac) and to unlock with a license key. After that the AI works offline.
+
+## Price and license
+
+- Two licenses, each paid once. No subscription, no account, no trial. Full refunds within 14 days, no questions asked.
+  - tarn, $19.99: 1 Mac.
+  - tarn for 3 Macs, $34.99: up to 3 Macs.
+- Both include updates. How major versions work is in the terms: https://www.tarndesk.com/terms
+- A key works on 1 Mac, or on up to 3 with tarn for 3 Macs. It can be removed from one Mac in tarn's settings and used on another.
+- Anyone who had tarn set up before version 0.5.0 keeps it, with nothing to buy.
+- The source code is open, under the MIT license.
+
+## What leaves the Mac
+
+Chats, files and the screen stay on the Mac. tarn goes online to download its model and check for a newer one, to check for app updates, for web searches when web search is on (only the search words are sent), and about once a week to check a bought key (the key and the Mac's model are sent). Connectors the user adds receive only what the user approves.
+
+## Guides
+
+- Copy a table from a screenshot, scan or PDF into a spreadsheet: https://www.tarndesk.com/copy-table-from-screenshot-mac
+- Circle anything on the Mac's screen and ask about it: https://www.tarndesk.com/circle-on-mac-screen
+- Rename files from what is inside them: https://www.tarndesk.com/rename-files-with-ai-mac
+- Organize the Downloads folder: https://www.tarndesk.com/organize-downloads-folder-mac
+- Voice typing that removes filler words: https://www.tarndesk.com/voice-typing-mac
+- Fix, shorten or rewrite text in any app: https://www.tarndesk.com/rewrite-text-any-app-mac
+- An AI for the Mac that works offline: https://www.tarndesk.com/offline-ai-mac
+- Using AI without internet on a Mac: https://www.tarndesk.com/ai-without-internet
+
+## Links
+
+- Website and purchase: https://www.tarndesk.com/
+- Privacy: https://www.tarndesk.com/privacy
+- Terms: https://www.tarndesk.com/terms
+- Refunds: https://www.tarndesk.com/refunds
+- Source code: https://github.com/Rishab87/tarn
+- Changelog: https://github.com/Rishab87/tarn/blob/main/CHANGELOG.md

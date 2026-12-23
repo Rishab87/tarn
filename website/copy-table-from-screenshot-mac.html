@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Copy a table from a screenshot or PDF into a spreadsheet on Mac · tarn</title>
+  <meta name="description" content="How to get a table from a screenshot, a scan or a PDF into a spreadsheet on a Mac: the ways built into macOS and Excel first, then copying it as rows and columns with tarn.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f2f2ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1011" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://www.tarndesk.com/copy-table-from-screenshot-mac">
+  <meta property="og:site_name" content="tarn">
+  <meta property="og:title" content="Copy a table from a screenshot or PDF into a spreadsheet on Mac · tarn">
+  <meta property="og:description" content="How to get a table from a screenshot, a scan or a PDF into a spreadsheet on a Mac: the ways built into macOS and Excel first, then copying it as rows and columns with tarn.">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://www.tarndesk.com/copy-table-from-screenshot-mac">
+  <meta property="og:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="tarn: an ai that lives on your mac. Two pixel peaks over a lake at night.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Copy a table from a screenshot or PDF into a spreadsheet on Mac · tarn">
+  <meta name="twitter:description" content="How to get a table from a screenshot, a scan or a PDF into a spreadsheet on a Mac: the ways built into macOS and Excel first, then copying it as rows and columns with tarn.">
+  <meta name="twitter:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/icon-180.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script>try { var t = localStorage.getItem('tarn-theme'); if (t) document.documentElement.dataset.theme = t } catch (e) {}</script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "tarn",
+  "url": "https://www.tarndesk.com/",
+  "description": "A private AI for your Mac that works offline. Circle anything on screen, talk instead of typing, drop files on the notch, or chat.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "macOS 26 or later",
+  "softwareRequirements": "A Mac with Apple silicon and at least 8 GB of memory",
+  "image": "https://www.tarndesk.com/assets/og.png?v=2",
+  "offers": {
+    "@type": "Offer",
+    "price": "19.99",
+    "priceCurrency": "USD",
+    "url": "https://www.tarndesk.com/buy"
+  }
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "does it keep the rows and columns?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Copy CSV puts the table on your clipboard as comma-separated rows, and spreadsheet apps paste that into separate cells. Check the figures before you rely on them."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "does it work on a scanned pdf or a photo of a page?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, if the table is readable on your screen. tarn reads what the screen shows, not the file, so a scan with no text layer works too. When the picture has no clear grid, the AI reads it, and you may have more to correct."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "is my document uploaded anywhere?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The capture, the text recognition and the AI model all run on your Mac."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "does it need the internet?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Only the first time, to download its AI model and to activate your key. After that, Copy CSV works with Wi-Fi off."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "what does tarn cost?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see refunds."
+      }
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <header class="menubar">
+    <nav class="menu-left" aria-label="Site">
+      <a class="brand" href="/" aria-label="tarn home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 19 L11 8.5 L15.5 14 L19.5 9.5 L29 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 23.5 C10 21.2 22 21.2 26 23.5 C22 27 10 27 6 23.5 Z" fill="currentColor"/></svg>
+        tarn
+      </a>
+      <a href="https://github.com/Rishab87/tarn">github</a>
+      <a href="/privacy">privacy</a>
+      <a href="/terms">terms</a>
+      <a href="/refunds">refunds</a>
+    </nav>
+    <div class="menu-right">
+      <span class="status" role="img" title="works offline" aria-label="works offline">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.2a14 14 0 0 1 19 0M5.6 12.5a9.5 9.5 0 0 1 12.8 0M8.8 15.8a5 5 0 0 1 6.4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/><path d="M4 3.5l16 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </span>
+      <button class="status theme" type="button" aria-label="appearance: system" title="appearance">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+      </button>
+      <time class="clock" aria-hidden="true"></time>
+      <a class="menu-buy" href="/buy" data-buy>buy</a>
+    </div>
+  </header>
+  <main>
+    <article class="page guide">
+      <h1>Copy a table out of any screenshot, scan or PDF on your Mac</h1>
+      <p>A table you can see but can’t copy is a common chore: figures in a PDF report, a price list in a screenshot, a scanned page. Retyping it takes time, and one wrong digit breaks a total. Here are the ways your Mac already has, then how tarn does it with one loop.</p>
+      <figure class="win shot">
+        <img src="/assets/shots/guide-table-pdf-to-sheet.jpg" width="1600" height="396" alt="Left: a table of orders by region in a PDF, circled on a Mac screen. Right: the same table pasted into a spreadsheet, every number in its own cell.">
+        <figcaption>From a real recording: a table in a PDF, circled with tarn (left), and the same rows pasted into a spreadsheet (right). The figures are made up.</figcaption>
+      </figure>
+      <h2>With what your Mac already has</h2>
+      <p><strong>A PDF with real text.</strong> Preview can copy it. Apple’s guide says to choose Tools &gt; Text Selection, drag over the text, then choose Edit &gt; Copy. Hold Option while you select to copy a block vertically, which Apple notes is useful for one column of a table. See <a href="https://support.apple.com/guide/preview/prvw1020/mac">Select and copy text in a PDF in Preview</a>.</p>
+      <p><strong>A screenshot, photo or scan.</strong> Live Text in Preview lets you drag over the words in an image, Control-click and choose Copy Text. Apple describes it for things like the words on a sign. See <a href="https://support.apple.com/guide/preview/interact-with-text-in-a-photo-prvw625a5b2c/mac">Live Text in Preview</a>.</p>
+      <p><strong>Excel for Microsoft 365.</strong> On a Mac it has Data from Picture. Microsoft’s guide: take a screenshot of the table, then choose Data &gt; Data From Picture &gt; Picture From Clipboard, or Picture From File for a saved image. Excel reads it, you correct anything it got wrong, and you click Insert Data. Microsoft says the picture should show only the data, taken head-on. See <a href="https://support.microsoft.com/en-us/office/insert-data-from-picture-3c1bb58d-2c59-4bc0-b04a-a671a6868fd7">Insert data from picture</a>. To take the screenshot, press Shift-Command-4 and drag over the table (<a href="https://support.apple.com/en-us/102646">Take a screenshot on Mac</a>).</p>
+      <h2>With tarn: circle it, then paste</h2>
+      <ol>
+        <li>Open the PDF, image or web page so the table is on your screen.</li>
+        <li>Hold Option-Command (⌥⌘) for a moment. The screen pauses, and you can let go of the keys.</li>
+        <li>Draw a loop around the table.</li>
+        <li>In the small box that opens beside it, click “…” and choose Copy CSV. You can also type “copy as csv”.</li>
+        <li>Click the first cell of your spreadsheet and paste.</li>
+      </ol>
+      <p>The table goes to your clipboard as CSV, in rows and columns, so Numbers or Excel puts each value in its own cell. tarn reads what your screen shows, so it doesn’t matter whether a PDF has real text or is a scan.</p>
+      <p>It first uses the text recognition built into macOS. When that finds a grid, the copy needs no AI at all and is ready at once. When there are no lines to follow, as on a receipt or a list of prices, tarn’s AI model reads the picture and writes the rows. Either way the picture is read on your Mac and isn’t uploaded.</p>
+      <h2>One table from many files</h2>
+      <p>For a pile of invoices or receipts, select them in Finder and start dragging. A shelf opens out of the notch, or under the menu bar on a Mac without one. Drop the files and choose Extract table. tarn reads up to 40 files, including the words in pictures and in the first two pages of each PDF, and makes one table from them: a row per file, or per line item when a file is a list. It’s copied as CSV, and you can save it beside the files.</p>
+      <h2>What to watch for</h2>
+      <ul>
+        <li>Check the figures. When the AI reads the picture instead of a grid, it can misread a number. The model is small enough to run on a laptop, and it makes mistakes.</li>
+        <li>tarn copies what’s on screen. A table longer than your screen takes one loop per screenful, pasted one under the other.</li>
+        <li>Only the display under the pointer is captured.</li>
+        <li>The first time you hold ⌥⌘, macOS asks you to allow Screen Recording for tarn. It needs that to read the screen.</li>
+        <li>tarn needs a Mac with Apple silicon (M1 or later), macOS 26 or later and at least 8 GB of memory.</li>
+      </ul>
+      <p class="buy"><a class="btn" href="/buy" data-buy>buy tarn for $19.99</a></p>
+      <p class="req">one payment, 14-day refunds, no questions asked. for apple silicon macs on macos 26 or later</p>
+      <p class="more">Related: <a href="/circle-on-mac-screen">circle anything on your Mac’s screen and ask about it</a>, and <a href="/rename-files-with-ai-mac">name files from what’s inside them</a>.</p>
+    </article>
+
+    <section class="faq" aria-labelledby="questions-title">
+      <h2 id="questions-title">questions</h2>
+      <details>
+        <summary>does it keep the rows and columns?</summary>
+        <p>Yes. Copy CSV puts the table on your clipboard as comma-separated rows, and spreadsheet apps paste that into separate cells. Check the figures before you rely on them.</p>
+      </details>
+      <details>
+        <summary>does it work on a scanned pdf or a photo of a page?</summary>
+        <p>Yes, if the table is readable on your screen. tarn reads what the screen shows, not the file, so a scan with no text layer works too. When the picture has no clear grid, the AI reads it, and you may have more to correct.</p>
+      </details>
+      <details>
+        <summary>is my document uploaded anywhere?</summary>
+        <p>No. The capture, the text recognition and the AI model all run on your Mac.</p>
+      </details>
+      <details>
+        <summary>does it need the internet?</summary>
+        <p>Only the first time, to download its AI model and to activate your key. After that, Copy CSV works with Wi-Fi off.</p>
+      </details>
+      <details>
+        <summary>what does tarn cost?</summary>
+        <p>It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see <a href="/refunds">refunds</a>.</p>
+      </details>
+    </section>
+  </main>
+  <footer class="foot">
+    <p><a href="/">back to tarn</a> <a href="/privacy">privacy</a> <a href="/terms">terms</a> <a href="/refunds">refunds</a></p>
+    <p class="guides"><a href="/copy-table-from-screenshot-mac" aria-current="page">copy a table from a screenshot</a> <a href="/circle-on-mac-screen">circle anything on screen</a> <a href="/rename-files-with-ai-mac">rename files with ai</a> <a href="/organize-downloads-folder-mac">tidy your downloads</a> <a href="/voice-typing-mac">voice typing</a> <a href="/rewrite-text-any-app-mac">rewrite text in any app</a> <a href="/offline-ai-mac">offline ai for mac</a> <a href="/ai-without-internet">ai without internet</a></p>
+  </footer>
+  <script src="/script.js"></script>
+</body>
+</html>

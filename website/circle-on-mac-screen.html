@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Circle anything on your Mac screen and ask about it · tarn</title>
+  <meta name="description" content="Hold two keys, draw a loop around anything on your Mac’s screen, and reply to it, summarize it, copy its text or ask about it. The AI runs on your Mac.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f2f2ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1011" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://www.tarndesk.com/circle-on-mac-screen">
+  <meta property="og:site_name" content="tarn">
+  <meta property="og:title" content="Circle anything on your Mac screen and ask about it · tarn">
+  <meta property="og:description" content="Hold two keys, draw a loop around anything on your Mac’s screen, and reply to it, summarize it, copy its text or ask about it. The AI runs on your Mac.">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://www.tarndesk.com/circle-on-mac-screen">
+  <meta property="og:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="tarn: an ai that lives on your mac. Two pixel peaks over a lake at night.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Circle anything on your Mac screen and ask about it · tarn">
+  <meta name="twitter:description" content="Hold two keys, draw a loop around anything on your Mac’s screen, and reply to it, summarize it, copy its text or ask about it. The AI runs on your Mac.">
+  <meta name="twitter:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/icon-180.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script>try { var t = localStorage.getItem('tarn-theme'); if (t) document.documentElement.dataset.theme = t } catch (e) {}</script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "tarn",
+  "url": "https://www.tarndesk.com/",
+  "description": "A private AI for your Mac that works offline. Circle anything on screen, talk instead of typing, drop files on the notch, or chat.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "macOS 26 or later",
+  "softwareRequirements": "A Mac with Apple silicon and at least 8 GB of memory",
+  "image": "https://www.tarndesk.com/assets/og.png?v=2",
+  "offers": {
+    "@type": "Offer",
+    "price": "19.99",
+    "priceCurrency": "USD",
+    "url": "https://www.tarndesk.com/buy"
+  }
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "does it work in every app?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It works on anything your screen shows: a browser, a PDF, a chat, a photo, a paused video. tarn reads the picture of the screen, so the app doesn’t need to support it."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "is this like circle to search on a phone?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The gesture is the same idea: circle what you mean, then ask. In tarn, the answer is written by an AI model that runs on your Mac."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "is my screen sent anywhere?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The capture and the answer stay on your Mac. tarn has no account and collects no analytics."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "what does it need?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "A Mac with Apple silicon, macOS 26 or later and at least 8 GB of memory, plus macOS’s Screen Recording permission. Accessibility is needed only for typing replies into other apps."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "what does tarn cost?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see refunds."
+      }
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <header class="menubar">
+    <nav class="menu-left" aria-label="Site">
+      <a class="brand" href="/" aria-label="tarn home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 19 L11 8.5 L15.5 14 L19.5 9.5 L29 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 23.5 C10 21.2 22 21.2 26 23.5 C22 27 10 27 6 23.5 Z" fill="currentColor"/></svg>
+        tarn
+      </a>
+      <a href="https://github.com/Rishab87/tarn">github</a>
+      <a href="/privacy">privacy</a>
+      <a href="/terms">terms</a>
+      <a href="/refunds">refunds</a>
+    </nav>
+    <div class="menu-right">
+      <span class="status" role="img" title="works offline" aria-label="works offline">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.2a14 14 0 0 1 19 0M5.6 12.5a9.5 9.5 0 0 1 12.8 0M8.8 15.8a5 5 0 0 1 6.4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/><path d="M4 3.5l16 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </span>
+      <button class="status theme" type="button" aria-label="appearance: system" title="appearance">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+      </button>
+      <time class="clock" aria-hidden="true"></time>
+      <a class="menu-buy" href="/buy" data-buy>buy</a>
+    </div>
+  </header>
+  <main>
+    <article class="page guide">
+      <h1>Circle anything on your Mac’s screen and ask about it</h1>
+      <p>Sometimes you want to point at something on your screen and ask about it: an error message, a chart, a clause in a contract, a message you need to answer. With tarn you hold two keys, draw a loop around it, and ask. If you’ve used the circle-to-search gesture on a phone, you know the move. In tarn, the answer is written by an AI model on your Mac.</p>
+      <figure class="win shot">
+        <img src="/assets/shots/guide-circle-reply.jpg" width="1200" height="794" alt="Top: a message on a Mac screen asking to move a meeting to Friday at 11, with tarn’s three choices beside it: Reply, Summarize and Copy text. Bottom: tarn’s reply, saying Friday at 11 works, typed into the reply window.">
+        <figcaption>From a real recording: a message circled with tarn, with Reply, Summarize and Copy text beside it (top). After Reply, the answer is typed into the reply window (bottom).</figcaption>
+      </figure>
+      <h2>The usual way on a Mac</h2>
+      <p>Take a screenshot of the part you mean: press Shift-Command-4 and drag over it. Apple’s guide says it’s saved to your desktop by default (<a href="https://support.apple.com/en-us/102646">Take a screenshot on Mac</a>). Then open an AI chat, attach the picture and type your question.</p>
+      <p>For words inside a picture, Live Text in Preview lets you copy them, look one up or translate them (<a href="https://support.apple.com/guide/preview/interact-with-text-in-a-photo-prvw625a5b2c/mac">Live Text in Preview</a>). On macOS 27, Apple also documents asking Siri AI about what’s on your Mac screen, and lists it as a beta that needs a supported language (<a href="https://support.apple.com/guide/mac-help/siri-ai-mac-screen-iphmk4p88mkuky/mac">Siri AI: learn about what’s on your Mac screen</a>).</p>
+      <h2>The same with tarn</h2>
+      <ol>
+        <li>Hold Option-Command (⌥⌘) for a moment, in any app. The screen pauses under a soft glow, and you can let go of the keys.</li>
+        <li>Draw a loop, or drag a box, around what you mean: text, a photo, a chart, a whole window.</li>
+        <li>A small box opens beside it with three choices: Reply, Summarize and Copy text. Explain, Translate and Copy CSV are under “…”.</li>
+        <li>Or type what you want. Press Return on an empty box to ask “What is this?”</li>
+      </ol>
+      <p>What you type decides what happens. A question is answered in the box. On a message, a tone such as “friendly”, or what to say, such as “a polite no”, writes that reply. “Copy the email address” copies only that part.</p>
+      <p>A reply is typed into the app for you: at your cursor, or into the window’s message box. In Mail, tarn presses Reply first. Typing into other apps needs macOS’s Accessibility permission, and tarn asks for it in the box the first time it has something to type.</p>
+      <p>A few more keys: Shift-Option-Command (⇧⌥⌘) adds another part of the screen to the same question, ⌥⌘ again starts over, and Esc closes the box. Continue in chat moves the whole exchange, pictures included, into a tarn chat.</p>
+      <h2>What stays on your Mac</h2>
+      <p>The picture, the text read from it and the answer. The part of tarn’s model that reads pictures downloads in the background after setup, so once tarn is set up, circling works with Wi-Fi off.</p>
+      <h2>Limits</h2>
+      <ul>
+        <li>Only the display under the pointer is captured. To circle something on another display, move the pointer there and hold ⌥⌘ again.</li>
+        <li>macOS asks you to allow Screen Recording the first time. tarn needs it to read the screen.</li>
+        <li>Password fields are never read or typed into.</li>
+        <li>If you press another key while holding ⌥⌘, nothing opens, so shortcuts such as ⌥⌘Esc keep working.</li>
+        <li>The answers come from a model small enough to run on your Mac. It can be wrong, so check anything that matters before you send it or act on it.</li>
+      </ul>
+      <p class="buy"><a class="btn" href="/buy" data-buy>buy tarn for $19.99</a></p>
+      <p class="req">one payment, 14-day refunds, no questions asked. for apple silicon macs on macos 26 or later</p>
+      <p class="more">Related: <a href="/copy-table-from-screenshot-mac">copy a table out of a screenshot or PDF</a>, and <a href="/rewrite-text-any-app-mac">fix your writing where you typed it</a>.</p>
+    </article>
+
+    <section class="faq" aria-labelledby="questions-title">
+      <h2 id="questions-title">questions</h2>
+      <details>
+        <summary>does it work in every app?</summary>
+        <p>It works on anything your screen shows: a browser, a PDF, a chat, a photo, a paused video. tarn reads the picture of the screen, so the app doesn’t need to support it.</p>
+      </details>
+      <details>
+        <summary>is this like circle to search on a phone?</summary>
+        <p>The gesture is the same idea: circle what you mean, then ask. In tarn, the answer is written by an AI model that runs on your Mac.</p>
+      </details>
+      <details>
+        <summary>is my screen sent anywhere?</summary>
+        <p>No. The capture and the answer stay on your Mac. tarn has no account and collects no analytics.</p>
+      </details>
+      <details>
+        <summary>what does it need?</summary>
+        <p>A Mac with Apple silicon, macOS 26 or later and at least 8 GB of memory, plus macOS’s Screen Recording permission. Accessibility is needed only for typing replies into other apps.</p>
+      </details>
+      <details>
+        <summary>what does tarn cost?</summary>
+        <p>It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see <a href="/refunds">refunds</a>.</p>
+      </details>
+    </section>
+  </main>
+  <footer class="foot">
+    <p><a href="/">back to tarn</a> <a href="/privacy">privacy</a> <a href="/terms">terms</a> <a href="/refunds">refunds</a></p>
+    <p class="guides"><a href="/copy-table-from-screenshot-mac">copy a table from a screenshot</a> <a href="/circle-on-mac-screen" aria-current="page">circle anything on screen</a> <a href="/rename-files-with-ai-mac">rename files with ai</a> <a href="/organize-downloads-folder-mac">tidy your downloads</a> <a href="/voice-typing-mac">voice typing</a> <a href="/rewrite-text-any-app-mac">rewrite text in any app</a> <a href="/offline-ai-mac">offline ai for mac</a> <a href="/ai-without-internet">ai without internet</a></p>
+  </footer>
+  <script src="/script.js"></script>
+</body>
+</html>

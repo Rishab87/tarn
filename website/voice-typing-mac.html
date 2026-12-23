@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice typing on Mac that types clean sentences · tarn</title>
+  <meta name="description" content="Voice typing on a Mac that cleans up as it types: macOS Dictation first, then how tarn removes the ums and false starts and types clean text at your cursor in any app.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f2f2ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1011" media="(prefers-color-scheme: dark)">
+  <link rel="canonical" href="https://www.tarndesk.com/voice-typing-mac">
+  <meta property="og:site_name" content="tarn">
+  <meta property="og:title" content="Voice typing on Mac that types clean sentences · tarn">
+  <meta property="og:description" content="Voice typing on a Mac that cleans up as it types: macOS Dictation first, then how tarn removes the ums and false starts and types clean text at your cursor in any app.">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://www.tarndesk.com/voice-typing-mac">
+  <meta property="og:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="tarn: an ai that lives on your mac. Two pixel peaks over a lake at night.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Voice typing on Mac that types clean sentences · tarn">
+  <meta name="twitter:description" content="Voice typing on a Mac that cleans up as it types: macOS Dictation first, then how tarn removes the ums and false starts and types clean text at your cursor in any app.">
+  <meta name="twitter:image" content="https://www.tarndesk.com/assets/og.png?v=2">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/icon-180.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script>try { var t = localStorage.getItem('tarn-theme'); if (t) document.documentElement.dataset.theme = t } catch (e) {}</script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "tarn",
+  "url": "https://www.tarndesk.com/",
+  "description": "A private AI for your Mac that works offline. Circle anything on screen, talk instead of typing, drop files on the notch, or chat.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "macOS 26 or later",
+  "softwareRequirements": "A Mac with Apple silicon and at least 8 GB of memory",
+  "image": "https://www.tarndesk.com/assets/og.png?v=2",
+  "offers": {
+    "@type": "Offer",
+    "price": "19.99",
+    "priceCurrency": "USD",
+    "url": "https://www.tarndesk.com/buy"
+  }
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "does it work offline?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, once tarn is set up. Speech is recognized on your Mac and the clean-up runs on tarn’s own model. The first time you use it, macOS may need to download its speech files."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "is my voice recorded?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The sound goes to Apple’s recognizer on your Mac and isn’t saved or sent anywhere."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "how is it different from dictation in macOS?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Both turn speech into text. tarn adds a clean-up step: filler words and false starts come out and the grammar is fixed before the text is typed. You hold ⌃⌥ while you talk and let go to finish."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "which apps does it work in?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Any app where you can type. tarn types at the cursor, which needs macOS’s Accessibility permission. Without it, the text is copied."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "what does tarn cost?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see refunds."
+      }
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <header class="menubar">
+    <nav class="menu-left" aria-label="Site">
+      <a class="brand" href="/" aria-label="tarn home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 19 L11 8.5 L15.5 14 L19.5 9.5 L29 19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 23.5 C10 21.2 22 21.2 26 23.5 C22 27 10 27 6 23.5 Z" fill="currentColor"/></svg>
+        tarn
+      </a>
+      <a href="https://github.com/Rishab87/tarn">github</a>
+      <a href="/privacy">privacy</a>
+      <a href="/terms">terms</a>
+      <a href="/refunds">refunds</a>
+    </nav>
+    <div class="menu-right">
+      <span class="status" role="img" title="works offline" aria-label="works offline">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.2a14 14 0 0 1 19 0M5.6 12.5a9.5 9.5 0 0 1 12.8 0M8.8 15.8a5 5 0 0 1 6.4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/><path d="M4 3.5l16 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </span>
+      <button class="status theme" type="button" aria-label="appearance: system" title="appearance">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+      </button>
+      <time class="clock" aria-hidden="true"></time>
+      <a class="menu-buy" href="/buy" data-buy>buy</a>
+    </div>
+  </header>
+  <main>
+    <article class="page guide">
+      <h1>Talk, and get clean text typed where your cursor is</h1>
+      <p>When you talk, the words rarely come out in order. A plain transcript keeps every “um”, restart and run-on. tarn listens while you hold two keys, takes out the filler and false starts, and types a clean version where your cursor is, in any app.</p>
+      <figure class="win shot">
+        <img src="/assets/shots/tarn-4-hold-to-talk.jpg" width="2560" height="1600" alt="A Mac screen with an empty note and the cursor in it. At the bottom, tarn’s listening bar shows the spoken words as they come, about moving a picnic to Sunday because of rain.">
+        <figcaption>tarn’s listening bar shows your words as you say them. Let go of the keys and the clean text is typed into the note.</figcaption>
+      </figure>
+      <h2>Dictation built into macOS</h2>
+      <p>Your Mac can already turn speech into text. Apple’s steps: choose Apple menu &gt; System Settings, click Keyboard and turn on Dictation. Then put the cursor where you want the text and press the Microphone key, use the Dictation shortcut, or choose Edit &gt; Start Dictation. You can say punctuation out loud, and “new line” or “new paragraph”. In supported languages, Apple says commas, periods and question marks are added for you. Apple’s page also explains how to check in Keyboard settings whether your dictation is processed on your Mac. See <a href="https://support.apple.com/guide/mac-help/use-dictation-mh40584/mac">Dictate messages and documents on Mac</a>.</p>
+      <h2>What tarn adds: the clean-up</h2>
+      <p>Hold Control-Option (⌃⌥) in any app and talk. Let go when you’re done. tarn hears you through Apple’s speech recognizer on your Mac, then its own AI model takes out filler words and false starts and fixes the grammar. It keeps your words and your language, and types the result at your cursor.</p>
+      <p>One example from tarn’s own tests. What was said:</p>
+      <blockquote>Um, so basically, I was thinking, like, we should probably move the meeting to Friday, uh, because you know, Sam is out on Thursday, and, um, also can you send me the deck before that?</blockquote>
+      <p>What tarn typed:</p>
+      <blockquote>So, I was thinking we should probably move the meeting to Friday because Sam is out on Thursday. Also, can you send me the deck before that?</blockquote>
+      <p>A short phrase of up to eight words with no filler is typed as you said it, without waiting for the AI. If the AI ever answers you instead of cleaning up, its text comes back much longer than what you said, and tarn types your own words instead.</p>
+      <p>It types into whatever has the cursor: an email, a chat, a document, a form. If you press another key while holding ⌃⌥, nothing starts, so shortcuts that use those keys keep working.</p>
+      <h2>What stays on your Mac</h2>
+      <p>The sound goes to Apple’s recognizer on your Mac and nowhere else. tarn doesn’t record it or keep it. The clean-up runs on tarn’s own model, on your Mac too.</p>
+      <h2>What it needs, and its limits</h2>
+      <ul>
+        <li>The Microphone permission. To type into other apps it also needs Accessibility. Without that, the text is copied for you to paste.</li>
+        <li>It listens in your Mac’s language when Apple’s recognizer supports it, or else in another of your preferred languages or US English.</li>
+        <li>The first time, macOS may download its speech files, which needs a connection.</li>
+        <li>The clean-up is done by a small model. It can get a word wrong, so read anything important before you send it.</li>
+        <li>tarn needs a Mac with Apple silicon (M1 or later), macOS 26 or later and at least 8 GB of memory.</li>
+      </ul>
+      <p class="buy"><a class="btn" href="/buy" data-buy>buy tarn for $19.99</a></p>
+      <p class="req">one payment, 14-day refunds, no questions asked. for apple silicon macs on macos 26 or later</p>
+      <p class="more">Related: <a href="/rewrite-text-any-app-mac">fix or shorten what you’ve written, in any app</a>, and <a href="/offline-ai-mac">what works with Wi-Fi off</a>.</p>
+    </article>
+
+    <section class="faq" aria-labelledby="questions-title">
+      <h2 id="questions-title">questions</h2>
+      <details>
+        <summary>does it work offline?</summary>
+        <p>Yes, once tarn is set up. Speech is recognized on your Mac and the clean-up runs on tarn’s own model. The first time you use it, macOS may need to download its speech files.</p>
+      </details>
+      <details>
+        <summary>is my voice recorded?</summary>
+        <p>No. The sound goes to Apple’s recognizer on your Mac and isn’t saved or sent anywhere.</p>
+      </details>
+      <details>
+        <summary>how is it different from dictation in macOS?</summary>
+        <p>Both turn speech into text. tarn adds a clean-up step: filler words and false starts come out and the grammar is fixed before the text is typed. You hold ⌃⌥ while you talk and let go to finish.</p>
+      </details>
+      <details>
+        <summary>which apps does it work in?</summary>
+        <p>Any app where you can type. tarn types at the cursor, which needs macOS’s Accessibility permission. Without it, the text is copied.</p>
+      </details>
+      <details>
+        <summary>what does tarn cost?</summary>
+        <p>It’s $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs. There’s no subscription and no trial. If tarn isn’t for you, you can have all your money back within 14 days of buying it, no questions asked: see <a href="/refunds">refunds</a>.</p>
+      </details>
+    </section>
+  </main>
+  <footer class="foot">
+    <p><a href="/">back to tarn</a> <a href="/privacy">privacy</a> <a href="/terms">terms</a> <a href="/refunds">refunds</a></p>
+    <p class="guides"><a href="/copy-table-from-screenshot-mac">copy a table from a screenshot</a> <a href="/circle-on-mac-screen">circle anything on screen</a> <a href="/rename-files-with-ai-mac">rename files with ai</a> <a href="/organize-downloads-folder-mac">tidy your downloads</a> <a href="/voice-typing-mac" aria-current="page">voice typing</a> <a href="/rewrite-text-any-app-mac">rewrite text in any app</a> <a href="/offline-ai-mac">offline ai for mac</a> <a href="/ai-without-internet">ai without internet</a></p>
+  </footer>
+  <script src="/script.js"></script>
+</body>
+</html>
