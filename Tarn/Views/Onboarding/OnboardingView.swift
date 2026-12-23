@@ -11,7 +11,12 @@ struct OnboardingView: View {
             case 2: Setup { withAnimation(.smooth) { model.onboardingStep = 3 } }
             case 3: LocalAppsStep { withAnimation(.smooth) { model.onboardingStep = 4 } }
             case 4: AccessStep { withAnimation(.smooth) { model.onboardingStep = 5 } }
-            default: Practice()
+            case 5: Practice {
+                // The shortcuts screen is the last one; with every shortcut off there is nothing to list.
+                if ShortcutGuide.rows(model.settings, notch: false).isEmpty { model.finishOnboarding() }
+                else { withAnimation(.smooth) { model.onboardingStep = 6 } }
+            }
+            default: ShortcutsStep()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

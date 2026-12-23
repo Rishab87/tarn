@@ -2,8 +2,8 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// The last onboarding screen: allow Screen Recording, then try "Ask about your screen" once
-/// before the first chat.
+/// The onboarding screen before the shortcuts: allow Screen Recording, then try "Ask about your
+/// screen" once before the first chat.
 ///
 /// The permission row asks macOS (or opens System Settings if macOS already asked once) and ticks
 /// when it is granted. Holding ⌥⌘ here lights the keys as they go down and, once the hold counts,
@@ -12,6 +12,7 @@ import SwiftUI
 /// feature off right here; "Skip for now" moves on without trying.
 struct Practice: View {
     @Environment(AppModel.self) private var model
+    var next: () -> Void
     @State private var keys = PracticeKeys()
 
     var body: some View {
@@ -78,10 +79,10 @@ struct Practice: View {
 
             Group {
                 if done {
-                    Button { model.finishOnboarding() } label: { Text(model.activeModelId != nil ? "Start chatting" : "Continue to Tarn").frame(minWidth: 150) }
+                    Button(action: next) { Text("Continue").frame(minWidth: 150) }
                         .primaryButton()
                 } else {
-                    Button { model.finishOnboarding() } label: { Text("Skip for now").frame(minWidth: 150) }
+                    Button(action: next) { Text("Skip for now").frame(minWidth: 150) }
                         .buttonStyle(.glass)
                 }
             }

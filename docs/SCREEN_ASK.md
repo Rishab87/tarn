@@ -499,7 +499,7 @@ A batch item is `{"id", "image", "question", "select": [x, y, w, h], "scale", "f
   macOS says. `-TarnScreenIntro YES` shows the one-time card as someone updating would see it
   (use an onboarded profile; an old settings file with `"screenAsk": false` and no
   `screenAskDefaultApplied` shows it for real).
-- `-TarnOnboardingStep 5` opens the practice screen (4 is "Type and talk in any app"); add `-TarnPracticeKeys option|held|fired`
+- `-TarnOnboardingStep 5` opens the practice screen (4 is "Type and talk in any app", 6 the shortcuts); add `-TarnPracticeKeys option|held|fired`
   to show it as if ⌥, then ⌥⌘, were held, or after the hold counted (no real keyboard, and no
   capture is started).
 - `-TarnMenuBarList YES` prints the menu bar menu to stdout; `-TarnMenuBarOpen 5` opens the real
