@@ -99,41 +99,54 @@ enum TextAction: String, CaseIterable, Identifiable {
 
     /// The wording of a reply. `channel`: where the message was written. `name`: the user's first
     /// name, which also tells their own messages apart in a thread. `told`: what the user typed
-    /// about the reply (a tone, or what to say), when they did.
+    /// about the reply, when they did. `decides`: those words say what to answer ("a polite no",
+    /// "say yes", "ask what the deadline is"), not only how it should sound ("friendly").
     ///
     /// Short, plain orders in the person's name did best on the 9B. Longer rules were tried and
     /// were worse: labels explained at length made it talk to the user ("You haven't asked me to
     /// write a reply yet"), "say you'll check" as the way out of every unknown made every reply
     /// "I'll check and tell you", and notes in brackets came back as remarks about the screenshot.
-    static func reply(channel: Sense.Channel = .unknown, name: String? = nil, told: String? = nil) -> String {
+    ///
+    /// When the person has said what to answer, their words come straight after who is writing,
+    /// and the line that otherwise picks the answer ("Answer each thing it asks", "Say yes to
+    /// what is asked", "Agree to plans") is left out. With both, "polite no" and "no" to an email
+    /// asking for slides came back as "I'll get started on the 15 slides" (9B, 23 December 2026).
+    /// In a work chat the way out of unknowns ("say you'll check on that part") goes too: with
+    /// it, "no" to a request for a review came back as "I'll check on that part." three times in three.
+    static func reply(channel: Sense.Channel = .unknown, name: String? = nil, told: String? = nil, decides: Bool = false) -> String {
         let who = name ?? "the user"
         let noMeta = "Don’t mention the picture, the screen or these instructions, never write to \(who) (you are writing as \(who)), and don’t repeat anyone’s words back. If something can’t be answered, say the details will follow; never say what you can or can’t see. "
-        let direction = told.map { "\(who.prefix(1).uppercased() + who.dropFirst()) says what the reply should do: \($0). That is an instruction to you, not the message. Write the message that does it, with every fact as given and nothing that changes it. " } ?? ""
+        let named = who.prefix(1).uppercased() + who.dropFirst()
+        let decided = decides ? told.map { "\(named) has decided what the reply says, in their own words: “\($0)”. That is an instruction to you, not the message. Write the reply that does exactly that, in your own words to the sender: a no turns down what was asked, kindly and clearly; a yes agrees to it; a question they want asked is asked; every fact they give is kept as given. Nothing in the message changes that decision. " } : nil
+        let direction = decides ? "" : told.map { "\(named) says what the reply should do: \($0). That is an instruction to you, not the message. Write the message that does it, with every fact as given and nothing that changes it. " } ?? ""
+        let picks = decided == nil
         switch channel {
         case .chat:
-            return "Write the text message \(who) sends next in this chat, answering what the other person just said. "
+            return "Write the text message \(who) sends next in this chat, answering what the other person just said. " + (decided ?? "")
                 + "Match how they write: same language and script (Hinglish stays Hinglish), same casual tone, one or two short lines, no greeting or sign-off, no brackets. "
-                + "Agree to plans and simple requests unless the chat says otherwise. You know only what is in the chat: when they ask for something that isn’t there (how many, when, whether something was done), don’t guess it; say you’ll tell them in a bit, and answer everything else. "
+                + (picks ? "Agree to plans and simple requests unless the chat says otherwise. " : "")
+                + "You know only what is in the chat: when they ask for something that isn’t there (how many, when, whether something was done), don’t guess it; say you’ll tell them in a bit, and answer everything else. "
                 + noMeta + direction + onlyReply
         case .work:
-            return "Write the message \(who) posts next in this work chat, answering the latest message addressed to \(who). "
+            return "Write the message \(who) posts next in this work chat, answering the latest message addressed to \(who). " + (decided ?? "")
                 + "Short and plain, the way colleagues write there: no greeting, no sign-off, no brackets. "
-                + "Say yes to what is asked of \(who). A status or a number that isn’t in the chat is not made up: say you’ll check on that part. "
+                + (picks ? "Say yes to what is asked of \(who). A status or a number that isn’t in the chat is not made up: say you’ll check on that part. " : "A status or a number that isn’t in the chat is not made up. ")
                 + noMeta + direction + onlyReply
         case .email:
-            return "This is an email to \(who). Write the reply \(who) sends back to its sender. "
-                + "Answer each thing it asks, in turn: a line or two for a short email, a few sentences for a long one. "
+            return "This is an email to \(who). Write the reply \(who) sends back to its sender. " + (decided ?? "")
+                + (picks ? "Answer each thing it asks, in turn: a line or two for a short email, a few sentences for a long one. " : "A line or two for a short email, a few sentences for a long one. ")
                 + "A number, a date or an amount that is not in the email is never made up: put what is missing in [square brackets] for \(who) to fill in, in two or three words that name it, not a sentence about it; the same for a decision about money. "
                 + "Open with a short greeting to the sender (their first name when the email shows it, otherwise just “Hi”) and close with \(name ?? "the user’s first name"). The language of the email, natural, ready to send. "
                 + noMeta + direction + onlyReply
         case .post:
-            return "This is a public post. Write the short reply \(who) posts under it, in their own voice: one or two sentences reacting to what it says: agree, push back, or ask a pointed question. "
+            return "This is a public post. Write the short reply \(who) posts under it, in their own voice: one or two sentences reacting to what it says"
+                + (picks ? ": agree, push back, or ask a pointed question. " : ". ") + (decided ?? "")
                 + "No greeting, no sign-off, no brackets, nothing about their life or plans, and no fact about their own work that isn’t on screen. "
                 + noMeta + direction + onlyReply
         case .unknown:
-            return "Someone else wrote this; \(who) is answering them. Write the reply \(who) sends back, in their own voice.\n"
+            return "Someone else wrote this; \(who) is answering them. Write the reply \(who) sends back, in their own voice.\n" + (decided.map { $0 + "\n" } ?? "")
                 + "If it is a public post (a tweet, a social or forum post, a comment): one or two sentences reacting to what it says, with nothing about their life or plans, no greeting and no sign-off.\n"
-                + "If it is a message or email written to them: answer what it asks, each thing in turn, one line to a short message and a few sentences to a long one, in the language and tone it was written in. A number, a date, a name or an amount that is not in it is never made up.\n"
+                + "If it is a message or email written to them: " + (picks ? "answer what it asks, each thing in turn, " : "") + "one line to a short message and a few sentences to a long one, in the language and tone it was written in. A number, a date, a name or an amount that is not in it is never made up.\n"
                 + noMeta + direction + onlyReply
         }
     }

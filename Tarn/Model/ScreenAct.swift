@@ -104,8 +104,11 @@ enum ActIntent {
         var bare = false
         /// Only a language ("in Hindi").
         var language = false
-        /// What the reply should say, not how ("yes, but ask for Friday").
+        /// What the reply should say, not only how it should sound ("yes, but ask for Friday",
+        /// "a polite no", "say yes"; not "friendly").
         var says = false
+        /// To a circled message: the words are about the reply to it, a tone or what to say.
+        var reply = false
     }
 
     /// Verbs that start a request for new text to send.
@@ -152,6 +155,19 @@ enum ActIntent {
         "more", "less", "but", "with", "without", "like", "as", "in", "keep", "sound", "something", "same", "another", "again",
         "very", "slightly", "a", "an", "to", "into",
     ]
+    /// To a message, these verbs ask for the reply to it ("say yes", "decline, I'm at capacity",
+    /// "ask what the deadline is"). "Write", "draft" and the like ask for one only with one of
+    /// `replySignals` ("write a polite no", "draft a reply"): "write a tweet about this" is new text.
+    static let replyVerbs: Set<String> = composeVerbs.subtracting(["write", "type", "draft", "compose", "continue", "finish", "complete"])
+    static var replySignals: Set<String> { replyStarts.union(["reply", "response", "answer", "back"]) }
+    /// Words that only say how a reply should sound or look, or that it is one ("a friendly
+    /// reply", "more formal", "write back"). Anything else says what to answer.
+    static var mannerWords: Set<String> {
+        tones.union(writingNouns).union(directionStarts).union([
+            "write", "draft", "compose", "type", "reply", "respond", "back", "this", "that", "it", "to", "her", "him", "them",
+            "and", "bit", "little", "too", "so", "really", "extra", "super", "quite", "short", "nice", "kind", "gentle", "gently", "warmly", "kindly",
+        ])
+    }
     /// The ones among them that begin remarks just as often.
     static let weakStarts: Set<String> = ["a", "an", "to", "into", "in", "as", "like", "with", "but"]
     /// To a message, these begin what the reply should say ("yes, but ask for Friday").
@@ -203,7 +219,10 @@ enum ActIntent {
         // "Tell me…" and "let me…" are questions; "tell him I'm late" is text to send.
         if first == "tell" || first == "let", rest.first == "me" { return Reading(route: .question) }
         // "Can you write a reply?" still asks for text: the verb decides, not the question mark.
-        if composeVerbs.contains(first) { return Reading(route: .write) }
+        if composeVerbs.contains(first) {
+            let replying = message && (replyVerbs.contains(first) || !replySignals.isDisjoint(with: rest))
+            return Reading(route: .write, says: replying && !words.allSatisfy(mannerWords.contains), reply: replying)
+        }
         if changeVerbs.contains(first) { return Reading(route: .produce) }
 
         // No verb. Anything shaped like a question is one.
@@ -212,7 +231,7 @@ enum ActIntent {
         }
         // Longer than a tone: with a message circled it is what the reply should say ("haan bol
         // de, 4 log, kabir ko nahi bola"); with anything else it is taken for a question.
-        guard words.count <= bareLimit else { return message ? Reading(route: .write, bare: true, says: true) : Reading(route: .question) }
+        guard words.count <= bareLimit else { return message ? Reading(route: .write, bare: true, says: true, reply: true) : Reading(route: .question) }
         // Only a language: a translation.
         let named = words.filter(languages.contains)
         if !named.isEmpty, words.allSatisfy({ languages.contains($0) || ["in", "to", "into", "translation"].contains($0) }) {
@@ -228,9 +247,9 @@ enum ActIntent {
         // count only when a message was circled.
         let weak = weakStarts.contains(first)
         if tone || writing || (leads && (!weak || message)) {
-            return Reading(route: message || writing ? .write : .produce, bare: true)
+            return Reading(route: message || writing ? .write : .produce, bare: true, says: message && !words.allSatisfy(mannerWords.contains), reply: message)
         }
-        if message, replyStarts.contains(first) { return Reading(route: .write, bare: true, says: true) }
+        if message, replyStarts.contains(first) { return Reading(route: .write, bare: true, says: true, reply: true) }
         return Reading(route: .question)
     }
 
@@ -240,6 +259,32 @@ enum ActIntent {
     ]
     /// Things a request can name with "the" that mean the text already there ("reply to the email").
     static let pointedAt: Set<String> = ["text", "message", "email", "mail", "paragraph", "sentence", "code", "link", "error", "note", "draft"]
+    /// "This", "that", "these" and "those" point at the text only when nothing after them names
+    /// something else: "fix this", "what does this mean", "is this a yes", "translate this note"
+    /// do; "how do I say this deadline is too tight" doesn't (the deadline is somewhere on the
+    /// person's screen, which the quick bar can't see, and the clipboard may hold anything). These are the words that may follow
+    /// one that still points; any other word is taken for a thing it names. A word missing here
+    /// only leaves the copied text unticked, and the person can tick it.
+    static let demonstratives: Set<String> = ["this", "that", "these", "those"]
+    static let stillPointing: Set<String> = [
+        "is", "isn't", "was", "does", "do", "did", "has", "have", "can", "could", "should", "would", "will", "mean", "means", "say",
+        "says", "sound", "sounds", "look", "looks", "read", "reads", "seem", "seems", "feel", "feels", "work", "works", "make", "makes",
+        "need", "needs", "in", "into", "to", "for", "from", "as", "like", "with", "without", "and", "but", "or", "so", "more", "less",
+        "a", "an", "the", "please", "again", "better", "up", "out", "over", "one", "right", "correct", "ok", "okay", "all", "here",
+        "there", "now", "too", "very", "really", "properly", "of", "about", "on",
+    ]
+
+    /// True when a word of `pointers` in `words` points at the text already there (see `demonstratives`).
+    static func pointsAtText(_ words: [String]) -> Bool {
+        for (i, w) in words.enumerated() where pointers.contains(w) {
+            guard demonstratives.contains(w), i + 1 < words.count else { return true }
+            let next = words[i + 1]
+            let one = next.hasSuffix("s") ? String(next.dropLast()) : next
+            if pointedAt.contains(next) || pointedAt.contains(one) || stillPointing.contains(next) || tones.contains(next) || languages.contains(next) { return true }
+        }
+        return false
+    }
+
     /// One-word requests that only make sense on text already there.
     static let needText: Set<String> = [
         "summarize", "summarise", "summary", "explain", "reply", "respond", "tldr", "tl", "eli5", "meaning", "shorten", "continue",
@@ -256,7 +301,7 @@ enum ActIntent {
         let lower = typed.lowercased()
         let words = lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }).map { $0.replacingOccurrences(of: "’", with: "'") }
         guard let first = words.first else { return false }
-        if !pointers.isDisjoint(with: words) { return true }
+        if pointsAtText(words) { return true }
         for (a, b) in zip(words, words.dropFirst()) where a == "the" && pointedAt.contains(b) { return true }
         // A reply is always to something.
         if words.contains("reply") || words.contains("respond") || words.contains("response") { return true }
@@ -305,9 +350,10 @@ enum ActIntent {
             // Nothing says this is a message to them, and they gave only a manner: most often
             // it is something to answer.
             return "They said only how the text should be: “\(t)”. Write the reply they would send to what is shown, that way. Only if what is shown is plainly their own unfinished writing, rewrite it that way instead. \(only)"
-        case .write where r.bare && (post || message):
-            // A tone, or what to say: the reply for that place (TextAction.reply), told how.
-            return TextAction.reply(channel: post ? .post : channel, name: name, told: t)
+        case .write where r.reply || (r.bare && post):
+            // A tone, or what to say: the reply for that place (TextAction.reply), told how. Words
+            // that say what to answer decide it, whatever the message asks for.
+            return TextAction.reply(channel: post ? .post : channel, name: name, told: t, decides: r.says)
         case .write where r.bare:
             return "Write what they describe, about what is here: “\(t)”. Ready to send. \(only)"
         case .write, .produce:

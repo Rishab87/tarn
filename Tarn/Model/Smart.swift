@@ -214,7 +214,11 @@ enum Sense {
         let signOff = ["thanks", "thank you", "regards", "cheers", "sent from my", "best,", "sincerely"].contains { lower.contains($0) }
         let asks = ["let me know", "can you", "could you", "would you", "could we", "can we", "are you", "do you", "please"].contains { lower.contains($0) }
             || (lower.contains("?") && (lower.contains(" you ") || lower.contains(" your ")))
-        return (greeting && (signOff || asks)) || (signOff && asks)
+        // An email shown with its header, in any app: "From:" and "Subject:" lines. Without this,
+        // a pasted or forwarded email with no sign-off from the list above was not one, and a
+        // typed "no" under it was answered as a question (23 December 2026).
+        let header = lines.contains { $0.lowercased().hasPrefix("from:") } && lines.contains { $0.lowercased().hasPrefix("subject:") }
+        return header || (greeting && (signOff || asks)) || (signOff && asks)
     }
 
     /// True for rows that are a table. Apple's document recognition also calls a column of

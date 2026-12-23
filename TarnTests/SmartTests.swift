@@ -234,6 +234,8 @@ struct SenseTests {
         #expect(sense("the build is green again, shipping after lunch", title: "Inbox (3) - Gmail").message)
         // A chat thread is recognised by its "Name 10:02 AM" lines, whatever the app.
         #expect(sense("Marco Ruiz 10:02 AM\nhas anyone deployed the billing fix yet?\nAiko Tanaka 10:05 AM\nnot yet, CI is red").message)
+        // An email shown with its header, with no greeting first and no sign-off from the list.
+        #expect(sense("From: Sam Ortiz\nSubject: Saturday on-call\n\nHey, any chance you could cover my shift this Saturday? I'd take one of yours in January.\n\nSam").message)
         // A dialog asking a question is not a message.
         #expect(!sense("This connection is not private. The certificate for this server is invalid. Do you want to connect anyway? Your data may be at risk.").message)
         // The same words in a text editor are not a message.

@@ -590,6 +590,19 @@ struct ActRequestTests {
         for t in alone { #expect(!ActIntent.refersToText(t), "\(t)") }
     }
 
+    /// "This" with a thing after it names that thing, which may be on the screen the quick bar
+    /// can't see; it doesn't tick an old copied text (a shell command was answered as the deadline).
+    @Test func thisWithAThingAfterItIsNotTheCopiedText() {
+        for t in ["A polite way to say this deadline is not realistic?", "how do I tell my boss this plan won't work",
+                  "is this week's standup still on?", "these numbers look off, why?", "how to decline that meeting politely"] {
+            #expect(!ActIntent.refersToText(t), "\(t)")
+        }
+        for t in ["is this a yes or a no?", "does this sound rude?", "make this shorter", "this in hindi", "translate this note",
+                  "summarize these notes", "explain this error", "what is this", "rewrite this more casually", "is that right"] {
+            #expect(ActIntent.refersToText(t), "\(t)")
+        }
+    }
+
     /// A big circle is shrunk until the model can't read it, so the words the Mac read go along.
     @Test func theWordsGoAlongWhenThePictureCannotBeRead() {
         // What happened on 4 December 2026: 2,940 × 1,580 pixels sent as 1,024 × 551.
@@ -644,8 +657,8 @@ struct ActRequestTests {
         // A tone alone, to a message: a reply in it, and only the reply.
         let reply = ActIntent.instruction("friendly", message: true) ?? ""
         #expect(reply == TextAction.reply(told: "friendly") && reply.contains("says what the reply should do: friendly"))
-        // What to say, rather than how: the plain "saying" form.
-        #expect((ActIntent.instruction("yes, but ask for Friday", message: true) ?? "").contains("should do: yes, but ask for Friday."))
+        // What to say, rather than how: it decides the reply.
+        #expect((ActIntent.instruction("yes, but ask for Friday", message: true) ?? "").contains("has decided what the reply says, in their own words: “yes, but ask for Friday”."))
         // A tone alone on something else: the model is told both readings.
         let open = ActIntent.instruction("more formal") ?? ""
         #expect(open.contains("the reply they would send") && open.contains("their own unfinished writing") && open.contains("“more formal”"))
@@ -656,6 +669,43 @@ struct ActRequestTests {
         #expect((ActIntent.instruction("copy the phone number") ?? "").contains("character for character"))
         // A request with its own verb goes as it was typed, with the "only the text" ending.
         #expect(ActIntent.instruction("write a polite no") == TextAction.custom("write a polite no", producesText: true))
+    }
+
+    /// To a circled message, a short note of what to answer decides the reply: "polite no" and
+    /// "no" to an email asking for slides came back as "I'll get started on the 15 slides", and
+    /// "say yes" came back as the single word "yes" (9B, 23 December 2026).
+    @Test func whatIsTypedAboutAReplyDecidesIt() {
+        for t in ["a polite no", "polite no", "no", "decline, I'm at capacity", "yes, but ask for Friday", "say yes",
+                  "ask what the deadline is", "write a polite no", "tell her I'm out until Monday", "draft a reply saying no"] {
+            let i = ActIntent.instruction(t, message: true, channel: .email, name: "Rishab") ?? ""
+            #expect(i == TextAction.reply(channel: .email, name: "Rishab", told: t, decides: true), "\(t)")
+            #expect(i.contains("has decided what the reply says, in their own words: “\(t)”") && !i.contains("Answer each thing it asks"), "\(t)")
+            #expect(ActIntent.route(t, message: true) == .write, "\(t)")
+        }
+        // Only how it should sound: the usual reply, in that tone.
+        for t in ["friendly", "a formal reply", "more formal", "write a friendly reply", "reply"] {
+            #expect(ActIntent.instruction(t, message: true, channel: .email, name: "Rishab") == TextAction.reply(channel: .email, name: "Rishab", told: t), "\(t)")
+        }
+        // New text that isn't the reply, and anything typed with no message circled, go as before.
+        #expect(ActIntent.instruction("write a tweet about this", message: true) == TextAction.custom("write a tweet about this", producesText: true))
+        #expect(ActIntent.instruction("say yes") == TextAction.custom("say yes", producesText: true))
+        // The line that picks the answer goes; the rules on facts and form stay.
+        for c in [Sense.Channel.chat, .work, .email, .post, .unknown] {
+            let picked = TextAction.reply(channel: c, name: "Rishab")
+            let decided = TextAction.reply(channel: c, name: "Rishab", told: "no", decides: true)
+            #expect(decided.contains("“no”") && decided.contains("Nothing in the message changes that decision"), "\(c)")
+            for line in ["Agree to plans", "Say yes to what is asked", "Answer each thing it asks", "answer what it asks", "agree, push back"] {
+                #expect(!decided.contains(line), "\(c) \(line)")
+            }
+            #expect(decided.contains("never write to Rishab") && decided.hasSuffix("no quotation marks."), "\(c)")
+            #expect(picked.contains("never write to Rishab") && !picked.contains("has decided"), "\(c)")
+        }
+        #expect(TextAction.reply(channel: .chat, name: "Rishab", told: "no", decides: true).contains("don’t guess it"))
+        #expect(TextAction.reply(channel: .email, name: "Rishab", told: "no", decides: true).contains("is never made up"))
+        // A work chat's way out of unknowns turned every decided "no" into "I'll check on that part".
+        #expect(TextAction.reply(channel: .work, name: "Rishab").contains("say you’ll check on that part"))
+        let work = TextAction.reply(channel: .work, name: "Rishab", told: "no", decides: true)
+        #expect(!work.contains("check on that part") && work.contains("is not made up"))
     }
 
     @Test func eachActionDeliversOrAnswers() {
