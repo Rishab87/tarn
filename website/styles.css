@@ -263,8 +263,8 @@ h1 {
   letter-spacing: -0.012em;
 }
 .moves .how { display: block; font-size: 14.5px; line-height: 1.5; color: var(--muted); }
-.moves .keys, .shortcuts .keys { display: flex; gap: 5px; height: 28px; align-items: center; }
-.moves kbd, .shortcuts kbd {
+.moves .keys { display: flex; gap: 5px; height: 28px; align-items: center; }
+.moves kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -314,10 +314,9 @@ h1 {
 .px-k { fill: var(--px-k); } .px-o { fill: var(--px-o); } .px-h { fill: var(--px-h); } .px-w { fill: var(--px-w); } .px-s { fill: var(--px-s); }
 .water p { margin: 0; }
 
-/* Every shortcut in one list, under the same thin lines as the questions. The price list below
-   borrows its heading and lede. */
-.shortcuts, .price { max-width: 720px; margin: 112px auto 0; padding: 0 24px; scroll-margin-top: 60px; }
-.shortcuts h2, .price h2 {
+/* The price list, under the same thin lines as the questions. */
+.price { max-width: 720px; margin: 112px auto 0; padding: 0 24px; scroll-margin-top: 60px; }
+.price h2 {
   margin: 0 0 10px;
   font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   font-weight: 400;
@@ -326,34 +325,20 @@ h1 {
   letter-spacing: -0.015em;
   text-align: center;
 }
-.shortcuts .lede, .price .lede { margin: 0 0 26px; font-size: 15px; color: var(--muted); text-align: center; }
-.shortcuts dl { margin: 0; }
-.shortcuts dl > div { position: relative; display: grid; grid-template-columns: 132px 1fr; gap: 18px; align-items: center; padding: 15px 0; }
-.shortcuts dl > div::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: currentColor; opacity: 0.16; }
-.shortcuts dl > div:last-child { border-bottom: 1px solid var(--line); }
-.shortcuts dt, .shortcuts dd { margin: 0; }
-.shortcuts .then { margin-left: 3px; font-size: 14px; color: var(--muted); white-space: nowrap; }
-.shortcuts dd { font-size: 15px; line-height: 1.55; color: var(--muted); }
-[data-lake] .shortcuts { color: #f4f2ec; }
-[data-lake] .shortcuts .lede, [data-lake] .shortcuts dd, [data-lake] .shortcuts .then { color: rgba(241, 239, 232, 0.9); }
-[data-lake] .shortcuts dl > div:last-child { border-bottom-color: rgba(255, 255, 255, 0.16); }
+.price .lede { margin: 0 0 26px; font-size: 15px; color: var(--muted); text-align: center; }
 
-/* The three ways to buy, one row each under the same thin lines. The first is the default. */
+/* The ways to buy, one row each. Both rows carry the same button. */
 .price ul { margin: 0; padding: 0; list-style: none; }
-.price li { position: relative; display: grid; grid-template-columns: 150px 1fr auto; gap: 18px; align-items: center; padding: 20px 0; }
+.price li { position: relative; display: grid; grid-template-columns: 132px 1fr auto; gap: 18px; align-items: center; padding: 15px 0; }
 .price li::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: currentColor; opacity: 0.16; }
 .price li:last-child { border-bottom: 1px solid var(--line); }
-.price .cost { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; font-size: 30px; }
-.price .what { font-size: 19px; }
-.price .what small { display: block; font-size: 16px; line-height: 1.55; color: var(--muted); }
-.price .btn { padding: 13px 34px; font-size: 17px; }
+.price .cost { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; font-size: 20px; }
+.price .what small { display: block; font-size: 15px; line-height: 1.55; color: var(--muted); }
+.price .btn { padding: 9px 20px; font-size: 15px; }
 [data-lake] .price { color: #f4f2ec; }
 [data-lake] .price .lede, [data-lake] .price .what small { color: rgba(241, 239, 232, 0.9); }
 [data-lake] .price li:last-child { border-bottom-color: rgba(255, 255, 255, 0.16); }
 [data-lake] .price .btn { background: #f4f2ec; color: #121212; }
-
-/* Read aloud, not shown: the keys' names for screen readers. */
-.vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* Questions: native details, so they open without JavaScript. Each row has the moves' thin line
    above it, and a pixel plus that turns into a minus when it is open. */
@@ -457,14 +442,9 @@ h1 {
   .sub { font-size: 17px; }
   .win.main { border-radius: 10px; }
   .moves { grid-template-columns: 1fr; gap: 22px; margin-top: 26px; }
-  .faq, .shortcuts, .price { margin-top: 88px; }
-  .price li { grid-template-columns: 96px 1fr auto; gap: 12px; }
-  .price .cost { font-size: 25px; }
-  .price .what { font-size: 17px; }
+  .faq, .price { margin-top: 88px; }
+  .price li { grid-template-columns: 76px 1fr auto; gap: 12px; }
   .price .what small { font-size: 14.5px; }
-  .price .btn { padding: 11px 24px; font-size: 16px; }
-  .shortcuts dl > div { grid-template-columns: 112px 1fr; gap: 14px; }
-  .shortcuts dd { font-size: 14.5px; }
   .faq summary { padding: 15px 32px 15px 0; font-size: 18px; }
   .faq summary::after { right: 2px; }
   .faq details p { margin-right: 0; font-size: 14.5px; }
