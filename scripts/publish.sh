@@ -39,6 +39,14 @@ KEY=$(plutil -extract SUPublicEDKey raw "$APP/Contents/Info.plist" 2>/dev/null |
 [[ -n $FEED && -n $KEY ]] || die "this build has no SUFeedURL or SUPublicEDKey, so it could never update itself; set TARN_ED_PUBLIC_KEY in project.yml and rebuild"
 MIN_OS=$(plutil -extract LSMinimumSystemVersion raw "$APP/Contents/Info.plist")
 TAG="v$VERSION-$BUILD"
+# The website that goes out below sells this app's two products. Dodo's link opens an error page until
+# the account is approved, so nothing is published before every live checkout opens.
+for KEY in TarnLicenseProduct TarnLicenseProduct3Macs; do
+  PRODUCT=$(plutil -extract "$KEY" raw "$APP/Contents/Info.plist")
+  CHECKOUT="https://checkout.dodopayments.com/buy/$PRODUCT?quantity=1"
+  [[ $(curl -sS -o /dev/null -w '%{redirect_url}' "$CHECKOUT") == https://checkout.dodopayments.com/session/* ]] \
+    || die "Dodo's live checkout doesn't open yet: $CHECKOUT"
+done
 echo "Tarn $VERSION ($BUILD) -> $TAG"
 python3 "$ROOT/scripts/release_notes.py" "$VERSION" > "$OUT/notes.md" \
   || die "CHANGELOG.md has no section '# Tarn $VERSION': write the full release notes there first"
@@ -83,8 +91,3 @@ for url in "https://github.com/$REPO/releases/latest/download/Tarn.dmg" https://
   [[ $(curl -fsSL "$url" | shasum -a 256 | cut -d' ' -f1) == "$WANT" ]] || die "$url serves a different DMG"
 done
 echo "published $TAG: feed $FEED, GitHub and website downloads match"
-
-# Homebrew (brew install --cask rishab87/tap/tarn). The release is already out by now, so a
-# failure here is only a warning: run the script again by hand.
-"$ROOT/scripts/update_homebrew.sh" "$VERSION" "$BUILD" "$DMG" \
-  || echo "warning: the Homebrew cask was not updated; run scripts/update_homebrew.sh $VERSION $BUILD $DMG" >&2

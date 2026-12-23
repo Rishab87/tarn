@@ -1,3 +1,37 @@
+# Tarn 0.5.0 (14)
+
+Released 23 December 2026. Tarn is now sold, once, with no subscription. **If you already have Tarn, it stays free for you**, this update and later ones included.
+
+| | What you pay |
+|---|---|
+| You already have Tarn | Nothing, and there is nothing to do. Settings → License says "Tarn is yours, free" |
+| You are new to Tarn | $19.99, once, for 1 Mac, or $34.99 for up to 3 Macs |
+
+- No account. Your money back within 14 days, no questions asked.
+- After you pay, Tarn unlocks by itself. Your key also comes by email.
+- A key for 1 Mac moves to a new Mac: remove it in Settings → License on the old one, then paste it on the new one.
+- **Moving to a new Mac and Tarn is free for you?** Back up on the old Mac (Settings → Chats & Backup) and restore it on the new one, and it stays free there too.
+- When you add a key, and once a week after that, Tarn checks it with the license server, Dodo Payments. It sends only the key and your Mac's model, never your chats or files. If you're offline, Tarn keeps working.
+
+## Replies say what you tell them
+
+- Circle a message and type what to answer ("no", "a polite no", "say yes", "ask what the deadline is"), and the reply says exactly that, whatever the message asks for. A no turns down what was asked, kindly.
+- An email shown with its From and Subject lines is read as an email, in any app.
+
+## Quick bar
+
+- "Copied text" ticks itself only when what you type is about that text. "Fix this" and "what does this mean" still use it; "how do I say this deadline is too tight" is a question of its own, and what you copied earlier stays out of it.
+
+## Setting up
+
+- The last setup screen lists the shortcuts that work in every app. They are also in Settings → General → Shortcuts.
+
+## Fixed
+
+- A picture in an answer is no longer loaded from the internet. Tarn shows its address as a link, and opens it only when you click.
+
+Needs macOS 26 or later on Apple silicon.
+
 # Tarn 0.4.1 (13)
 
 Released 4 December 2026. Tarn now works in whatever app you are in: it types for you, listens, and takes the files you drag.

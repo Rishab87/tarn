@@ -83,6 +83,21 @@ command -v xcodegen >/dev/null || die "xcodegen not found; run: brew install xco
 [[ $(security find-identity -v -p codesigning) == *"\"$IDENTITY\""* ]] || die "signing identity not in the keychain: $IDENTITY"
 xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null || die "notary keychain profile '$NOTARY_PROFILE' does not work"
 
+# Without the product's id no key would activate, and every new person would be locked out.
+# Only the Release half of project.yml counts: Debug carries the test product.
+setting() { awk -v key="$1:" '/^ +Debug:/ { r = 0 } /^ +Release:/ { r = 1 } r && $1 == key { gsub(/"/, "", $2); print $2 }' project.yml; }
+PRODUCT="$(setting TARN_LICENSE_PRODUCT)"
+[[ "$PRODUCT" == pdt_* ]] || die "TARN_LICENSE_PRODUCT is empty under Release in project.yml; put the live product's id from Dodo there"
+[[ "$(setting TARN_PAID_SINCE)" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] || die "TARN_PAID_SINCE is empty in project.yml; set it to the day 0.5.0 comes out, and never move it after that"
+# The website must sell that same product, in live mode.
+[[ "$(grep -c "https://checkout.dodopayments.com/buy/$PRODUCT?" website/vercel.json)" == 2 ]] || die "website/vercel.json doesn't send /buy and /buy/app to the live product $PRODUCT"
+! grep -q "https://test\." website/vercel.json || die "website/vercel.json still sends people to Dodo's test mode"
+# The home page sells tarn for 3 Macs as well: it needs its live product, here and on the website.
+sells() { python3 -c 'import json, sys; r = {x["source"]: x["destination"] for x in json.load(open("website/vercel.json"))["redirects"]}; sys.exit(not r.get(sys.argv[1], "").startswith("https://checkout.dodopayments.com/buy/" + sys.argv[2] + "?"))' "$1" "$2"; }
+THREE="$(setting TARN_LICENSE_PRODUCT_3_MACS)"
+[[ "$THREE" == pdt_* ]] || die "TARN_LICENSE_PRODUCT_3_MACS is empty under Release in project.yml; put the live tarn (3 Macs) product's id from Dodo there (docs/LICENSE_KEYS.md)"
+sells /buy/3-macs "$THREE" || die "website/vercel.json doesn't send /buy/3-macs to the live product $THREE"
+
 step "Building (Release)"
 # project.yml is the source of truth (the version numbers live there), so regenerate the project.
 xcodegen generate --quiet
