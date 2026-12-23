@@ -332,7 +332,7 @@ struct ShelfView: View {
                 }
             } else {
                 ScrollView {
-                    Markdown(shelf.answer).markdownTheme(.tarn)
+                    Markdown(shelf.answer).tarnMarkdown()
                         .markdownTextStyle(\.text) { FontSize(13.5) }
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)

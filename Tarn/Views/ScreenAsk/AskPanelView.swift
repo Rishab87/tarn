@@ -700,7 +700,7 @@ private struct AnswerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .glassEffect(.regular, in: .rect(cornerRadius: 14))
             } else {
-                Markdown(text).markdownTheme(.tarn)
+                Markdown(text).tarnMarkdown()
                     .markdownTextStyle(\.text) { FontSize(14) } // the chat's 16.5 pt is too big for a 400 pt panel
                     .textSelection(.enabled)
             }

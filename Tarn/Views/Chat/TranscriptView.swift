@@ -250,7 +250,7 @@ private struct BlockView: View {
         switch block {
         case .text(let t):
             if !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Markdown(t).markdownTheme(.tarn).textSelection(.enabled)
+                Markdown(t).tarnMarkdown().textSelection(.enabled)
             }
         case .thinking(let t, let ms):
             ThinkingView(text: t, ms: ms, live: live)
@@ -353,7 +353,7 @@ private struct ApprovalCard: View {
                 Group {
                     if request.rendered == true {
                         // A document preview, formatted the way the saved file will look.
-                        Markdown(request.detail).markdownTheme(.tarn).textSelection(.enabled)
+                        Markdown(request.detail).tarnMarkdown().textSelection(.enabled)
                     } else {
                         Text(request.detail)
                             .font(.system(.callout, design: .monospaced))
@@ -437,6 +437,30 @@ struct CopyButton: View {
                 copied = false
             }
         }
+    }
+}
+
+/// Pictures in an answer are never loaded from the internet. MarkdownUI fetches them by default,
+/// and an answer can be made to carry one whose address gives away what was in the chat: a web
+/// page or a file only has to tell the model to write it. The picture's address is shown as a
+/// link instead, which opens in the browser when the person clicks it.
+struct NoRemoteImages: ImageProvider, InlineImageProvider {
+    struct NotLoaded: Error {}
+
+    @ViewBuilder func makeImage(url: URL?) -> some View {
+        if let url, let host = url.host(), url.scheme == "https" || url.scheme == "http" {
+            Link(destination: url) { Label("Picture at \(host)", systemImage: "photo") }
+                .help(url.absoluteString)
+        }
+    }
+
+    func image(with url: URL, label: String) async throws -> Image { throw NotLoaded() }
+}
+
+extension View {
+    /// Markdown the way Tarn shows it, without loading anything from the internet.
+    func tarnMarkdown() -> some View {
+        markdownTheme(.tarn).markdownImageProvider(NoRemoteImages()).markdownInlineImageProvider(NoRemoteImages())
     }
 }
 
