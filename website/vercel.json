@@ -3,17 +3,17 @@
   "redirects": [
     {
       "source": "/buy",
-      "destination": "https://checkout.dodopayments.com/buy/pdt_0NuUgBaQEMMplrnc1QDb5?quantity=1&showDiscounts=false&redirect_url=https%3A%2F%2Fwww.tarndesk.com%2Fthanks",
+      "destination": "https://checkout.dodopayments.com/buy/pdt_0NuUgBaQEMMplrnc1QDb5?quantity=1&redirect_url=https%3A%2F%2Fwww.tarndesk.com%2Fthanks",
       "permanent": false
     },
     {
       "source": "/buy/3-macs",
-      "destination": "https://checkout.dodopayments.com/buy/pdt_0NuhB2B5aBhe1MGttz9Ur?quantity=1&showDiscounts=false&redirect_url=https%3A%2F%2Fwww.tarndesk.com%2Fthanks",
+      "destination": "https://checkout.dodopayments.com/buy/pdt_0NuhB2B5aBhe1MGttz9Ur?quantity=1&redirect_url=https%3A%2F%2Fwww.tarndesk.com%2Fthanks",
       "permanent": false
     },
     {
       "source": "/buy/app",
-      "destination": "https://checkout.dodopayments.com/buy/pdt_0NuUgBaQEMMplrnc1QDb5?quantity=1&showDiscounts=false&redirect_url=https%3A%2F%2Fwww.tarndesk.com%2Funlock",
+      "destination": "https://checkout.dodopayments.com/buy/pdt_0NuUgBaQEMMplrnc1QDb5?quantity=1&redirect_url=https%3A%2F%2Fwww.tarndesk.com%2Funlock",
       "permanent": false
     },
     {
