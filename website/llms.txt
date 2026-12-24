@@ -56,5 +56,6 @@ Chats, files and the screen stay on the Mac. tarn goes online to download its mo
 - Privacy: https://www.tarndesk.com/privacy
 - Terms: https://www.tarndesk.com/terms
 - Refunds: https://www.tarndesk.com/refunds
+- tarn team, one office Mac running the AI for everyone's Macs (new, looking for the first teams; book a call): https://www.tarndesk.com/team
 - Source code: https://github.com/Rishab87/tarn
 - Changelog: https://github.com/Rishab87/tarn/blob/main/CHANGELOG.md

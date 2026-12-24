@@ -428,6 +428,8 @@ h1 {
 .guide .buy { margin: 40px 0 0; }
 .guide .req { color: var(--muted); }
 .guide .more { margin-top: 32px; }
+/* The tarn team page: the status line sits apart from the three rows above it. */
+.team .note { margin-top: 36px; }
 .foot [aria-current="page"] { color: var(--ink); }
 .foot .guides a { display: inline-block; padding: 4px 0; }
 
